@@ -21,7 +21,11 @@ budget: 12 to 16 hours, USD 900 to 1,400 (an assumption, see the last section)
 
 ## What you have
 
-Real data, not real clients: the series is PVGIS v5.3 with the ERA5 reanalysis database (European Commission JRC, radiation and weather from Copernicus ERA5), hourly 2005 to 2023, for 1 kWp of silicon modules at 25.67 N, 100.31 W, tilt 25 degrees, with a 14% system loss already applied. It is a simulation, not a meter. The site, the layout and the equipment of the client are invented. You have 14 hours and no other data.
+Which energy figure should the bank use for its downside case? By the end you can scale an hourly simulation to plant yield, apply extra losses, compute P90 for two horizons, and show what changes when an assumption moves. Review [quantiles and the bootstrap](02-probability-by-simulation.html) and [solar yield](16-solar-and-weather.html).
+
+Each row is an hour of simulated power for 1 kWp of silicon modules at 25.67° N, 100.31° W, with a tilt of 25°. A kWp is one kilowatt of module peak power on the DC side. The source is PVGIS v5.3 (European Commission JRC), driven by Copernicus ERA5 weather from 2005 to 2023. ERA5 is a reanalysis, a reconstruction of past weather that combines observations with a model. The site, layout and equipment of the client are fictional. You have 14 hours and no site measurements.
+
+To convert a one-hour average of 500 W, multiply by one hour and divide by 1,000 to get 0.5 kWh. For three example hours at 500, 800 and 200 W, add the corresponding energies to get $0.5+0.8+0.2=1.5$ kWh per kWp. The real code follows the same steps for every year's hours. `.dt.year` extracts the year from each timestamp. `groupby("year")` collects the rows of a year so `.sum()` can add their energy.
 
 ```python
 import numpy as np, pandas as pd
@@ -38,43 +42,51 @@ print("1 kWp, kWh per year: min", round(annual.min()), "mean", round(annual.mean
 print("5000 kWp x mean yield:", round(5000 * annual.mean() / 1000), "MWh per year, at the plant's DC rating")
 ```
 
+The preview reports no missing values. The mean yield across the simulated years is about 1,643 kWh per kWp. To get plant MWh, multiply the unrounded yield by 5,000 kWp and divide by 1,000 kWh per MWh. The output is 8,217 MWh per year before the additional losses. The series already includes the configured 14% system loss.
+
 ## Before you start
 
-Ask before you compute. Open each box for what a professional would find out.
-
-::: details Is "5 MW" the DC peak or the AC export limit?
-The series is per kWp of module (DC). If the plant is 5 MWp of modules behind 4 MW of inverters, peaks are clipped, and the energy is a few percent lower. Ask for the DC/AC ratio. In this estimate I assume the 5 MW is DC and the inverters do not clip, and say so.
+::: details Does 5 MW refer to modules or export capacity?
+Ask for module DC capacity and the inverter AC rating. If the modules could deliver more than the inverters can convert, the excess is clipped. A 5 MWp DC array behind 4 MW of inverters may lose energy at peaks. The reference assumes 5 MWp DC and no additional clipping.
 :::
 
-::: details What is already inside the 14% loss, and what is not?
-PVGIS applies one lump for cables, inverter, mismatch and generic soiling. It does not include plant downtime, grid outages, curtailment, extra dust, shading by the site or degradation over the loan. Those are separate lines, each with a stated percentage the client can confirm.
+::: details Which losses are already in the simulation?
+The configured loss stands for effects such as cable and inverter losses, module mismatch and generic soiling (dirt on modules). Confirm what it covers. Ask the engineering, procurement and construction contractor about plant downtime, local dust and site shading. Ask the grid operator about outages and curtailment, limits on export even when the plant could generate.
 :::
 
-::: details Does the bank want one year or the average of ten?
-A debt is paid over many years. A "P90, one year" is the level a single year beats 9 times in 10. A "P90, ten years" is the level the ten-year average beats 9 times in 10. Interannual weather averages out over ten years, the systematic errors (data bias, losses) do not. Give both, and name which is which.
+::: details Which period does the bank want?
+Ask whether debt service, the scheduled loan payments, depends on energy in a single year or on average annual energy over a longer period. A sequence of good and bad weather years can partly average out. A persistent error in the site's estimated sunlight affects both periods.
 :::
 
-::: details Is this tool measuring or modelling the radiation?
-Modelling. ERA5 is an atmospheric model, not a pyranometer. Its error is a systematic uncertainty that does not shrink with more years. I do not have a measured value for this site, so I will state an assumed 4% with the reason, and the client can replace it with a measured one.
+::: details How would you check the sunlight estimate?
+Irradiance is incoming solar power per unit area. A pyranometer measures it at the site. Compare a quality-checked site series with the matching ERA5 estimates before revising the assumed error. Ask who will confirm the measurements and what counts as an improvement.
 :::
 
-::: details Trap: P90 from the 19 yearly totals alone
-Nineteen totals give an interannual standard deviation known to within a factor of two. The P90 computed from them is wrong in a systematic way if you forget that part, and too optimistic if you also forget the other uncertainties.
+::: details Is the lower tail of the yearly sample enough?
+The simulated years give a weather-only spread. With 19 years, that spread and the quantile inferred from it have sampling uncertainty. The spread also leaves out shared errors in irradiance and the plant model.
+:::
+
+::: details A small example before you commit to a method
+An annual P90 is an output level the model says a single year should meet or exceed with 90% probability. For a ten-year average, first build a distribution of ten-year averages. Weather varies across years, a short sample leaves the percentile uncertain, and an unknown permanent loss can affect every year in the same direction.
 :::
 
 ## Deliverable
 
-A one-page note to Daniela (Word or PDF, in plain language) and the notebook with it. The note has the numbers in a small table, the list of assumptions as percentages, and three things that could change the result. Scoring:
+Give Daniela a one-page note in Word or PDF plus a rerunnable notebook. Put the MWh per year in a small table. Label the plant rating and each time horizon. List the loss and uncertainty assumptions with their owners, and name three changes with the potential to matter most.
 
-1. The P50 and P90 are given in MWh per year, for the stated rating, and one-year and ten-year P90 are not mixed up (2 points).
-2. Each assumption that is not in the data (availability, extra soiling, degradation, data uncertainty) is named with its value and who should confirm it (2 points).
-3. The interannual spread comes from the 19 years and its own uncertainty is reported (2 points).
-4. A sensitivity table shows the effect of each assumption on P50 and P90 (2 points).
-5. The note says it is a reanalysis simulation, not a measurement, and what an on-site year of data would do (2 points).
+Score two points each for clearly labelled P50 and both P90 horizons, assumptions and who can confirm them, weather spread with its sampling uncertainty, a sensitivity table that changes one assumption at a time, and a clear description of the simulation and what site measurements could test.
 
 ## Reference solution
 
-First the yearly numbers from the 19 years and the uncertainty of the P90 that comes only from the weather.
+### Which side of the distribution is P90?
+
+Imagine five equally likely annual yields of 80, 90, 100, 110 and 120 MWh. The middle value is 100. A cutoff at 110 would be reached only twice out of five. A cutoff reached nine times out of ten has to be at the low end.
+
+P50 is the median, or middle of the yield distribution. A percentile is a cutoff with a stated share of the distribution at or below it. In a continuous model, P90 is the lower tenth percentile. The energy forecast equals or exceeds that cutoff with probability 90% under the stated model. The five-value example shows the direction of the tail. It is too coarse to estimate that tail precisely.
+
+Start with weather alone. Use a normal distribution to approximate the annual yields. Its median equals its mean $\mu$. If $s$ is the standard deviation of annual yield, the weather-only estimate is $\mu-z_{90}s$, where $z_{90}$ is the standard normal cutoff with 10% above it. It is about 1.28, as returned by `stats.norm.isf(0.10)`. In a hand calculation with $\mu=100$ and $s=10$ MWh, P90 is about $100-1.28\times10=87.2$ MWh.
+
+Convert `annual` to an array of year totals and use `ddof=1` for the sample standard deviation. For the bootstrap, draw new sets of years with replacement. Each row of `bs` holds one set, so `mean(1)` averages within a set. Compute a weather-only P90 from each set. The interval spans the middle 90% of those estimates.
 
 ```python
 x = annual.to_numpy(); n = len(x)
@@ -87,7 +99,28 @@ print(f"per kWp: mean {mu:.0f}, sd {sd:.1f} ({100 * sd / mu:.1f} %), weather-onl
 print("Shapiro-Wilk p-value of the 19 totals:", round(stats.shapiro(x).pvalue, 2), "(with 19 points this tells you almost nothing)")
 ```
 
-Now the loss budget and the other uncertainties. Every value in this block is an assumption.
+The yearly standard deviation is 52.6 kWh per kWp, or 3.2% of the mean. The estimated weather-only P90 is 1,576 kWh per kWp. Its bootstrap interval is 1,551 to 1,607 kWh per kWp. This interval describes the uncertainty in estimating the cutoff from a short record. P90 itself describes the variability of yearly yield.
+
+::: details Going deeper
+The Shapiro–Wilk test asks if the yearly values are inconsistent with a normal distribution. The p-value is 0.67. With only 19 totals, the test can miss departures in the lower tail. The bootstrap also treats years as exchangeable. If nearby years are related or the climate shifts, resampling years independently misses that structure.
+:::
+
+### Which assumptions change the centre, and which widen the range?
+
+Apply additional losses as retained fractions. If an example plant starts at 100 MWh and loses 10% to downtime and then 5% to extra dirt, it retains $100\times0.90\times0.95=85.5$ MWh. Use the same multiplication on the series with built-in losses already applied. The product of the retained fractions is `factor`.
+
+| Additional loss or uncertainty | Value | How to check it |
+|---|---:|---|
+| Plant downtime | 1.5% loss | Contractor's availability guarantee |
+| Grid outages and curtailment | 1.0% loss | Grid operator's export and outage records |
+| Extra soiling | 1.0% loss | Site and cleaning plan |
+| ERA5 irradiance error shared across years | 4% standard deviation | Matched site measurements |
+| Loss and model error shared across years | 2% standard deviation | Contractor's design and operating evidence |
+| Year-to-year weather | 3.2% standard deviation | Computed from the simulated years |
+
+Call the three fractional standard deviations $w$ for weather, $u$ for irradiance and $v$ for losses and model error. Assuming the sources are uncorrelated, the one-year fractional variance is $w^2+u^2+v^2$. For the ten-year average it is $w^2/10+u^2+v^2$ if the weather deviations are independent across years and the other errors stay fixed across years. Averaging ten independent deviations divides their variance by ten. The standard deviation is the square root of the variance.
+
+For either horizon, use $P90=P50(1-z_{90}\sigma)$, where $\sigma$ is the fractional standard deviation for that horizon. In the next block, `np.prod` multiplies the retained fractions and `np.sqrt` turns variances back into standard deviations. The last lines apply a separate degradation scenario, the annual decline in output as equipment ages. They average the retained output from year indices 0 through 9.
 
 ```python
 kwp = 5000
@@ -107,14 +140,42 @@ avg10 = np.mean((1 - deg) ** np.arange(10))
 print(f"with 0.5 %/year degradation the ten-year average is {100 * avg10:.1f} % of the first year: P50 {p50 * avg10:,.0f} MWh, P90 (ten-year) {p90_10 * avg10:,.0f} MWh")
 ```
 
-What could change the number, one assumption at a time, and the monthly view a bank uses to check debt service.
+The additional losses total about 3.5%. Total fractional uncertainty falls from 5.5% for one year to 4.6% for the ten-year average. Shared errors account for the gap that remains.
+
+| Forecast at 5 MWp DC | MWh per year |
+|---|---:|
+| P50, first year or ten-year mean under unchanged output assumptions | 7,932 |
+| P90, one year | 7,373 |
+| P90, ten-year annual average | 7,466 |
+| P50, ten-year average with assumed 0.5% annual degradation | 7,756 |
+| P90, ten-year average with that same degradation | 7,300 |
+
+Adding variances assumes uncorrelated errors. Modelling the combined yield as normal is an additional assumption. Multiplying the ten-year cutoff by mean retention approximates degradation. For a weighted calculation, apply each year’s retention before averaging. Independent weather variances then receive squared weights, while a shared bias scales with mean retention.
+
+Confirm the degradation assumption with the module supplier. The computed one-year P99 is 6,918 MWh under the same normal approximation. The data give little direct evidence for such a far tail, so keep it out of the financing headline.
+
+**Quick check.** If irradiance uncertainty falls but the expected irradiance stays fixed, what moves?
+
+::: details Answer
+P50 stays fixed. P90 rises toward it because there is less downside spread. A measured bias could move P50 as well.
+:::
+
+**Quick check.** Would a ten-year average cancel a persistent overestimate of site sunlight?
+
+::: details Answer
+No. Every year inherits the same signed error. Only the independent year-to-year weather deviations get the full averaging benefit used here.
+:::
+
+### How sensitive is the number in the memo?
+
+`p_levels` takes the base inputs as defaults. Each call in `rows` overrides one input, so you can compare its return values with the base case. Notice the distinction between `shift`, a signed change in expected yield, and `d_irr`, a change in uncertainty.
 
 ```python
 def p_levels(f=factor, d_irr=0.04, d_mod=0.02, shift=0.0):
     s1 = np.sqrt((sd / mu) ** 2 + d_irr ** 2 + d_mod ** 2)
     m = mu * (1 + shift) * f * kwp / 1000
     return m, m * (1 - z90 * s1)
-rows = {"base case": p_levels(), "irradiance data 5 % too high": p_levels(shift=-0.05), "irradiance data 5 % too low": p_levels(shift=0.05),
+rows = {"base case": p_levels(), "yield shifted down 5 %": p_levels(shift=-0.05), "yield shifted up 5 %": p_levels(shift=0.05),
         "no extra losses": p_levels(f=1.0), "availability 97 % (3 % loss)": p_levels(f=factor / (1 - 0.015) * 0.97),
         "irradiance uncertainty 2 % (measured year)": p_levels(d_irr=0.02), "irradiance uncertainty 6 %": p_levels(d_irr=0.06)}
 sens = pd.DataFrame(rows, index=["P50 MWh", "P90 MWh"]).T
@@ -124,6 +185,14 @@ mon = pv.assign(m=pv.ts.dt.month).groupby(["year", "m"]).kwh.sum().unstack()
 mt = pd.DataFrame({"P50 (MWh)": mon.median() * factor * kwp / 1000, "10th percentile (MWh)": mon.quantile(.10) * factor * kwp / 1000})
 print(mt.round(0).astype(int).T.to_string())
 ```
+
+A 5% downward yield correction drops P50 to 7,535.8 MWh and P90 to 7,004.7 MWh. A change in irradiance uncertainty from 4% to 2% raises one-year P90 by 1.7% in this scenario. That is an assumed improvement. A measured year could reveal a bias in either direction and may support a different uncertainty.
+
+::: details Monthly detail
+The second table first adds energy by year and calendar month. `unstack()` places months in columns. The result gives a median and a lower tenth percentile for each month from its own history. These are weather-only month summaries scaled by the extra losses. Use them to flag months when lower generation could squeeze cash available for loan payments. Combining monthly quantiles does not give the annual P90.
+:::
+
+Plot the month table and compare the dots with the bars. The dashed line divides the one-year P90 into equal monthly amounts for comparison only.
 
 ```python
 fig, ax = plt.subplots(figsize=(7.2, 4))
@@ -135,18 +204,28 @@ ax.set_title("A bad month is 6 to 17% below the median"); ax.set_ylim(0, 1000); 
 plt.show()
 ```
 
+The historical tenth percentile varies by month. The gap from the median is roughly 6% to 17%, depending on the month. An equal monthly budget obscures both the seasonal level and its downside.
+
 ::: details Memo to the client
-**To:** Daniela. **Re:** energy estimate for the bank.
+**To Daniela — Energy estimate for the credit committee**
 
-For 5 MWp of modules (DC), first year, with the losses below, I estimate a P50 of **7,932 MWh** and a one-year P90 of **7,373 MWh**. For the ten-year average the P90 is **7,466 MWh**. Your free tool's figure of about 8,000 MWh is close to the 8,217 MWh I get before the extra losses, and it carries no uncertainty.
+Use the following planning estimates for 5 MWp DC, assuming no additional inverter clipping. The free tool's roughly 8,000 MWh is close to the 8,217 MWh simulated mean before additional losses.
 
-What stands behind it: 19 years of simulated hourly output (PVGIS with the ERA5 reanalysis), which already contain a 14% system loss. I added three losses that the tool does not include: plant availability 1.5%, grid and curtailment 1.0%, extra dust 1.0%. Please confirm them with your EPC contract and the grid operator. Weather changes the yearly energy by 3.2% from year to year. The larger part of the uncertainty is the radiation data itself, which I assume is 4% off with no measurement to check it. That is why the P90 is 6 to 7% below the P50 and not the 4% the weather alone would give.
+| Forecast | MWh per year |
+|---|---:|
+| First-year P50 | 7,932 |
+| One-year P90 | 7,373 |
+| P90 of the ten-year average, before degradation | 7,466 |
 
-What could change the number most: the radiation bias (5% too high lowers the P50 by 5%), plant availability, and the DC/AC ratio if the inverters clip. A year of on-site pyranometer data would cut the 4% to about 2% and raise the one-year P90 by about 1.7%. Degradation (0.5% a year) is not in these figures. I recommend you give the bank the table, the assumptions and the monthly view, and offer to update after a year of measurement.
+These figures come from 19 simulated weather years in PVGIS and ERA5. The simulation includes a 14% system loss. We added 1.5% for plant downtime, 1% for grid outages and curtailment, and 1% for extra dust. Please confirm those inputs with your contractor and grid operator.
+
+The main changes to check are solar data bias, plant availability and inverter clipping. We assume 4% irradiance uncertainty and 2% for losses and model assumptions. If site measurements supported cutting the irradiance uncertainty to 2% with no change in expected yield, one-year P90 would rise 1.7%. A site campaign can also shift the expected yield if it reveals a bias.
+
+Give the adviser the assumption and monthly tables alongside the annual figures. Ask the supplier to confirm the separate 0.5% annual degradation scenario for planning over the loan term.
 :::
 
 ## What to charge and what to say no to
 
-Twelve to sixteen hours at USD 60 to 90 an hour is USD 900 to 1,400 (an assumption). A fixed price for this note is reasonable because the scope is small and the data are given.
+Quote an assumed USD 900 to 1,400 fixed fee for the note, notebook and sensitivity table, based on roughly 12 to 16 hours at USD 60 to 90 an hour. Scope a site-data update separately.
 
-Say no to a "bankable" or "certified" statement. A bank's technical adviser usually requires an independent report with site visit, shading study and a validated database, and that is a different job with professional liability. Say no to extrapolating to P99 or to 25 years of cash flows without being told the degradation and tariff. Offer instead an update when a year of site data exists, and a sensitivity table the client can reuse.
+Decline a bankable or certified opinion within this scope. An independent technical review can require a site visit, shading analysis and a validated yield model. Decline to present P99 as an established planning figure or to extrapolate to 25 years of cash flows without degradation and tariff terms, the price or contract rate for exported energy.
