@@ -583,9 +583,9 @@ Compare the original and rescaled scores on fresh rows. Look for smaller gaps in
 
 ### If you see this, use this
 
-Fit on training data, choose on validation and evaluate frozen choices on test.  
-Use ROC for ranking and the relevant cut for a decision.  
-Carry the class prior into precision and probability estimates.  
+Fit on training data, choose on validation and evaluate frozen choices on test.\
+Use ROC for ranking and the relevant cut for a decision.\
+Carry the class prior into precision and probability estimates.\
 Check probability reliability where decisions depend on it.
 
 | If you need to | Use |

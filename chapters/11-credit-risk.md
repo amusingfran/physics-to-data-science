@@ -816,10 +816,10 @@ The resampling comparison is conditional on the realised test sample, so its var
 You can verify similar score shares in the chosen bins. Wait for outcomes to check calibration and the error rates of the policy. Risk can change at the same score.
 :::
 
-Audit codes and fit preprocessing on the data available to each fit.  
-Check ranking and probability calibration on unseen clients.  
-State the exposure, loss, revenue and horizon assumptions before choosing a rule.  
-Use points to explain the scorecard, and audit the actual policy's group outcomes.  
+Audit codes and fit preprocessing on the data available to each fit.\
+Check ranking and probability calibration on unseen clients.\
+State the exposure, loss, revenue and horizon assumptions before choosing a rule.\
+Use points to explain the scorecard, and audit the actual policy's group outcomes.\
 Monitor score drift now and compare PD with defaults once outcomes arrive.
 
 | If you need to know | Use |
