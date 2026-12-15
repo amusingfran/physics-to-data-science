@@ -351,7 +351,7 @@ Each path gives the dependency order with the typical error in parentheses. Star
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
 | chapters/14-sensors-hydraulic.md | “AUC of a single threshold” confuses score ranking across cutoffs with accuracy at one cutoff. | full | Edited · pending final QA |
-| chapters/15-reservoir-from-space.md | “The first three combine in quadrature” gives a rule without explaining dependence or what the resulting bar measures. | full | Planned |
+| chapters/15-reservoir-from-space.md | “The first three combine in quadrature” gives a rule without explaining dependence or what the resulting bar measures. | full | Edited · pending final QA |
 | chapters/16-solar-and-weather.md | “There is no trend in the series” turns a noisy slope estimate into certainty. | full | Planned |
 | chapters/17-extreme-rain.md | “whatever the parent distribution” omits conditions for a limiting law and suggests an exact fit. | full | Planned |
 | chapters/18-production.md | “at least `days` days before” reverses the lower bound in the 18.3 prompt. The code uses the preceding window. | partial | Planned |

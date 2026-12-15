@@ -8,13 +8,28 @@ data: [reservoir, reservoir_scenes]
 summary: Turn Sentinel-2 images into a water mask and a water area per date, say how wrong each area is by computing the error instead of asserting it, and state clearly why area is not yet volume.
 ---
 
+
 ## The problem
 
-A water utility in Nuevo Leon wants to know how much water its supply reservoir held at the worst of the drought and how fast it recovered, and a parametric-insurance buyer wants a trigger that nobody can argue about. Gauge readings are not public. The Cerro Prieto reservoir near Linares can be seen every five days or so by Sentinel-2, for free, since 2017.
+A water utility in Nuevo León needs to know how far Cerro Prieto shrank during the drought and how quickly it recovered. A buyer of **parametric insurance**, which pays when an observable index meets a contract trigger, wants a rule both sides can reproduce. Imagine a contract that pays a fixed sum when the area of visible water falls below an agreed threshold. You can check that condition without knowing how deep the water is. You still need depth information to estimate the fraction of storage remaining.
 
-What can you say from images alone, and how wrong is it? The deliverable is a water area per date with a computed error bar. The decision is how far to trust it, and whether anybody may call it a volume. They may not.
+You have free Sentinel-2 images back to 2017, with a revisit roughly every five days. The operator's gauge readings are unavailable to you.
+
+By the end you can build a water mask from clear pixels, compare automatic and fixed thresholds, test a fitted pixel distribution, and report area sensitivity and the extra information needed for storage. Review [array indexing and masks](01-python-for-julia-users.html) and [refitted fit tests](05-goodness-of-fit-2.html).
 
 ## The data
+
+A **scene** is a snapshot of the study box. The reflectance cube has axes for date, band, row and column. A **band** records a wavelength range. **Surface reflectance** measures the fraction of incident light reflected in that range after atmospheric correction. Sentinel-2 has 13 bands. The cube keeps these five.
+
+| Band | Region | Approximate wavelength (nm) |
+|---|---|---:|
+| B02 | Blue | 490 |
+| B03 | Green | 560 |
+| B04 | Red | 665 |
+| B08 | Near infrared (NIR) | 842 |
+| B11 | Shortwave infrared | 1610 |
+
+Load the named arrays from the archive. The **scene classification layer** (SCL) supplies the provider's per-pixel labels, such as cloud or water. The metadata has one row per date. Its **processing baseline** identifies the version of the processing rules.
 
 ```python
 import numpy as np, pandas as pd
@@ -32,6 +47,22 @@ scenes = load("reservoir_scenes")
 print(scenes.drop(columns=["item_id", "boa_offset_applied", "offset_removed_here"]).round({"cloud_cover": 2, "clear_fraction": 3, "scl_water_km2": 2, "ndwi_water_km2": 2}).to_string(index=False))
 ```
 
+The square pixels have side 20 m and area $20^2=400$ m². The reflectance is stored as signed integers and scales by $10^{-4}$. The special no-data code represents an absent measurement and must be removed before scaling. Compare the reported cloud percentage for the original scene with the clear fraction inside the crop.
+
+## Bands, true colour and NDWI
+
+What makes a pixel look like water? Liquid water absorbs strongly in the near infrared, so open water often reflects more green than near infrared. Vegetation and soil often do the reverse. Shallow water, mud and haze complicate the comparison.
+
+For green reflectance $0.10$ and NIR reflectance $0.05$, subtract and divide by the sum. The **normalised difference water index** (NDWI, McFeeters, 1996) in this example is $(0.10-0.05)/(0.10+0.05)=1/3$.
+
+$$
+\mathrm{NDWI}=\frac{\rho_{\mathrm{green}}-\rho_{\mathrm{NIR}}}{\rho_{\mathrm{green}}+\rho_{\mathrm{NIR}}}.
+$$
+
+The $\rho$ values are scaled reflectances in bands B03 and B08. A common brightness multiplier cancels. Additive offsets can shift the result. If the sum is zero, the ratio is undefined. Exercise 15.1 handles that case before dividing.
+
+Convert missing codes to `np.nan`, the floating-point marker for an undefined value, and stack NDWI grids along the date axis. `np.isin` identifies excluded scene classes including cloud, shadow, saturation, snow and missing data. The valid mask requires both a clear label and a finite index. The **water mask** is a Boolean grid marking valid pixels above the cut.
+
 ```python
 band = lambda i, b: np.where(refl[i, bands.index(b)] == NODATA, np.nan, refl[i, bands.index(b)] / 1e4).astype("float32")
 # SCL classes: 0 no data, 1 saturated, 3 cloud shadow, 8-9 cloud, 10 cirrus, 11 snow are "not clear"
@@ -43,25 +74,15 @@ print("max abs difference with the table:", np.abs(area_ndwi - scenes.ndwi_water
 print("pixels with a valid reflectance but not clear:", int((np.isfinite(ND) & ~clear).sum()))
 ```
 
-## Bands, true colour and NDWI
+Summing axes 1 and 2 leaves a pixel count for each date. The converted areas match the metadata. There are 43,024 pixels whose index is finite but whose labels exclude them.
 
-A **band** is the image recorded in one slice of wavelengths. Sentinel-2 has 13; the cube here keeps five: blue B02 (490 nm), green B03 (560), red B04 (665), near infrared B08 (842) and shortwave infrared B11 (1610). **Surface reflectance** is the fraction of sunlight a pixel sends back after the processor has removed the atmosphere, stored as an integer times $10^{-4}$. It is a calibrated spectrum, and you read it as you read an absorption line: by where it is low.
+**Quick check.** A cloud has positive NDWI. How should you count it?
 
-True colour just puts B04, B03, B02 in the red, green and blue channels. Figure 1 shows the same box before the drought, at the bottom of it, and after the refill.
-
-The surprise is the middle panel: in July 2022 there is hardly a lake, only pale mud.
-
-Water is easy to find because it behaves unlike anything on land. It reflects a little visible light and almost no near infrared, because liquid water absorbs strongly beyond about 700 nm. Soil and leaves reflect more near infrared than green. Figure 2 shows this with the processor's own scene classification (SCL) used as labels on 2018-01-20.
-
-The **normalised difference water index** (McFeeters, 1996) turns this into one number per pixel:
-
-$$\mathrm{NDWI}=\frac{\rho_{\mathrm{green}}-\rho_{\mathrm{NIR}}}{\rho_{\mathrm{green}}+\rho_{\mathrm{NIR}}}$$
-
-It is positive when green beats near infrared, and dividing by the sum cancels most of the change in brightness from sun angle and haze. The code above reproduces the `ndwi_water_km2` column to the last digit.
-
-::: note SCL is a second opinion, not a truth
-SCL comes from the same pixels, through rules written by the data provider. It agrees with NDWI on 97.7% of its water pixels and disagrees on 0.23% of the rest, which sounds good until you remember that 0.23% of some 300,000 land pixels is about 700 pixels. It is a cross-check by a colleague who read the same data.
+::: details Answer
+Keep it unknown. Its index cannot establish how much water lies below the cloud.
 :::
+
+Display B04, B03 and B02 in the red, green and blue channels. The display brightening leaves the analysis arrays unchanged.
 
 ```python hide
 def true_colour(i, gain=3.2):
@@ -78,6 +99,10 @@ axs[0].set_ylabel("north (km)")
 fig.suptitle("The same 14 x 10 km box: full, nearly empty, full again", x=0.01, ha="left", fontweight="bold")
 plt.show()
 ```
+
+Compare the same box across dates. In July 2022, pale exposed ground takes the place of much of the lake. The remaining small patches warrant a closer look.
+
+Use the provider's labels to group clear pixels by surface and plot their mean reflectance and NDWI distributions.
 
 ```python hide
 cls = {"water (SCL 6)": 6, "vegetation (SCL 4)": 4, "bare soil (SCL 5)": 5}
@@ -97,25 +122,23 @@ print("SCL water pixels with NDWI > 0: %.1f%%" % (100 * (ND[0][m] > 0).mean()),
       "| SCL non-water with NDWI > 0: %.2f%%" % (100 * (ND[0][~m & valid[0]] > 0).mean()))
 ```
 
+Look for the water curve to drop in the near infrared and for the histograms to overlap. NDWI is positive for 97.7% of SCL water pixels and 0.23% of SCL non-water pixels. Even a small fraction of a large land class can give hundreds of disputed pixels. The rules share the image as a source of error.
+
 ## Where to cut: Otsu, a mixture, and how well it fits
 
-NDWI above zero is a physical statement: more green than near infrared. But zero is a convention, and an analyst can choose another cut from the data. Two classic automatic choices:
+### Compare the cuts
 
-- **Otsu**: choose the threshold that maximises the between-class variance of the histogram. It is a one-dimensional analogue of choosing a cut between two peaks to separate them best.
-- **Two-component mixture**: fit $p(x)=w\,\mathcal{N}(\mu_1,\sigma_1)+(1-w)\,\mathcal{N}(\mu_2,\sigma_2)$ by maximum likelihood with EM, and cut where the posterior probability of the water component is 0.5.
+Take NDWI values $-0.6,-0.4,0.4,0.6$. A cut at zero leaves equal groups with means $-0.5$ and $0.5$. **Otsu's threshold** maximises $w_0w_1(m_0-m_1)^2$, where $w_j$ is the fraction in group $j$ and $m_j$ its mean. Here the score is $0.5\times0.5\times1^2=0.25$. Photograph-sized samples use histogram counts and bin centres.
 
-The table compares them on every date. On the 11 dates where water is a real fraction of the box, they give thresholds from -0.27 to 0.37 and areas within 4% of the NDWI > 0 area (2018-01-20: 19.8 and 19.5 km2 against 20.1), except the mixture on 2024-10-10 (29.5 against 26.8). On the drought date and on 2024-06-17 they fail badly: water is 0.5% to 2.3% of the pixels, so both methods split vegetation from bare soil and report 48 to 140 km2 of "water". The 2024-07-02 scene also goes wrong (18 km2 against 14.7) because haze moves the distribution. Both methods assume that the class you want is a big, separate hump. A fixed physical threshold does not, so the rest of the chapter uses zero and treats the automatic cuts as a sensitivity check.
+A **Gaussian mixture** combines two normal densities with weights that sum to one. For NDWI $x$, write $p(x)=wN_1(x)+(1-w)N_2(x)$, where $N_j$ is the normal density with fitted mean $\mu_j$ and standard deviation $\sigma_j$. At one pixel, if the shares are 0.8 and 0.2 and the densities are 0.5 and 3, the weighted densities are 0.4 and 0.6. The second component's membership probability is $0.6/(0.4+0.6)$.
 
-Now the goodness of fit, the thread of this course. Is the mixture a good description of the NDWI histogram on 2018-01-20? In figure 3 both humps are fitted well at their peaks, but the pixels in between (shoreline, shallows, mixed pixels) sit far above the two Gaussians. The QQ plot bends at the same place.
+The code takes the first grid point where membership in the higher-mean group exceeds half. Calling that group water is an assumption about the scene.
 
-For a number, use the largest gap between the data CDF and the mixture CDF, $D$. Two traps apply, and both are in `pages/gof.md`.
+::: details Going deeper
+The mixture maximises likelihood by expectation–maximisation (EM). It alternates estimating membership fractions and updating component weights, means and spreads from those fractions. If the half-probability crossing is absent on the grid, `argmax` on the all-false comparison returns the left endpoint. Inspect boundary cuts.
+:::
 
-1. **Sample size.** On all 349,816 pixels, $D=0.031$ and the textbook Kolmogorov p-value is $3\times10^{-291}$. That reflects the sample size, and it is wrong anyway because neighbouring pixels are strongly correlated.
-2. **Fitted parameters.** The Kolmogorov distribution is for a model fixed in advance. Here five parameters came from the same data. The fix is the parametric bootstrap: simulate from the fit, **refit**, recompute $D$.
-
-So take every 10th pixel in each direction (200 m apart, 3,499 of them) and bootstrap with refit. The null median of $D$ is 0.0094 and its 95th percentile 0.0137, against 0.0296 observed. None of 300 simulations came close, so $p<0.01$. Without the refit the null is too wide (median 0.0140 instead of 0.0094, the yellow histogram), which would make borderline fits pass.
-
-What to conclude: the model is rejected, and rightly. But the gap is 3 points of CDF, concentrated where mixed pixels live. The 50% cut sits at 0.37 instead of 0 and moves the area by 3%, which the next section carries as error. A rejected model whose answer is right within the uncertainty is usable.
+Compute cumulative weights and weighted sums with `np.cumsum` for Otsu's score. For the mixture, `x[:, None]` makes each pixel a row with one input. Compare the area columns for the three cut rules.
 
 ```python
 def otsu(x, bins=256):
@@ -145,6 +168,28 @@ thr = pd.DataFrame(rows).round(3)
 print(thr.to_string(index=False))
 ```
 
+| Date | Zero (km²) | Otsu (km²) | Mixture (km²) |
+|---|---:|---:|---:|
+| 2018-01-20 | 20.09 | 19.77 | 19.49 |
+| 2022-07-18 | 0.72 | 93.16 | 115.05 |
+| 2024-06-17 | 3.22 | 48.47 | 139.52 |
+| 2024-07-02 | 14.67 | 18.37 | 17.57 |
+| 2024-10-10 | 26.77 | 27.28 | 29.50 |
+
+Most other dates agree within about 4%. The drought mask covers about 0.5% of the box. The automatic methods split abundant land types when the target is scarce. Haze and flooded ground complicate July 2024, and the October mixture also assigns extra area. Use the zero cut for its physical band comparison, with the automatic cuts as checks.
+
+**Quick check.** Can two sharp peaks appear when water is scarce?
+
+::: details Answer
+Yes. They can represent two land types. Map the selected pixels to check what the split means.
+:::
+
+### Test the fitted distribution
+
+The [KS distance](05-goodness-of-fit-2.html) is the largest absolute gap between two cumulative distribution functions (CDFs). A CDF gives the fraction at or below a value. If three of four pixels lie below a cut where the model predicts one half, the gap there is $3/4-1/2=1/4$. The code checks both sides of each observed jump.
+
+The textbook KS reference assumes independent points and a CDF fixed before seeing them. Here nearby pixels share ground conditions, and the mixture has five parameters fitted to the data. Space the pixels farther apart and simulate a reference by **parametric bootstrap**: draw from the mixture, refit, and recompute the distance on each draw.
+
 ```python
 x0 = ND[0][valid[0]]
 P0 = fit_mix(x0)
@@ -171,6 +216,23 @@ print("thinned sample n = %d: D = %.4f | null with refit: median %.4f, 95%% %.4f
       (len(thin), D_obs, np.median(D_null), np.quantile(D_null, .95), np.median(D_norefit)))
 print("parametric bootstrap p-value (300 refits): %.3f" % p_boot)
 ```
+
+| Comparison | Result |
+|---|---:|
+| All pixels, observed KS distance | 0.0309 |
+| All pixels, naive p-value | $3\times10^{-291}$ |
+| Thinned grid, observed KS distance | 0.0296 |
+| Refitted reference median | 0.0094 |
+| Refitted reference 95th percentile | 0.0137 |
+| Fixed-fit reference median | 0.0140 |
+
+The thinned grid has 3,499 pixels at 200 m spacing. Spacing reduces dependence without establishing independence. None of the 300 refitted repeats reaches the observed distance, giving the finite-simulation tail estimate $1/(300+1)\approx0.003$. Treat it as evidence of misfit relative to the simulated reference.
+
+::: details Going deeper
+The fixed-fit simulation leaves the model parameters unchanged. It gives the simulated sample less opportunity to agree with its model and yields a wider reference here. That can let a borderline misfit pass.
+:::
+
+Plot the component densities, their sum, the QQ plot (matching data and model quantiles), and the simulated distances.
 
 ```python hide
 xs = np.linspace(-1, 1, 400)
@@ -199,22 +261,28 @@ c.set_title("Bootstrap p = %.3f" % p_boot, fontsize=10); c.legend(fontsize=8)
 plt.show()
 ```
 
+The largest practical mismatch is between the peaks. **Mixed pixels**, which cover more than one surface, can land in that region. The cumulative gap is about three percentage points. The mixture cut of 0.37 changes the area by about 3% on this date. Compare that difference with the sensitivity allowances below before deciding whether the misfit matters.
+
 ## Area per date, and how wrong it is
 
-The area of a mask is its pixel count times 400 m2. Any single number needs a way to be wrong, and there are four here.
+How much can the area move? Imagine three adjacent pixels, water, water, land. The mapped area is $2\times400=800$ m². Only the second water pixel touches land. Assigning it half water would lower that estimate by $400/2=200$ m².
 
-- **Threshold.** Move the cut from $-0.1$ to $+0.1$ and take half the range of the area. I chose 0.1 because the two humps have standard deviations of 0.07 and 0.12. Figure 6 shows the choice is not delicate: the curve is flat near zero.
-- **Mixed pixels.** A 20 m pixel on the shore is part water, part land. Count the water pixels that touch land (figure 4, orange). Each is between 0% and 100% water, so I take half the count times 400 m2 as a bound.
-- **Second opinion.** The absolute difference between the NDWI area and the SCL water area. The table also holds MNDWI, with shortwave infrared instead of near infrared (Xu, 2006).
-- **Clouds.** Pixels flagged as cloud, shadow or cirrus cannot be seen. Define the basin as every pixel that was water on some clear date (28.5 km2). On each date, count the basin pixels that are hidden and, if they were wet in the same proportion as the visible basin, estimate what is missing.
+| Source | What to compute |
+|---|---|
+| Threshold | Half the area difference between cuts at −0.1 and +0.1. The fitted peak spreads motivate the tested range. |
+| Shoreline | Half the area of water pixels touching clear land above, below, left or right. |
+| Shared-source disagreement | Absolute area gap against SCL. Compare also with **MNDWI**, the modified index that substitutes shortwave infrared for NIR (Xu, 2006). |
+| Hidden basin | Area you cannot classify within the union of water masks from dates with more than 99% clear coverage. |
 
-The first three combine in quadrature into `err`. The cloud term is one-sided and kept apart. It matters on a single date.
+Combine the first three terms as $e=\sqrt{t^2+b^2+s^2}$ for threshold, boundary and SCL differences $t,b,s$. Allowances of $3,4,0$ would give $5$. The three allowances may move together. The resulting bar is a sensitivity estimate with no stated coverage probability.
 
-Results. On 2018-01-20 the area is 20.09 km2 with error 0.54 (3%). The last three dates are 26.77, 26.97 and 26.99 km2 with errors 1.3, 3.0 and 1.2; the 3.0 is on 2025-04-08, where SCL labels 8,023 pixels (3.2 km2) as unclassified. The basin envelope is 28.5 km2, so December 2025 is at 95% of the largest extent seen.
+Keep hidden area separate. If four of six visible basin pixels are wet and three are hidden, applying the visible wet fraction gives $3\times4/6=2$ additional pixels. The visibility-only upper allowance counts all three hidden pixels as wet.
 
-The drought date, 2022-07-18, has 0.72 km2 with an error of 0.47: two thirds of the value. A small lake has almost as much shore as a big one, so the relative error explodes. Figure 5 has one more odd date: 2024-07-02, 89% clear. Here 6.8 km2 of the basin is hidden, so the printed 14.7 km2 is a lower bound. If the hidden part were as wet as the rest you would add about 4.6 km2, and at most 6.8. The threshold term is also large (6.7 km2) because haze and turbid flooded ground push pixels through zero. Report "at least 14.7 km2, probably near 19, at most 21.5". Do not drop the date: it is the only one just after the storm.
+::: details Going deeper
+Binary dilation with a cross marks each true cell and its four direct neighbours. Intersect expanded clear land with water to find water-side edge pixels. Intersect expanded water with clear land to find the other side.
+:::
 
-The story: 20.1 km2 in January 2018, a steady fall to 5.2 in February 2022, 0.72 in July 2022 (a 96% fall), a partial refill to 8.4 by October 2022, 5.9 in December 2023, 3.2 on 2024-06-17, at least 14.7 on 2 July, then 26.8 in October. Storm Alberto made landfall around 20 June 2024, and the two dates around it differ by at least 11.4 km2.
+Compute the basin envelope with `np.any(..., axis=0)`, which asks whether any selected date marked each pixel wet. Compare `err` with `area`, and use `up` for the estimated addition from the hidden basin.
 
 ```python
 from scipy import ndimage as ndi
@@ -251,6 +319,25 @@ print("basin envelope (ever water on a clear date): %.1f km2" % env_km2)
 print(U.round(2).to_string(index=False))
 ```
 
+The 28.5 km² envelope collects all observed water locations. December 2025 covers about 95% of this envelope.
+
+| Date | Area (km²) | Sensitivity (km²) |
+|---|---:|---:|
+| 2018-01-20 | 20.09 | 0.54 |
+| 2022-02-18 | 5.22 | 0.52 |
+| 2022-07-18 | 0.72 | 0.47 |
+| 2022-10-26 | 8.40 | 0.77 |
+| 2023-12-10 | 5.87 | 0.48 |
+| 2024-06-17 | 3.22 | 0.35 |
+| 2024-07-02 | 14.67 | 6.76 |
+| 2024-10-10 | 26.77 | 1.29 |
+| 2025-04-08 | 26.97 | 3.04 |
+| 2025-12-19 | 26.99 | 1.19 |
+
+The July 2022 minimum represents a 96% fall from the first scene. The bar is about two thirds of the remaining extent. In April 2025 the SCL difference dominates. The original scene diagnosis identified 8,023 unclassified pixels covering 3.2 km².
+
+Map the water-side and land-side edges and the unusable pixels.
+
 ```python hide
 i_show = [0, 6, 10]
 r0, r1 = np.clip(np.where(env.any(1))[0][[0, -1]] + [-15, 15], 0, 500); c0, c1 = np.clip(np.where(env.any(0))[0][[0, -1]] + [-15, 15], 0, 700)
@@ -270,6 +357,8 @@ fig.legend(handles=[Patch(color=c, label=l) for c, l in zip(["#f1f1ee", C.blue, 
 plt.show()
 ```
 
+The hidden patches in the storm scene cross the basin. Plot the time series with the cloud addition shown separately.
+
 ```python hide
 fig, ax = plt.subplots(figsize=(10, 3.9))
 t = U.date.astype("datetime64[ns]")
@@ -284,6 +373,10 @@ ax.legend(loc="center left", fontsize=8)
 plt.show()
 ```
 
+The July 2024 scene is about 89% clear and shows 14.7 km² of visible classified water. Within the envelope it could hide up to 6.8 km². Applying the visible fraction adds 4.6 km², putting the scenario near 19 km². Counting all of the hidden basin puts it at 21.5 km². These are conditional visibility scenarios. The threshold term alone is 6.71 km² because haze and flooded ground affect classification. Keep the scene because it is the only one just after Storm Alberto, around 20 June.
+
+Plot area over a grid of cuts to see where a small change near zero matters.
+
 ```python hide
 ts = np.linspace(-0.3, 0.3, 61)
 fig, ax = plt.subplots(figsize=(7, 3.4))
@@ -294,21 +387,19 @@ ax.set_xlabel("NDWI threshold"); ax.set_ylabel("water area (km2)"); ax.set_title
 plt.show()
 ```
 
+The shaded range is the one used in the estimate. A flat stretch near zero means small changes to the rule barely move the area for that scene.
+
+**Quick check.** Why keep the hidden allowance separate?
+
+::: details Answer
+Hidden water can only add to the visible classification. Changes to the classification rule can move the visible estimate in either direction.
+:::
+
 ## Does it make sense, and why area is not volume
 
-Three checks against the physics.
+### Check shape, brightness and speed
 
-**Nesting.** A reservoir fills from the lowest ground up, so the pixels wet when it is small should still be wet when it is larger. Sort the 13 clear dates by area and test each smaller mask inside the next larger one, allowing one pixel. The median share is 0.991 and 11 of 12 pairs are at 0.95 or more. The exception is a real finding: only 68% of the drought-date "water" is wet on 2024-06-17. The 0.72 km2 on 2022-07-18 includes bright wet mud and shallow pools, not clean water. It is the weakest number in the series, and the error bar already said so.
-
-**Deep water looks the same every time.** 1,138 pixels (0.46 km2) are wet on all 13 dates. Their near-infrared reflectance is 0.006 to 0.031 on most dates and the green is 0.09 to 0.13 up to December 2023. Two groups break this. On the drought date and on 2024-06-17 the core is bright (green 0.22 and 0.28, near infrared 0.16 and 0.18): it was shallow and muddy, not deep. From October 2024 the green drops to 0.02 to 0.05, and that coincides with processing baseline 05.11, so I cannot say whether it is a deeper, clearer lake or a processing change. I could not close this check. The area agrees with MNDWI within 0.1 km2 up to June 2024 and within 0.9 after, so it does not depend on it.
-
-**Speed.** Between 2024-06-17 and 2024-07-02 the area grows by at least 11.4 km2, or 0.76 km2 a day. The edge of the water on the second date is about 51 km of shore (2,529 pixels). A rise of that size needs the shoreline to move at least 226 m in 15 days, or 15 m a day, on average. On a gentle bank that is plausible for a big storm and impossible for evaporation or a leak. It is an inflow event, consistent with Alberto.
-
-### Area is not volume
-
-The utility's question was how much water. The satellite measured how much surface. The two are linked by the shape of the basin: $V(h)=\int_{h_0}^{h}A(h')\,\mathrm{d}h'$, where $A(h)$ is the surface area at level $h$. You need that curve from a bathymetric survey or the operator, or levels from a gauge or altimeter paired with the areas, which give $A(h)$ as a by-product. As a toy, suppose volume scales as a power of area, $V\propto A^{\alpha}$ (a cone has $\alpha=1.5$, a vertical-walled tank has $\alpha=1$). The table shows what that does. In July 2022 the reservoir had 2.7% of its latest area and anywhere from 0.1% to 2.7% of its volume, a factor of 27 apart, from an assumption that no image can check. Errors grow too: 10% in area is 15% in volume at $\alpha=1.5$.
-
-What you may say is extent: 0.7 km2 in July 2022, 27 km2 in December 2025, with these errors. Volume, percent full and days of supply need more.
+At a higher water level, a basin should usually retain the pixels that were wet at a lower level. This is **nesting**. Sort mostly clear masks by area and test overlap with the next larger mask, allowing one pixel of tolerance. Then check how the common wet core looks across processing baselines.
 
 ```python
 # 1. masks should nest: a pixel under water when the reservoir is small should be wet when it is bigger
@@ -325,18 +416,47 @@ print(pd.DataFrame({"date": [dates[i].date() for i in ok], "baseline": scenes.pr
                     "green": [np.nanmedian(band(i, "B03")[core]) for i in ok], "nir": [np.nanmedian(band(i, "B08")[core]) for i in ok]}).round(4).to_string(index=False))
 ```
 
+Median overlap is 0.991, with eleven of twelve pairs reaching 0.95. The drought mask overlaps the June 2024 mask by only 68%, consistent with shallow pools and wet mud in the drought classification.
+
+| Comparison for the 1,138-pixel core (0.46 km²) | Green reflectance | NIR reflectance |
+|---|---:|---:|
+| Typical earlier dates | 0.09–0.13 | 0.006–0.031 |
+| July 2022 | 0.22 | 0.16 |
+| June 2024 | 0.28 | 0.18 |
+| Baseline 05.11 dates | 0.02–0.05 | See printed values |
+
+The bright dates are consistent with shallows or mud. The later shift coincides with a processing change, so its cause remains unresolved. The MNDWI and NDWI areas agree within about 0.1 km² through June 2024 and within 0.9 km² on subsequent nearly clear dates. The July 2024 scene needs the separate cloud and threshold assessment.
+
+As a speed check, approximate the new surface as a strip. Divide its area by a rough shoreline length estimated from water edge pixels.
+
 ```python
 # 3. how fast would the shoreline have to move during the refill?
 i, j = 9, 10
 dA = U.area[j] - U.area[i]; days = (dates[j] - dates[i]).days
 wbj, _ = boundary_pixels(valid[j] & (ND[j] > 0), valid[j])
 perim_km = wbj.sum() * 0.02
-print("%s to %s (%d days): +%.1f km2 (a lower bound), %.2f km2/day" % (dates[i].date(), dates[j].date(), days, dA, dA / days))
-print("edge pixels on %s: %d, about %.0f km of shore if one pixel is 20 m: mean advance >= %.0f m (%.0f m/day)" %
+print("%s to %s (%d days): +%.1f km2 (mapped change), %.2f km2/day" % (dates[i].date(), dates[j].date(), days, dA, dA / days))
+print("edge pixels on %s: %d, about %.0f km of shore if one pixel is 20 m: estimated mean advance about %.0f m (%.0f m/day)" %
       (dates[j].date(), wbj.sum(), perim_km, 1000 * dA / perim_km, 1000 * dA / perim_km / days))
 ```
 
+The visible area grew by about 11.4 km² under the visible-area comparison, or 0.76 km²/day.
 
+The 2,529 edge pixels approximate 51 km of shore.
+
+This gives an estimated average advance of about 226 m over 15 days, or 15 m/day. Hidden pixels on either date and classification errors can change the estimated increase in either direction. The pixel count only approximates shoreline length. Neither calculation establishes a minimum. Rapid advance on gentle banks is consistent with storm inflow. Evaporation and leakage remove water.
+
+### From area to storage
+
+If area rises linearly from 2 to 4 m² between levels 0 and 1 m, the layer has mean area 3 m² and volume $3\times1=3$ m³. In general,
+
+$$
+V(h)=\int_{h_0}^{h}A(h')\,\mathrm{d}h'.
+$$
+
+Here $h_0$ is the reference level, $h$ the target level, and $A(h')$ the area at each intermediate level. Get the curve from the operator, a **bathymetric** survey of underwater terrain, or images paired with levels from a gauge or altimeter. Days of supply also require inflows and withdrawals.
+
+Try the assumed relation $V/V_{\mathrm{latest}}=(A/A_{\mathrm{latest}})^\alpha$. Vertical walls give $\alpha=1$ and a cone gives $\alpha=1.5$. The code adds a third shape and labels the reference `Vfull`, meaning the latest date in this comparison.
 
 ```python
 rel = (U.area / U.area.iloc[-1]).values
@@ -346,9 +466,18 @@ for alpha in (1.0, 1.5, 2.0):
 print(tab.iloc[[0, 5, 6, 9, 11, 13]].round(3).to_string(index=False))
 ```
 
+The July 2022 area was 2.7% of the latest area. The scenarios give about 0.1% to 2.7% of the latest volume, a factor of 27 using the rounded endpoints. At exponent 1.5, a 10% area error implies about 15% local relative volume error even with the shape specified.
+
+**Quick check.** What would one gauge reading and its matching mask give you?
+
+::: details Answer
+One point on the level–area curve. You need multiple paired levels or a survey to learn the curve.
+:::
+
 ## Getting another site
 
-The cube was built from a public catalogue, the STAC API of Earth Search, with free access to Sentinel-2 L2A. For another reservoir, a lake or a flood plain, you search by bounding box, dates and cloud cover, and then read only a window of each image. The code below was **not run** here: it needs the network, and the build must be reproducible offline. The same endpoint built the cube. Check `processing_baseline` and `earthsearch:boa_offset_applied`. From baseline 04.00 the data carry an offset of 1000 that some items have already removed and some have not, and an unremoved offset moves every NDWI. The builder here checks that on all 14 dates.
+::: details Going deeper
+The cube came from Earth Search, a public **STAC** catalogue, which lists geospatial assets and metadata. The example searches by bounding box, dates and cloud cover and inspects an asset's coordinate reference system (CRS). For a local crop, transform the box to that CRS and read only the relevant window. This example was not run because it requires the network.
 
 ```python norun
 import json, urllib.request
@@ -370,11 +499,24 @@ with rasterio.Env(AWS_NO_SIGN_REQUEST="YES"):
         print(ds.crs, ds.res, ds.shape)                   # 10 m, tile CRS; reproject the bbox to ds.crs before windowing
 ```
 
+Inspect `processing_baseline` and `earthsearch:boa_offset_applied` before interpreting pixel values. From baseline 04.00, the stored values may carry an offset of 1000 that some items already remove. An unremoved offset changes NDWI. The cube builder checks the convention on all 14 dates.
+:::
+
+### Before you practise
+
+Count classified water pixels using an explicit clear mask. Compare cuts and report the main source of area sensitivity for each date. Report hidden water separately. Pair area with water levels before estimating storage.
+
+| If you see | Use |
+|---|---|
+| Water is scarce | A physically motivated cut and a map check |
+| Many disputed shore pixels | A boundary sensitivity estimate |
+| Cloud over the basin | A visibility scenario and the clear fraction |
+
 ## Exercises
 
-Five exercises. Use the names given, so they do not replace the chapter's own functions.
+Use the supplied function names. Run each check after implementing its stub, then compare the solution with your approach.
 
-**15.1** NDWI that survives bad pixels.
+**15.1** Compute NDWI for arrays. Build a mask for finite, nonzero sums before dividing. Check that undefined pixels keep their original positions.
 
 ```python exercise=15.1
 def ndwi_index(green, nir):
@@ -403,7 +545,7 @@ def ndwi_index(green, nir):
     return out
 ```
 
-**15.2** Otsu by hand, on a sample with two obvious classes.
+**15.2** Return the histogram edge that maximises the Otsu score. Check where the cut goes when one class becomes rare.
 
 ```python exercise=15.2
 def otsu_cut(x, bins=256):
@@ -432,7 +574,7 @@ def otsu_cut(x, bins=256):
     return float(e[np.nanargmax(between) + 1])
 ```
 
-**15.3** Area and the number of edge pixels of a mask.
+**15.3** Count area and water-side edge pixels. Check only the four sides. A pixel can touch several land neighbours and still counts once.
 
 ```python exercise=15.3
 def mask_area_edges(water, pixel_m=20):
@@ -461,7 +603,7 @@ def mask_area_edges(water, pixel_m=20):
     return float(water.sum() * (pixel_m / 1000) ** 2), int((water & ~inner).sum())
 ```
 
-**15.4** The threshold error.
+**15.4** Return areas at the central, stricter and looser cuts. Predict their order before running the check.
 
 ```python exercise=15.4
 def area_range(nd, valid, t0=0.0, dt=0.1, pixel_m=20):
@@ -489,7 +631,7 @@ def area_range(nd, valid, t0=0.0, dt=0.1, pixel_m=20):
     return count(t0), count(t0 + dt), count(t0 - dt)
 ```
 
-**15.5** From area to volume, which is the missing piece.
+**15.5** Integrate a piecewise linear level–area curve to the requested level. For the last partial interval interpolate the area and use the average of its two endpoints.
 
 ```python exercise=15.5
 def volume_from_curve(levels, areas, h):
@@ -525,16 +667,18 @@ def volume_from_curve(levels, areas, h):
 
 ## Interview
 
-**Why not simply threshold NDWI at the value Otsu gives?**
+**When would you distrust an Otsu threshold for water?**
 
 ::: details Answer
-Otsu assumes two classes of comparable size. With 0.5% water, as in July 2022, it splits vegetation from bare soil and reports 93 km2. Zero has a physical meaning and does not depend on how much water there is.
+Otsu rewards separation weighted by group size. With 0.5% water, as in July 2022, it splits vegetation from bare soil and reports 93 km2. Zero has a physical meaning and does not depend on how much water there is.
 :::
 
 **The mixture is rejected by a bootstrap with p below 0.01. Why do you still use the area?**
 
 ::: details Answer
-The test says there is a misfit, not that it matters. The gap is 3 points of CDF, in the mixed pixels, and it changes the area by 3%, inside the error already carried. I thinned the sample and refitted in every bootstrap run, otherwise the p-value would be too large.
+The test says there is a misfit, not that it matters. The largest CDF gap occurs among mixed pixels. On the first date, the area difference is 20.094 − 19.492 = 0.602 km².
+
+That exceeds the 0.54 km² sensitivity estimate. If a payment hinges on that difference, inspect the disputed shoreline before choosing a method. Thinning reduces spatial dependence and refitting reproduces the original procedure. Remaining spatial dependence limits the p-value interpretation.
 :::
 
 **Your series says the area was 0.7 km2 in 2022. Was the reservoir 3% full?**
@@ -545,7 +689,7 @@ No. That is surface, not volume. Volume depends on the basin shape, which I do n
 
 ## Take it further
 
-Build a level proxy from the images alone: count on how many clear dates each pixel was wet (often wet is low ground), sort pixels by that count and plot cumulative area against it. It is an uncalibrated hypsometric curve, and one gauge reading would calibrate it.
+Build a level proxy from the images alone: count on how many clear dates each pixel was wet (often wet is low ground), sort pixels by that count and plot cumulative area against it. This ranks pixels by a rough proxy for elevation. Pair several mask areas with measured levels to calibrate the proxy in metres.
 
 References:
 
