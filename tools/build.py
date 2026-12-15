@@ -225,16 +225,25 @@ def notebook(meta, parts):
     stop = False
     for k, c in parts:
         if k == "md":
-            if meta["kind"] == "briefs" and "## Reference solution" in c:
-                c, stop = c.split("## Reference solution")[0], True
-            if stop and "## What to charge" in c:
-                c, stop = "## What to charge" + c.split("## What to charge", 1)[1], False
-            elif stop and not c.strip():
-                continue
-            c = re.sub(r"^::: details (.*)$", r"<details><summary>\1</summary>\n", c, flags=re.M)
-            c = re.sub(r"^::: note ?(.*)$", r"**\1**\n", c, flags=re.M)
-            c = re.sub(r"^:::\s*$", "", c, flags=re.M)
-            if c.strip() and not (stop and "## Reference solution" not in c and "## " not in c):
+            # A brief may have prose both before and after the worked solution
+            # in a single Markdown cell. Never expose the worked memo.
+            if meta["kind"] == "briefs":
+                visible = []
+                for line in c.splitlines(keepends=True):
+                    if line.strip() == "## Reference solution":
+                        stop = True
+                    elif line.startswith("## What to charge"):
+                        stop = False
+                    if not stop:
+                        visible.append(line)
+                c = "".join(visible)
+            # Notebook Markdown cells render independently. Only fold a
+            # complete answer. A note spanning code cells remains readable.
+            c = re.sub(r"^::: details ([^\n]+)\n(.*?)^:::[ \t]*$",
+                       r"<details><summary>\1</summary>\n\n\2\n</details>", c, flags=re.M | re.S)
+            c = re.sub(r"^::: (?:note|details) ?(.*)$", r"**\1**\n", c, flags=re.M)
+            c = re.sub(r"^:::[ \t]*$", "", c, flags=re.M)
+            if c.strip():
                 cells.append(nbformat.v4.new_markdown_cell(c.strip()))
         elif stop or c["kind"] == "solution":
             continue
@@ -260,6 +269,11 @@ def main():
     files = [Path(a).resolve() for a in args] or sources()
     built = []
     for f in files:
+        if check and f.parent == ROOT / "pages":
+            title, body = f.read_text().split("\n", 1)
+            assert title.startswith("# ") and md(body).strip(), f
+            print(f"== {f.stem}: guide rendered")
+            continue
         meta, parts = parse(f)
         outs = execute(meta, parts)
         body, toc = render(meta, parts, outs)

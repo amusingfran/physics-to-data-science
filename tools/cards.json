@@ -93,7 +93,7 @@
   "id": "gof-16",
   "topic": "gof",
   "q": "What is the Lilliefors correction?",
-  "a": "A KS test of normality in which the mean and standard deviation are estimated from the same sample. Standard KS critical values are then too lenient, so Lilliefors tabulates larger critical values, or you can use a bootstrap."
+  "a": "A KS test of normality in which the mean and standard deviation are estimated from the same sample. Standard KS critical values are then too lenient, so Lilliefors uses smaller critical values at the same significance level, or you can use a bootstrap."
  },
  {
   "id": "gof-17",
