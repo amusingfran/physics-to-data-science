@@ -129,7 +129,7 @@ Keep fixed sections, first imports, execution order, seeds, data, results and al
 | 07-magic-signal-background.md | “Its gradient is” appears after the entire training loop. | full | Edited · pending final QA |
 | 08-sql-1-chinook.md | “The invoice header says one total, the invoice lines say another” implies disagreement before the join introduces it. | partial | Edited · pending final QA |
 | 09-sql-2-messy-retail.md | “First, flag every line with a window function” assumes syntax taught later. | full | Edited · pending final QA |
-| 10-experiments.md | “because the e-mail works for everyone” infers individual benefit from subgroup averages. | full | Planned |
+| 10-experiments.md | “because the e-mail works for everyone” infers individual benefit from subgroup averages. | full | Edited · pending final QA |
 | 11-credit-risk.md | “The file has PD only.” The file records outcomes. The model estimates probabilities. | full | Planned |
 | 12-forecasting-load.md | “A lag of 24 hours is fine” conflicts with midnight on D−1 for later hours of D. | full | Planned |
 | 13-ship-it.md | “The app below is the real file” leads into an entire module before tracing one interaction. | partial | Planned |
