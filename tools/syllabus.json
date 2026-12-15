@@ -1,0 +1,22 @@
+{
+ "parts": [
+  {"id": "lab", "title": "Foundations and physics lab", "weeks": "1-6", "goal": "Fit, test and classify with data whose answer is known, so you can trust your tools."},
+  {"id": "industry", "title": "Industry core", "weeks": "7-13", "goal": "SQL, experiments, credit risk and forecasting. Two published projects, then the Data Scientist headline."},
+  {"id": "satellite", "title": "Sensors, satellite and climate", "weeks": "14-18", "goal": "Machines, a reservoir seen from orbit, solar yield and extreme rain."},
+  {"id": "production", "title": "Production", "weeks": "19-20", "goal": "Turn a notebook into something that runs every Monday without you."},
+  {"id": "quant", "title": "Quant", "weeks": "21-26", "goal": "Fat tails, risk limits, factors and backtests that survive an audit. Then interviews."}
+ ],
+ "chapters": [
+  ["01", "python-for-julia-users", "lab", "1"], ["02", "probability-by-simulation", "lab", "2"], ["03", "least-squares-nist", "lab", "2"],
+  ["04", "goodness-of-fit-1", "lab", "3"], ["05", "goodness-of-fit-2", "lab", "4"], ["06", "cern-find-a-particle", "lab", "5"], ["07", "magic-signal-background", "lab", "6"],
+  ["08", "sql-1-chinook", "industry", "7"], ["09", "sql-2-messy-retail", "industry", "8"], ["10", "experiments", "industry", "9"], ["11", "credit-risk", "industry", "10-11"], ["12", "forecasting-load", "industry", "12"], ["13", "ship-it", "industry", "13"],
+  ["14", "sensors-hydraulic", "satellite", "14"], ["15", "reservoir-from-space", "satellite", "15-16"], ["16", "solar-and-weather", "satellite", "17"], ["17", "extreme-rain", "satellite", "18"],
+  ["18", "production", "production", "19-20"],
+  ["19", "returns", "quant", "21"], ["20", "value-at-risk", "quant", "22"], ["21", "factors", "quant", "23"], ["22", "honest-backtest", "quant", "24"], ["23", "black-scholes", "quant", "24"]
+ ],
+ "briefs": [
+  ["B01", "disagreeing-spreadsheets", "6", true], ["B02", "best-customers", "8", true], ["B03", "who-gets-the-email", "9", false], ["B04", "who-to-call-first", "11", true],
+  ["B05", "bikes-next-week", "12", false], ["B06", "steel-power-bill", "14", false], ["B07", "alarm-nobody-trusts", "15", false], ["B08", "solar-bank-estimate", "17", true],
+  ["B09", "motor-tariff", "18", false], ["B10", "ai-for-the-fab", "19", false], ["B11", "fraud-two-hundred-a-day", "20", false], ["B12", "bot-that-made-forty-percent", "24", false]
+ ]
+}

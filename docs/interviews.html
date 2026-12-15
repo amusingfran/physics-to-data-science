@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interviews</title><meta name="description" content="This page prepares you for data science interviews after the course, written for a physicist who knows Julia and Mathematica, is new to Python, and is rusty in statistics. Every answer is a model answer you should rephrase in your own words and check against your own experience.">
+<script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}catch{}</script>
+<link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
+<body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html' aria-current=page>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
+<div class='band'><h1>Interviews</h1><p>This page prepares you for data science interviews after the course, written for a physicist who knows Julia and Mathematica, is new to Python, and is rusty in statistics. Every answer is a model answer you should rephrase in your own words and check against your own experience.</p></div><div class='wrap one' style='--p:var(--industry)'><main><h2>How the rounds work</h2>
+<p><strong>What rounds should you expect?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Formats vary by company, so ask the recruiter for the list at the first call. A common sequence is a recruiter screen (motivation, logistics, salary range), a technical screen (SQL and Python, live or in a shared document), a take-home test or a case study, and then a loop of 3 to 5 interviews: statistics, machine learning, a case, a project deep dive and a behavioural round. Do not assume a fixed order; some companies skip the take-home or put the case first.</p>
+</div></details>
+<p><strong>What do interviewers score?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Correctness, but also how you reach it. Interviewers look for four things: that you clarify the problem before you compute anything, that you reason out loud and say which assumption you are making, that you know the limits of your method, and that you say &quot;I do not know, here is how I would check&quot; instead of guessing. A correct answer with no reasoning scores lower than a partly correct answer with clear reasoning.</p>
+</div></details>
+<p><strong>How should you prepare for each round?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Practise the round, not only the topic. For SQL and Python, write the code on a blank page with a timer, without autocomplete, and then run it on small made-up data. For statistics, explain each concept aloud in two sentences, without formulas. For cases, use the structure in the Case studies section and practise on a real product you use.</p>
+</div></details>
+<h2>SQL</h2>
+<p>Each SQL answer uses the same made-up schema, so you can run it yourself with DuckDB on small tables:</p>
+<ul>
+<li><code>customers(customer_id, name, country, signup_date)</code>: one row per customer.</li>
+<li><code>orders(order_id, customer_id, order_date, amount, status)</code>: one row per order; <code>status</code> is <code>paid</code>, <code>refunded</code> or <code>cancelled</code>.</li>
+<li><code>order_items(order_id, product_id, quantity, unit_price)</code>: one row per product line of an order.</li>
+<li><code>products(product_id, name, category)</code>: one row per product.</li>
+<li><code>loans(loan_id, customer_id, origination_date, amount, defaulted)</code>: one row per loan; <code>defaulted</code> is a boolean.</li>
+</ul>
+<p><strong>Revenue: who are the three biggest paying customers in 2025?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Filter to paid orders in 2025 before you aggregate, then sort and take the top three. Use a half-open date range, so that orders on 31 December are kept and orders on 1 January 2026 are not.</p>
+<pre><code class="language-sql">SELECT c.customer_id, c.name, SUM(o.amount) AS revenue_2025
+FROM customers AS c
+JOIN orders AS o ON o.customer_id = c.customer_id
+WHERE o.status = 'paid'
+  AND o.order_date &gt;= DATE '2025-01-01'
+  AND o.order_date &lt; DATE '2026-01-01'
+GROUP BY c.customer_id, c.name
+ORDER BY revenue_2025 DESC
+LIMIT 3;
+</code></pre>
+</div></details>
+<p><strong>Which customers never placed an order?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use a LEFT JOIN and keep the rows where the order side is NULL. <code>NOT EXISTS</code> gives the same result and is often clearer to read; <code>NOT IN</code> is a trap when the subquery can return NULL.</p>
+<pre><code class="language-sql">SELECT c.customer_id, c.name
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.customer_id
+WHERE o.order_id IS NULL;
+</code></pre>
+</div></details>
+<p><strong>How do you get monthly paid revenue and its month-over-month growth?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Aggregate to months in a CTE, then use <code>LAG</code> over the months in order. The first month has no previous value, so its growth is NULL.</p>
+<pre><code class="language-sql">WITH monthly AS (
+  SELECT date_trunc('month', order_date) AS month, SUM(amount) AS revenue
+  FROM orders
+  WHERE status = 'paid'
+  GROUP BY 1
+)
+SELECT month,
+       revenue,
+       revenue - LAG(revenue) OVER (ORDER BY month) AS change,
+       revenue / LAG(revenue) OVER (ORDER BY month) - 1 AS growth
+FROM monthly
+ORDER BY month;
+</code></pre>
+</div></details>
+<p><strong>How do you find the latest order for each customer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Number the orders per customer with <code>ROW_NUMBER</code>, newest first, and keep number 1. Add <code>order_id</code> to the sort so that ties give a deterministic result.</p>
+<pre><code class="language-sql">SELECT customer_id, order_id, order_date, amount
+FROM (
+  SELECT o.*,
+         ROW_NUMBER() OVER (
+           PARTITION BY customer_id
+           ORDER BY order_date DESC, order_id DESC
+         ) AS rn
+  FROM orders AS o
+) AS ranked
+WHERE rn = 1;
+</code></pre>
+</div></details>
+<p><strong>What is the default rate by quarter of origination, from the loans table?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Group by the quarter of origination and average an indicator that is 1 for a default. Count the loans next to the rate, because a rate over three loans means very little. Note that recent quarters are right-censored: their loans have not had time to default, so check the observation window before reading them as good news.</p>
+<pre><code class="language-sql">SELECT date_trunc('quarter', origination_date) AS cohort,
+       COUNT(*) AS loans,
+       AVG(CASE WHEN defaulted THEN 1.0 ELSE 0.0 END) AS default_rate
+FROM loans
+GROUP BY 1
+ORDER BY 1;
+</code></pre>
+</div></details>
+<p><strong>Your query joins orders to order_items and sums orders.amount. The total is too large. Why, and how do you fix it?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>An order with three product lines appears three times after the join, so its <code>amount</code> is added three times. This is join fan-out. Either filter the orders with <code>EXISTS</code>, which does not multiply rows, or aggregate <code>order_items</code> to the order level before joining.</p>
+<pre><code class="language-sql">-- Wrong: each order is counted once per product line
+SELECT SUM(o.amount)
+FROM orders AS o
+JOIN order_items AS i ON i.order_id = o.order_id;
+
+-- Right: each order is counted once
+SELECT SUM(o.amount)
+FROM orders AS o
+WHERE EXISTS (
+  SELECT 1 FROM order_items AS i WHERE i.order_id = o.order_id
+);
+</code></pre>
+</div></details>
+<p><strong>Which customers ordered in both January and February 2026?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Restrict to the two months, count the distinct months per customer and keep the customers where that count is 2. Counting rows instead of distinct months would give the wrong answer for a customer with two orders in January.</p>
+<pre><code class="language-sql">SELECT customer_id
+FROM orders
+WHERE order_date &gt;= DATE '2026-01-01'
+  AND order_date &lt; DATE '2026-03-01'
+GROUP BY customer_id
+HAVING COUNT(DISTINCT date_trunc('month', order_date)) = 2;
+</code></pre>
+</div></details>
+<p><strong>Which orders are larger than that customer's average order?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A window function can compute the average per customer, but it cannot appear in a <code>WHERE</code> clause of the same query. Compute it in a subquery and filter in the outer query.</p>
+<pre><code class="language-sql">SELECT order_id, customer_id, amount
+FROM (
+  SELECT order_id,
+         customer_id,
+         amount,
+         AVG(amount) OVER (PARTITION BY customer_id) AS customer_avg
+  FROM orders
+) AS t
+WHERE amount &gt; customer_avg;
+</code></pre>
+</div></details>
+<h2>Python and pandas</h2>
+<p>The answers below run with pandas, NumPy and SciPy. They are shown here, not run by the course builder; each one has an <code>assert</code> so you can check your own version.</p>
+<p><strong>How do you total spend per customer, largest first?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Group by the customer, sum, and sort. <code>as_index=False</code> keeps <code>customer_id</code> as a column, which is easier to join later.</p>
+<pre><code class="language-python">import pandas as pd
+
+orders = pd.DataFrame({
+    &quot;customer_id&quot;: [1, 2, 1, 3, 2, 1],
+    &quot;amount&quot;: [120.0, 35.5, 80.0, 10.0, 64.5, 15.0],
+})
+top = (orders.groupby(&quot;customer_id&quot;, as_index=False)[&quot;amount&quot;].sum()
+       .sort_values(&quot;amount&quot;, ascending=False)
+       .reset_index(drop=True))
+print(top)
+assert top.loc[0, &quot;customer_id&quot;] == 1
+assert abs(top.loc[0, &quot;amount&quot;] - 215.0) &lt; 1e-9
+</code></pre>
+</div></details>
+<p><strong>How do you find missing values, and how do you fill them without leaking information?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Count the missing values per column with <code>isna().sum()</code>. Compute the fill value, here the median, on the training data only, and then apply it to the test data. Computing it on the full data before splitting leaks information from the test set.</p>
+<pre><code class="language-python">import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({
+    &quot;age&quot;: [34, np.nan, 51, 29, np.nan],
+    &quot;city&quot;: [&quot;Merida&quot;, None, &quot;Puebla&quot;, &quot;Merida&quot;, &quot;Toluca&quot;],
+})
+print(df.isna().sum())
+median_age = df[&quot;age&quot;].median()  # in a real project, compute this on the training split only
+df[&quot;age&quot;] = df[&quot;age&quot;].fillna(median_age)
+assert df[&quot;age&quot;].isna().sum() == 0
+assert df.loc[1, &quot;age&quot;] == median_age
+</code></pre>
+</div></details>
+<p><strong>How do you join orders to customers and check that the join did what you expect?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Pass <code>validate=&quot;many_to_one&quot;</code> so pandas raises an error if the customer key is not unique, and <code>indicator=True</code> to see which orders found no customer. Silent row duplication is the most common bug in pandas work.</p>
+<pre><code class="language-python">import pandas as pd
+
+customers = pd.DataFrame({&quot;customer_id&quot;: [1, 2, 3], &quot;country&quot;: [&quot;MX&quot;, &quot;MX&quot;, &quot;US&quot;]})
+orders = pd.DataFrame({
+    &quot;order_id&quot;: [10, 11, 12, 13],
+    &quot;customer_id&quot;: [1, 1, 2, 4],
+    &quot;amount&quot;: [100, 50, 70, 20],
+})
+merged = pd.merge(orders, customers, on=&quot;customer_id&quot;, how=&quot;left&quot;,
+                  validate=&quot;many_to_one&quot;, indicator=True)
+print(merged[&quot;_merge&quot;].value_counts())
+unmatched = merged.loc[merged[&quot;_merge&quot;] == &quot;left_only&quot;, &quot;order_id&quot;].tolist()
+assert unmatched == [13]
+assert len(merged) == len(orders)
+</code></pre>
+</div></details>
+<p><strong>How do you keep only the latest record per customer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Sort by the timestamp, then drop duplicates on the key while keeping the last row. Sorting first is the step people forget.</p>
+<pre><code class="language-python">import pandas as pd
+
+events = pd.DataFrame({
+    &quot;customer_id&quot;: [1, 1, 2, 2, 2],
+    &quot;updated_at&quot;: pd.to_datetime([&quot;2026-01-03&quot;, &quot;2026-02-10&quot;, &quot;2026-01-15&quot;,
+                                  &quot;2026-01-20&quot;, &quot;2026-01-18&quot;]),
+    &quot;plan&quot;: [&quot;basic&quot;, &quot;pro&quot;, &quot;basic&quot;, &quot;basic&quot;, &quot;pro&quot;],
+})
+latest = (events.sort_values(&quot;updated_at&quot;)
+                .drop_duplicates(subset=&quot;customer_id&quot;, keep=&quot;last&quot;)
+                .sort_values(&quot;customer_id&quot;)
+                .reset_index(drop=True))
+print(latest)
+assert latest.loc[latest[&quot;customer_id&quot;] == 2, &quot;plan&quot;].item() == &quot;basic&quot;
+</code></pre>
+</div></details>
+<p><strong>How do you write the Kolmogorov-Smirnov statistic by hand and check it against SciPy?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>With the sorted sample <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></msub><mo>&#x02264;</mo><mo>&#x02026;</mo><mo>&#x02264;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo stretchy="false">&#x00029;</mo></mrow></msub></mrow></math></span> and the model CDF <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>F</mi></mrow></math></span>, the statistic is the larger of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mo>max</mo><mi>i</mi></msub><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo>&#x0002F;</mo><mi>n</mi><mo>&#x02212;</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mo>max</mo><mi>i</mi></msub><mo stretchy="false">&#x00028;</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x02212;</mo><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>n</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Both sides are needed because the empirical CDF jumps at each point.</p>
+<pre><code class="language-python">import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(42)
+x = np.sort(rng.normal(size=200))
+n = len(x)
+cdf = stats.norm.cdf(x)
+i = np.arange(1, n + 1)
+d_plus = np.max(i / n - cdf)
+d_minus = np.max(cdf - (i - 1) / n)
+d_manual = max(d_plus, d_minus)
+d_scipy = stats.kstest(x, &quot;norm&quot;).statistic
+print(round(d_manual, 6), round(d_scipy, 6))
+assert abs(d_manual - d_scipy) &lt; 1e-12
+</code></pre>
+</div></details>
+<p><strong>How do you pool bins until every expected count is at least 5, and then compute the Pearson statistic?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Pool the bin with the smallest expected count into its neighbour, repeat until no expected count is below 5, and then compute <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mo>&#x02211;</mo><mo stretchy="false">&#x00028;</mo><mi>O</mi><mo>&#x02212;</mo><mi>E</mi><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0002F;</mo><mi>E</mi></mrow></math></span>. Here the model is fully specified, so no parameter was fitted and the degrees of freedom are the number of pooled bins minus 1.</p>
+<pre><code class="language-python">import numpy as np
+from scipy import stats
+
+rng = np.random.default_rng(7)
+x = rng.normal(0, 1, size=300)
+edges = np.array([-np.inf, -3, -2, -1, 0, 1, 2, 3, np.inf])
+observed, _ = np.histogram(x, bins=edges)
+expected = np.diff(stats.norm.cdf(edges)) * len(x)
+
+def pool(obs, exp, min_exp=5.0):
+    obs, exp = list(map(float, obs)), list(map(float, exp))
+    while min(exp) &lt; min_exp and len(exp) &gt; 1:
+        i = int(np.argmin(exp))
+        j = i + 1 if i + 1 &lt; len(exp) else i - 1
+        lo, hi = min(i, j), max(i, j)
+        obs[lo] += obs[hi]
+        exp[lo] += exp[hi]
+        del obs[hi]
+        del exp[hi]
+    return np.array(obs), np.array(exp)
+
+obs_p, exp_p = pool(observed, expected)
+chi2 = np.sum((obs_p - exp_p) ** 2 / exp_p)
+dof = len(obs_p) - 1
+p_value = stats.chi2.sf(chi2, dof)
+print(obs_p, exp_p.round(1), round(chi2, 2), dof, round(p_value, 3))
+assert np.all(exp_p &gt;= 5)
+assert obs_p.sum() == len(x)
+</code></pre>
+</div></details>
+<h2>Statistics and goodness of fit</h2>
+<p>The questions are split into general statistics and goodness of fit. Goodness-of-fit questions are the ones you should practise most, because the physics background helps, and the traps are specific.</p>
+<h3>General statistics</h3>
+<p><strong>What is a p-value, and what is it not?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A p-value is the probability, assuming the null hypothesis is true, of a test statistic at least as extreme as the one you observed. It is not the probability that the null hypothesis is true, and it does not tell you the size of an effect. A p-value of 0.03 means the data would be unusual under the null; it does not mean there is a 97 percent chance the model is right.</p>
+</div></details>
+<p><strong>What is the difference between a 95 percent confidence interval and a credible interval?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A confidence interval is a procedure that contains the true value in 95 percent of repeated experiments. A Bayesian credible interval contains the parameter with 95 percent posterior probability, given the prior and the data. The credible interval answers the question people usually want to ask, but it depends on the prior, so check sensitivity to the prior.</p>
+</div></details>
+<p><strong>What is power, and why does it matter before you collect data?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Power is the probability of rejecting the null when a specified effect is real. It depends on the significance level, the effect size, the variance and the sample size. Before collecting data, a power calculation tells you the sample you need to detect the smallest effect that matters. A study with low power that finds nothing has told you almost nothing.</p>
+</div></details>
+<p><strong>Why use Welch's t test instead of the pooled t test?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Welch's test does not assume equal variances or equal group sizes. It uses separate variances and an approximate degrees-of-freedom formula. When the variances really are equal, it loses very little, so it is a safe default. The pooled test can give wrong p-values when the group sizes and variances differ together.</p>
+</div></details>
+<p><strong>You run ten tests at the 5 percent level, and one is significant. What is wrong?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>If all ten null hypotheses are true, the chance that at least one is significant is about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><msup><mn>0.95</mn><mrow><mn>10</mn></mrow></msup><mo>&#x02248;</mo><mn>0.40</mn></mrow></math></span>. One significant result out of ten is what you expect by chance. Correct for multiple testing: Bonferroni controls the chance of any false positive, and Benjamini-Hochberg controls the expected share of false discoveries among the ones you report.</p>
+</div></details>
+<p><strong>What is the bootstrap, and when does it fail?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The bootstrap resamples the data with replacement, recomputes the statistic each time, and uses the spread of the results as the uncertainty. It needs no formula, but it fails when the sample is too small to represent the population, when the statistic is not smooth (such as a maximum of a few points), and when the data are dependent, such as time series, where you need block bootstrap.</p>
+</div></details>
+<p><strong>Why does the standard error shrink like <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mi>n</mi></mrow></msqrt></mrow></math></span>?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The mean of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> independent values has variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C3;</mi><mn>2</mn></msup><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span>, so its standard deviation is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mo>&#x0002F;</mo><msqrt><mrow><mi>n</mi></mrow></msqrt></mrow></math></span>. Each additional data point helps less than the one before. To halve the uncertainty you need four times the data, which is why precision gains are expensive.</p>
+</div></details>
+<h3>Goodness of fit</h3>
+<p><strong>Your model gives an expected count in each of 10 bins, and you fitted two parameters to the same histogram. What is the null distribution of the Pearson chi-square?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Approximately chi-square with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi></mrow></math></span> degrees of freedom: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>10</mn></mrow></math></span> bins and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> fitted parameters, so 7 degrees of freedom. This assumes every expected count is at least about 5; pool bins if not. The approximation is not exact, so for a serious result, confirm the p-value with a simulation.</p>
+</div></details>
+<p><strong>Why is the number of degrees of freedom <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi></mrow></math></span> and not <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Each parameter fitted by maximum likelihood to the same binned data pulls the expected counts toward the observed ones, so it removes one degree of freedom from the residuals. If you forget this, the reference distribution has too many degrees of freedom, the p-value is too large, and the test is too lenient.</p>
+</div></details>
+<p><strong>You fit a normal distribution to 50 points and run a KS test with the fitted mean and standard deviation. The p-value is 0.20. Should you believe it?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>No, not as it stands. The fitted parameters were estimated from the same data, which makes the KS statistic smaller than it would be for a fixed model, so the standard tables give a p-value that is too large. The fix is a parametric bootstrap: simulate samples from the fitted normal, refit the mean and standard deviation in each sample, recompute the KS statistic, and count how often it is at least as large as the observed one. Here is a short version to run:</p>
+<pre><code class="language-python">import numpy as np
+from scipy import stats
+
+def ks_fitted_normal(x):
+    mu, sd = x.mean(), x.std(ddof=1)
+    return stats.kstest(x, stats.norm(mu, sd).cdf).statistic
+
+rng = np.random.default_rng(1)
+x = rng.standard_t(df=5, size=100)  # heavier tails than the normal model
+d_obs = ks_fitted_normal(x)
+naive_p = stats.kstest(x, stats.norm(x.mean(), x.std(ddof=1)).cdf).pvalue
+
+B = 2000
+d_sim = np.array([
+    ks_fitted_normal(rng.normal(x.mean(), x.std(ddof=1), size=x.size))
+    for _ in range(B)
+])
+boot_p = (1 + np.sum(d_sim &gt;= d_obs)) / (1 + B)
+print(f&quot;naive p = {naive_p:.3f}, bootstrap p = {boot_p:.3f}&quot;)
+assert 0 &lt; boot_p &lt;= 1
+</code></pre>
+</div></details>
+<p><strong>Which test is better for misfit in the tails, KS or Anderson-Darling?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Anderson-Darling. The KS statistic uses only the largest deviation of the CDF, which usually happens near the middle of the distribution, so it is weak in the tails. Anderson-Darling weights the squared deviation by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">[</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>F</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">]</mo></mrow></math></span>, which grows near 0 and 1, so it is much more sensitive to tail misfit. Use both if you care about tails: KS for the bulk, Anderson-Darling for the tails.</p>
+</div></details>
+<p><strong>A reduced chi-square is 0.6 with 40 degrees of freedom. What do you say?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The standard deviation of the reduced chi-square is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mn>40</mn></mrow></msqrt><mo>&#x02248;</mo><mn>0.22</mn></mrow></math></span>, so 0.6 lies <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.4</mn><mo>&#x0002F;</mo><mn>0.22</mn><mo>&#x02248;</mo><mn>1.8</mn></mrow></math></span> standard deviations below 1. That is unusual enough to check. The likely explanations are overestimated error bars, or a model with too many free parameters for the data. Look at the uncertainties before celebrating a good fit.</p>
+</div></details>
+<p><strong>What is a QQ plot, and what should a pull distribution look like?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A QQ plot compares the sorted data with the model quantiles; a straight line of slope 1 means the model matches the data, and curvature shows where it fails. A pull is the residual divided by its uncertainty, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mtext>meas</mtext></mrow></msub><mo>&#x02212;</mo><msub><mi>x</mi><mrow><mtext>true</mtext></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>&#x003C3;</mi></mrow></math></span>. If the errors are right, pulls are standard normal, with mean 0 and standard deviation 1. A pull width of 1.5 means the uncertainties are too small by about that factor.</p>
+</div></details>
+<p><strong>Two million events reject your model at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.001</mn></mrow></math></span>, but the residuals look within 0.5 percent of the model. What do you do?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Separate statistical significance from practical importance. With two million events, a 0.5 percent misfit can be significant, so the test is telling you that the model is not exactly right, not that it is useless. Report the size and shape of the misfit, check whether it matters for the decision, look for structure in the residuals, and compare with a more flexible model using AIC or BIC. Then say it plainly: the model is measurably imperfect, by this much, here, and it does or does not change the decision.</p>
+</div></details>
+<h2>Machine learning</h2>
+<p><strong>Why keep a separate test set?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A test set gives an unbiased estimate of generalisation only if it was never used to choose the model or its hyperparameters. Every time you look at it to make a decision, it becomes part of the validation process. Keep it untouched until the end, or use nested cross-validation.</p>
+</div></details>
+<p><strong>What is the bias-variance trade-off?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The expected squared error of a prediction splits into bias squared, variance and irreducible noise. Simple models have high bias and low variance, so they miss structure. Flexible models have low bias and high variance, so they chase noise. Model selection is choosing the complexity where the sum is smallest on data the model has not seen.</p>
+</div></details>
+<p><strong>What does <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span>-fold cross-validation estimate, and why is it wrong for time series?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It estimates the average out-of-sample error over <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> train-validation splits, which you use to choose hyperparameters or compare models. For time series, random folds train on the future to predict the past, which leaks information. Use rolling-origin or expanding-window validation, where every test point comes after its training data.</p>
+</div></details>
+<p><strong>What does L1 regularisation do differently from L2?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Both shrink the coefficients. L2 adds <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo fence="false" stretchy="false">&#x02016;</mo><mi>&#x003B2;</mi><msup><mo fence="false" stretchy="false">&#x02016;</mo><mn>2</mn></msup></mrow></math></span> and shrinks all coefficients smoothly toward zero; it is ridge regression, and it works well with correlated predictors. L1 adds <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo fence="false" stretchy="false">&#x02016;</mo><mi>&#x003B2;</mi><msub><mo fence="false" stretchy="false">&#x02016;</mo><mn>1</mn></msub></mrow></math></span>; its corner at zero often sets some coefficients exactly to zero, which is why the lasso selects features. With strongly correlated predictors, the lasso picks one of them more or less arbitrarily.</p>
+</div></details>
+<p><strong>What does logistic regression output, and why use log-loss to fit it?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It outputs a probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mo stretchy="false">&#x00028;</mo><msup><mi>&#x003B2;</mi><mi>T</mi></msup><mi>x</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msup><mi>e</mi><mrow><mo>&#x02212;</mo><mi>z</mi></mrow></msup><mo stretchy="false">&#x00029;</mo></mrow></math></span>, so the model is linear in the log-odds. Fitting by maximum likelihood is the same as minimising the cross-entropy, also called log-loss. Log-loss punishes confident wrong predictions heavily, and it is a proper scoring rule: its minimum is at the true probabilities.</p>
+</div></details>
+<p><strong>A fraud model has 99.5 percent accuracy. Is it good?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Not necessarily. If only 0.5 percent of transactions are fraud, a model that never flags anything has the same accuracy. Report precision <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi><mi>P</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>T</mi><mi>P</mi><mo>&#x0002B;</mo><mi>F</mi><mi>P</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, recall <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi><mi>P</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>T</mi><mi>P</mi><mo>&#x0002B;</mo><mi>F</mi><mi>N</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, and the cost at the threshold you would use. Then ask how many alerts a day the team can review, because that sets the precision you can afford.</p>
+</div></details>
+<p><strong>What do precision and recall measure, and how do you pick a threshold?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Precision is the fraction of flagged cases that are real; recall is the fraction of real cases that you flag. Moving the threshold trades one against the other. Pick the threshold from costs: the cost of a missed case against the cost of a false alarm, subject to a review capacity. Show the precision-recall curve so the reader sees the whole trade-off.</p>
+</div></details>
+<p><strong>What does ROC AUC mean, and when does it mislead?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>ROC AUC is the probability that a random positive gets a higher score than a random negative. It is independent of the threshold and of prevalence, which is its strength. It misleads for rare events: with millions of negatives, a model can have a high AUC while its precision at any useful threshold is poor. Use the precision-recall curve in that case.</p>
+</div></details>
+<p><strong>What is data leakage, and can you give an example?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Leakage is information about the target that would not be available at prediction time. A classic example: a churn model with a feature &quot;number of support tickets in the next 30 days&quot;, or a fraud model with a feature that is updated after the investigation. Validation scores look excellent and production performance collapses. Check the timestamp of every feature, and fit scalers and imputers inside each training fold.</p>
+</div></details>
+<p><strong>How does a random forest differ from gradient boosting?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A random forest averages many deep trees, each trained on a bootstrap sample with random feature subsets, which mainly reduces variance. Gradient boosting builds shallow trees one after another, each fitted to the negative gradient of the loss, which mainly reduces bias. Boosting usually gives the better score with careful tuning, and the forest is harder to overfit with default settings.</p>
+</div></details>
+<p><strong>What is calibration, and why is accuracy not enough?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A classifier is calibrated if events it gives probability 0.2 happen about 20 percent of the time. A model can rank well (high AUC) and still be badly calibrated, which matters when the probability is used to set prices or to compare with a threshold. Check a reliability diagram and recalibrate with Platt scaling or isotonic regression on held-out data.</p>
+</div></details>
+<p><strong>What is concept drift, and how do you detect it?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Concept drift is a change in the relationship between features and target, for example after a new product or a change in customer behaviour. Input drift is a change in the feature distributions, which you can monitor without labels. Real labels are delayed, so monitor the inputs continuously and the performance on recently labelled cases each month. Retrain when the performance drops below a threshold you agreed in advance.</p>
+</div></details>
+<p><strong>When does feature scaling matter?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It matters for methods that use distances or gradients: k-nearest neighbours, support vector machines, regularised linear models and neural networks. Tree-based models split on thresholds and do not care about monotone rescaling. Fit the scaler on the training data only, as with any other preprocessing step.</p>
+</div></details>
+<h2>Case studies</h2>
+<p>Case questions are open-ended. The interviewer wants to see how you structure a vague problem, what you ask first, and whether you end with a decision. Use the same three questions for each case: what you ask first, how you structure the answer, and what you recommend. Keep the numbers the interviewer gives you and invent none; if you need a number, say which data would give it.</p>
+<h3>Case 1: the default rate rose 20 percent</h3>
+<p>The monthly default rate on consumer loans went up by 20 percent compared with last quarter. The head of risk asks what is happening and what to do.</p>
+<p><strong>What do you ask before you start?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Definition of default (30, 60 or 90 days past due, and whether restructured loans count). Which product, region and channel. Whether the rise is in the cohorts that were originated recently or in the whole book. When the change started and whether a policy, a score cut-off or a marketing campaign changed around then. Whether the data pipeline or the reporting calendar changed, since a late write-off batch can look like a rise.</p>
+</div></details>
+<p><strong>How do you structure the answer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<ol>
+<li>Confirm the measurement: the same definition, the same window, and the same population in both periods.</li>
+<li>Decompose: is it a change in mix (more risky customers) or a change in risk within each segment? Compare the default rate by vintage, segment and channel.</li>
+<li>Generate hypotheses and check each against data: macro shock, a looser cut-off, a new channel, fraud, a data change, or seasonality. Note which data would separate them.</li>
+<li>Estimate the impact in expected loss, not only in default count.</li>
+<li>Propose the action that is reversible first.</li>
+</ol>
+</div></details>
+<p><strong>What is your closing recommendation?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>&quot;Example wording, with hypothetical findings: &quot;The rise is concentrated in the 2025 vintages from the new online channel, and most of it is a mix effect from a looser cut-off introduced in March. I recommend restoring the previous cut-off for that channel now, keeping the other segments unchanged, and reviewing the vintage curves again in three months. I would not change the whole portfolio until the segment result is confirmed in a second data cut.&quot; Replace the specifics with what the data show, and say what would change your mind.</p>
+</div></details>
+<h3>Case 2: 200 fraud alerts a day</h3>
+<p>The fraud team gets about 200 alerts a day from a rule engine, and analysts can review only some of them. The head of operations asks which alerts to review.</p>
+<p><strong>What do you ask before you start?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>How many alerts an analyst can review per day, and how long each review takes. What a confirmed fraud loss costs on average, and what a customer experiences when a good transaction is blocked. What the current precision is, meaning how many alerts are confirmed fraud. How long it takes to get labels, since confirmation can take weeks. Whether there are existing scores or only rules.</p>
+</div></details>
+<p><strong>How do you structure the answer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<ol>
+<li>Set the objective as expected loss avoided per review hour, not &quot;catch more fraud&quot;.</li>
+<li>Estimate for each alert the probability of fraud and the amount at risk, from historical confirmed cases.</li>
+<li>Rank alerts by expected loss and choose the cut-off that matches review capacity.</li>
+<li>Measure precision and capacity each week, because the alert mix changes.</li>
+<li>Only then consider a model, if labels are enough, and compare it with the rules on the same time window.</li>
+</ol>
+</div></details>
+<p><strong>What is your closing recommendation?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>&quot;Rank the alerts by expected loss, using the amount and the historical fraud rate for each rule, and send the top of the ranking to analysts up to their daily capacity. Start with the rule engine's own score so the change is small. Track precision and the loss avoided each week. When we have three months of confirmed labels, test a simple model against the ranking on the most recent month before replacing anything.&quot; Make the tone conditional on the data you actually have.</p>
+</div></details>
+<h3>Case 3: the forecast missed a heat wave</h3>
+<p>A demand forecast for electricity missed a three-day heat wave by 15 percent. The operations director asks why and how to prevent it.</p>
+<p><strong>What do you ask before you start?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>What the forecast predicts, at what resolution and for what horizon. Whether the weather forecast was an input, and whether the model saw the forecast or only past weather. How the error was measured and whether the miss was in peak hours, in one region or in all of them. Whether the temperatures during the heat wave were inside the range seen in the training data. Whether an override was applied by a planner.</p>
+</div></details>
+<p><strong>How do you structure the answer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<ol>
+<li>Check the inputs first: was the temperature forecast available and current when the prediction was made?</li>
+<li>Check the model: a tree-based model cannot extrapolate beyond the largest temperature in its training data, so it will underpredict extreme days.</li>
+<li>Check the evaluation: error by temperature bin, not only the average error, which hides the tail.</li>
+<li>Check the process: was there a manual override that moved the forecast in the wrong direction?</li>
+<li>Propose a fix that works for the next extreme event, not only the last one.</li>
+</ol>
+</div></details>
+<p><strong>What is your closing recommendation?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>&quot;The model used past temperatures only and cannot represent temperatures above the training range, so the miss is structural. I recommend adding the weather forecast as an input, evaluating the error separately on the hottest 5 percent of days, and reporting a prediction interval so planners see the risk. Until the new version is validated on past extreme days, planners should apply a documented adjustment for forecast temperatures above the historical range.&quot; Use the actual temperature figures and error from the case data.</p>
+</div></details>
+<h3>Case 4: an A/B test with a sample ratio mismatch</h3>
+<p>An A/B test on a checkout page was planned as a 50/50 split. The dashboard shows 52,410 users in control and 48,190 in treatment. The product manager asks for the result this afternoon.</p>
+<p><strong>What do you ask before you start?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>How users are assigned: by user, by session or by device, and at what point in the funnel. Whether assignment happens before or after eligibility filters such as &quot;reached the payment page&quot;. Whether logging or bot filtering differs between the arms. Whether the test was changed while it was running. What the planned split was and whether the traffic allocation settings were correct.</p>
+</div></details>
+<p><strong>How do you structure the answer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<ol>
+<li>Run a sample ratio mismatch check: a chi-square goodness-of-fit test of the observed counts against the planned 50/50 split. With these counts the test rejects strongly, so the mismatch is not chance.</li>
+<li>Find the cause before reading any effect: assignment after a filter that depends on the treatment, redirects that drop users, bot traffic removed from one arm, or a logging bug.</li>
+<li>Decide whether any result can be trusted. If the cause affects the treatment arm differently, the comparison is biased, whatever the effect looks like.</li>
+<li>Plan the fix and a rerun, with the sample size fixed in advance.</li>
+</ol>
+</div></details>
+<p><strong>What is your closing recommendation?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>&quot;I would not report a treatment effect today. The split is off by about 4 percent, and the test rejects the planned allocation, so the randomisation or logging is broken. I recommend stopping the readout, finding the cause with the engineering team, fixing it, and rerunning the test with the same planned sample size. I will report the SRM result alongside any future readout, and I can explain it to the product team in one paragraph.&quot; Check the exact numbers yourself before you say them.</p>
+</div></details>
+<h3>Case 5: the satellite index says the reservoir doubled</h3>
+<p>A water utility's dashboard shows a satellite water index for a reservoir that doubled in the last month. The planning team asks whether to announce more water available for irrigation.</p>
+<p><strong>What do you ask before you start?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Which index and which sensor, and at what resolution. How clouds, shadows and the seasonal baseline are handled. What &quot;doubled&quot; means: the area of water, the level, or the volume. Whether independent sources exist, such as gauge levels, rainfall or another satellite. What decision depends on it, and how wrong the team can afford to be. When the reading was taken relative to a storm.</p>
+</div></details>
+<p><strong>How do you structure the answer?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<ol>
+<li>Check the measurement: cloud masking, the threshold used to separate water from land, and whether a storm or a shadow changed the classified area.</li>
+<li>Compare with independent data: gauge levels and rainfall over the same period, and another sensor if available.</li>
+<li>Convert area to volume only with a valid bathymetry or stage-area curve, and report the uncertainty of that conversion.</li>
+<li>Separate the physical change from the measurement change.</li>
+<li>Recommend what can be announced now and what needs more evidence.</li>
+</ol>
+</div></details>
+<p><strong>What is your closing recommendation?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>&quot;The index doubled after a storm, and the scene has cloud and shadow near the shoreline, so the reading may overstate the water area. I recommend not announcing extra irrigation water yet. We check the gauge level and the rainfall for the same dates, and we compare with a second sensor's classification. If the level confirms a real rise, we report the volume with its uncertainty, not the index alone.&quot; Adjust the specifics to what the data show.</p>
+</div></details>
+<h2>Your project in three minutes</h2>
+<p><strong>Tell me about a project you worked on.</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use this structure and fill in only true facts. Replace every bracket with your own words, and if you do not know a number, say so or leave it out. Practise it aloud with a timer until it fits in three minutes.</p>
+<ul>
+<li><strong>Context (20 seconds):</strong> [the problem, who had it, and why it mattered, in one sentence].</li>
+<li><strong>Data (30 seconds):</strong> [what a row was, where it came from, and one problem with it that you handled].</li>
+<li><strong>Your part (60 seconds):</strong> [the specific steps you did yourself, such as the model, the query, or the validation; name the tools you used].</li>
+<li><strong>Result (40 seconds):</strong> [the measured result, with the number and what it is compared with; say how you measured it].</li>
+<li><strong>Limits and what you would do next (30 seconds):</strong> [one honest limit, and one concrete next step].</li>
+</ul>
+<p>Use only true facts. If a result is not yours to share, say &quot;I can share a range&quot; or describe the method without the number. Do not claim work that a team did if you did one part of it; say which part was yours.</p>
+</div></details>
+<p><strong>What do I do if I have no industry project?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use a project from the course or from your own research, and describe it with the same structure. Be exact about what you did, what data you used and how you checked your results. Interviewers respect a small, honest project with a clear validation step more than a large one they cannot follow. Mention the physics work only if you can state the data, the method and the result in the same way.</p>
+</div></details>
+<h2>Take-home tests</h2>
+<p><strong>How long should a take-home take?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Follow the time limit in the instructions, and say in your submission what you did in that time and what you would do with more time. If the test is open-ended, pick a time box, for example a working day, and stick to it. Going far over the limit is a signal you may not be able to work to a schedule.</p>
+</div></details>
+<p><strong>What do reviewers look for in a take-home?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A clear question you answer, data checks before modelling, one or two sensible baselines, an honest validation, and a short write-up that a non-expert can read. They also look for whether you noticed the data issues the task hid on purpose, and whether your conclusion says what the data can and cannot support.</p>
+</div></details>
+<p><strong>Should I submit a notebook or a script?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Follow the instructions. If none are given, submit a notebook that runs from top to bottom with a short introduction and clear sections, and move reusable functions into a module. Include a one-paragraph summary at the top with the answer and the main caveat. Make sure the notebook runs in a clean environment before you send it.</p>
+</div></details>
+<h2>Questions about leaving physics</h2>
+<p><strong>Why did you leave physics?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Give your true reason in one or two sentences, and tie it to the work you want to do now. For example: &quot;[your true reason, such as the problem that attracted you in the lab]. I want to apply modelling to decisions that people make with data, and I have been building that skill with [the specific projects or courses you did].&quot; Do not criticise physics or the people you worked with. Interviewers hear bitterness as a risk.</p>
+</div></details>
+<p><strong>Does a physics background help a data science role?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes, for specific things: error analysis, fitting models to noisy data, designing measurements, and working with uncertainties that most candidates have not handled. Be honest about the gaps, which are usually production software, SQL and applied statistics, and show what you have done to close them. A candidate who says &quot;I know my gaps and here is my plan&quot; is easier to hire than one who claims to know everything.</p>
+</div></details>
+<p><strong>What if the interviewer says you have no software engineering experience?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Agree with what is true and show evidence of what you can do: a repository you can share, a script that runs from the start, tests you wrote, and a model you put into a scheduled run. Then say what you would need to learn for this role and how quickly you learn it, with an example. Do not argue about the label.</p>
+</div></details>
+<h2>Mock interview script</h2>
+<p>Use this script with a partner or with yourself, recording the session. Each block has a time limit. The partner reads the lines in bold and scores you with the score sheet.</p>
+<ol>
+<li><strong>Introduction (5 minutes).</strong> &quot;Tell me about yourself and why you want this role.&quot; Answer with the three-minute project structure, then the reason for the role.</li>
+<li><strong>SQL (10 minutes).</strong> &quot;Here are two tables, orders and customers. Return the customers who ordered in the last 30 days but spent less than 100.&quot; Write the query aloud, then run it on five rows.</li>
+<li><strong>Python (15 minutes).</strong> &quot;Here is a DataFrame with duplicate customer records. Keep the most recent one per customer and report how many were removed.&quot; Write it, then check the count with an assertion.</li>
+<li><strong>Statistics (15 minutes).</strong> &quot;A colleague fitted a Gaussian to our measurements and the KS test says it is fine. What would you check before you agree?&quot; Answer in two minutes, then take follow-up questions on the bootstrap and the degrees of freedom.</li>
+<li><strong>Case (15 minutes).</strong> &quot;Our conversion rate dropped 8 percent last week. What do you do?&quot; Ask at least three clarifying questions before you give a structure.</li>
+<li><strong>Your questions (5 minutes).</strong> Ask two questions about the team's data, the tools they use and how they measure success.</li>
+</ol>
+<p>After the session, score each area on the sheet below and write down the one answer you would change.</p>
+<p><strong>Explain a p-value to a product manager in two sentences.</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>A p-value is the probability of data at least as extreme as yours, if the assumed model were true. It is not the probability that the model is true, so it cannot by itself say whether a decision is right.</p>
+</div></details>
+<h2>Score sheet</h2>
+<p>Score each criterion from 1 (weak) to 5 (strong). Write one line of evidence for each score.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Criterion</th>
+<th>1 (weak)</th>
+<th>3 (adequate)</th>
+<th>5 (strong)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Clarifies the problem before computing</td>
+<td>Starts computing at once</td>
+<td>Asks one question</td>
+<td>Asks several, states assumptions</td>
+</tr>
+<tr>
+<td>SQL correctness</td>
+<td>Query fails or answers the wrong question</td>
+<td>Runs, with one trap missed</td>
+<td>Runs, handles NULLs, ties and fan-out</td>
+</tr>
+<tr>
+<td>Python correctness</td>
+<td>Code fails or uses the wrong object</td>
+<td>Runs, but leaks or mis-orders data</td>
+<td>Runs, checks results with asserts</td>
+</tr>
+<tr>
+<td>Statistical reasoning</td>
+<td>Confuses p-value with probability of hypothesis</td>
+<td>Correct definitions, weak on dof or power</td>
+<td>Explains dof, power, multiple tests and bootstrap</td>
+</tr>
+<tr>
+<td>Goodness-of-fit judgement</td>
+<td>Judges fit by eye</td>
+<td>Uses a test, not the fitted-parameter correction</td>
+<td>Corrects for fitted parameters and checks the size of the misfit</td>
+</tr>
+<tr>
+<td>Machine learning judgement</td>
+<td>Reports accuracy only</td>
+<td>Knows the metrics, misses leakage</td>
+<td>Chooses metrics from costs, checks leakage and drift</td>
+</tr>
+<tr>
+<td>Communication and honesty</td>
+<td>Long, unclear, or overclaims</td>
+<td>Clear, some hedging missing</td>
+<td>Short answers, states limits, says &quot;I do not know&quot; when true</td>
+</tr>
+</tbody>
+</table></div>
+<p>Total out of 35. A total below 20 means practise that round again before a real interview.</p>
+<h2>En español</h2>
+<p>Estas son las cinco preguntas que más probablemente harán en español en empresas mexicanas. Las respuestas son modelos para adaptar con tus datos reales.</p>
+<p><strong>¿Cómo calcularías la pérdida esperada de un crédito?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>La pérdida esperada es <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>E</mi><mi>L</mi><mo>&#x0003D;</mo><mi>P</mi><mi>D</mi><mo>&#x000D7;</mo><mi>L</mi><mi>G</mi><mi>D</mi><mo>&#x000D7;</mo><mi>E</mi><mi>A</mi><mi>D</mi></mrow></math></span>. La PD es la probabilidad de incumplimiento en el horizonte, por ejemplo 12 meses; la LGD es la fracción del saldo que se pierde si hay incumplimiento; y la EAD es la exposición en el momento del incumplimiento, que para líneas no dispuestas se estima con un factor de conversión. Ejemplo: PD de 2 %, LGD de 45 % y EAD de 10,000 MXN dan <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>E</mi><mi>L</mi><mo>&#x0003D;</mo><mn>0.02</mn><mo>&#x000D7;</mo><mn>0.45</mn><mo>&#x000D7;</mo><mn>10000</mn><mo>&#x0003D;</mo><mn>90</mn></mrow></math></span> MXN. En una cartera se calcula por préstamo y después se suma.</p>
+</div></details>
+<p><strong>¿Qué es una cosecha y para qué sirve?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Una cosecha (en inglés, cohort o vintage) es el grupo de créditos otorgados en el mismo periodo, por ejemplo el mismo mes. Se sigue su morosidad mes a mes desde el otorgamiento, lo que da la curva de maduración. Sirve para comparar cosechas nuevas con anteriores a la misma edad, porque una morosidad total baja puede ocultar que las cosechas recientes empeoran y todavía no han madurado.</p>
+</div></details>
+<p><strong>¿Qué es el KS en un modelo de score de crédito y qué valor es bueno?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>El KS (Kolmogorov-Smirnov) es la máxima distancia, a lo largo del score, entre las distribuciones acumuladas de buenos y malos. Mide qué tanto separa el modelo a quienes pagan de quienes incumplen. No hay un umbral universal: depende del producto y de la población. En la práctica, muchas áreas de crédito consideran razonables valores de 30 a 40 %, pero lo importante es compararlo contra el modelo vigente en una muestra fuera de tiempo y vigilar su estabilidad.</p>
+</div></details>
+<p><strong>¿Por qué dejaste la física?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Responde con tu motivo real, en una o dos frases. Por ejemplo: &quot;[tu motivo verdadero, por ejemplo el problema que te atrajo del trabajo con datos]. Quiero aplicar modelado a decisiones que se toman con datos, y he practicado eso con [los proyectos o cursos que hiciste].&quot; No critiques la física ni a las personas con las que trabajaste. Conecta el motivo con el puesto y con algo que ya sabes hacer, como el análisis de errores o el manejo de datos experimentales.</p>
+</div></details>
+<p><strong>¿Cuál es tu expectativa salarial?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Investiga antes el rango del puesto y de tu nivel en fuentes públicas y con personas del sector. Responde con un rango en pesos mexicanos, y aclara si es bruto o neto: &quot;Mi expectativa está entre [rango investigado] MXN brutos al mes, y estoy abierto a conversar según el paquete completo.&quot; Si puedes, pregunta primero por el rango que el empleador tiene asignado al puesto. No inventes una cifra que no puedas justificar.</p>
+</div></details>
+</main></div>
+<footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
+<script src="assets/site.js"></script></body></html>

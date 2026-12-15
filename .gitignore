@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+.DS_Store
+private/
+TASKS.md
+data/raw/
+data/output/
+tools/.cache/
+docs/_print.html
+# licences that do not allow redistribution: downloaded on first use
+data/prepared/card_fraud.parquet
+data/prepared/hillstrom.parquet
+data/prepared/eu_load.parquet
+data/prepared/pv_monterrey.parquet
+data/prepared/ff_factors.parquet
+data/prepared/ff_industries.parquet
+data/prepared/fred_rates.parquet
+data/prepared/btc_hourly.parquet

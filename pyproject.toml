@@ -1,0 +1,13 @@
+[project]
+name = "physics-to-data-science"
+version = "0.1.0"
+description = "A 26-week, real-data course that takes a physicist to data scientist"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "numpy", "pandas", "pyarrow", "scipy", "matplotlib", "scikit-learn", "statsmodels", "duckdb",
+  "openpyxl", "xlrd", "rasterio", "jupyterlab", "ipykernel", "streamlit",
+]
+[dependency-groups]
+dev = ["nbformat", "nbclient", "markdown-it-py", "mdit-py-plugins", "pygments", "latex2mathml", "playwright", "pypdf", "pytest"]
+[tool.uv]
+package = false

@@ -1,0 +1,722 @@
+[
+ {
+  "id": "gof-01",
+  "topic": "gof",
+  "q": "What is a p-value?",
+  "a": "The probability, computed assuming the null hypothesis is true, of a test statistic at least as extreme as the one observed. It measures how surprising the data are under the model."
+ },
+ {
+  "id": "gof-02",
+  "topic": "gof",
+  "q": "Does a p-value of 0.03 mean there is a 97 percent probability that the model is correct?",
+  "a": "No. The p-value is the probability of data this extreme given the model, $P(D | H_0)$, not $P(H_0 | D)$. Going from one to the other needs a prior, and a p-value contains none."
+ },
+ {
+  "id": "gof-03",
+  "topic": "gof",
+  "q": "You fit $p$ parameters to a histogram with $k$ bins. What is the null distribution of the Pearson chi-square?",
+  "a": "Approximately chi-square with $k-1-p$ degrees of freedom, where $k$ is the number of bins and $p$ the number of parameters fitted to the same binned counts. The approximation needs expected counts of about 5 or more in every bin."
+ },
+ {
+  "id": "gof-04",
+  "topic": "gof",
+  "q": "How many degrees of freedom does a Pearson test have when $p$ parameters were fitted to the same binned data?",
+  "a": "$k-1-p$, where $k$ is the number of bins. Using $k-1$ instead makes the p-value too large, so the test becomes too lenient."
+ },
+ {
+  "id": "gof-05",
+  "topic": "gof",
+  "q": "Why must the expected count in each bin be at least about 5 for Pearson's test?",
+  "a": "The statistic is only close to chi-square when the bin counts are approximately Gaussian. Pool neighbouring bins until every expected count is at least about 5."
+ },
+ {
+  "id": "gof-06",
+  "topic": "gof",
+  "q": "What is the null distribution of the reduced chi-square $\\chi^2/\\nu$?",
+  "a": "If the model is right and the errors are correct, its mean is 1 and its standard deviation is approximately $\\sqrt{2/\\nu}$, since $\\mathrm{Var}(\\chi^2_\\nu) = 2\\nu$."
+ },
+ {
+  "id": "gof-07",
+  "topic": "gof",
+  "q": "If $\\chi^2/\\nu = 1.2$ with $\\nu = 10$, is the fit bad?",
+  "a": "No. The standard deviation is $\\sqrt{2/10} \\approx 0.45$, so 1.2 lies only 0.2 above 1, less than half a standard deviation. Compute the p-value instead of judging by eye."
+ },
+ {
+  "id": "gof-08",
+  "topic": "gof",
+  "q": "What does a reduced chi-square far below 1 tell you about the uncertainties?",
+  "a": "The uncertainties are probably overestimated, or the errors were padded. A value well below 1 looks like a good fit but means the error bars need checking."
+ },
+ {
+  "id": "gof-09",
+  "topic": "gof",
+  "q": "What does a reduced chi-square far above 1 tell you?",
+  "a": "The model is probably wrong, the errors are underestimated, or both. Look at the residuals for structure before changing the error bars."
+ },
+ {
+  "id": "gof-10",
+  "topic": "gof",
+  "q": "What is the null distribution of the Kolmogorov-Smirnov statistic?",
+  "a": "The distribution of $D_n = \\max_x |F_n(x) - F(x)|$ when the data really follow the fully specified continuous $F$. It does not depend on $F$, so tabulated quantiles give the p-value only when no parameter was estimated from the data."
+ },
+ {
+  "id": "gof-11",
+  "topic": "gof",
+  "q": "Why are KS p-values too large after fitting parameters to the same data?",
+  "a": "The fitted CDF is pulled toward the data, so $D_n$ comes out smaller than for a fixed $F$. The standard tables assume a fixed $F$, so the p-value is inflated and the test is too lenient."
+ },
+ {
+  "id": "gof-12",
+  "topic": "gof",
+  "q": "How does a parametric bootstrap correct a KS p-value?",
+  "a": "Simulate many data sets from the fitted model, refit the parameters in each one, and recompute $D_n$. The p-value is the fraction of simulated statistics at least as large as the observed one."
+ },
+ {
+  "id": "gof-13",
+  "topic": "gof",
+  "q": "Where is the KS test weak, and where is Anderson-Darling strong?",
+  "a": "KS is most sensitive near the middle of the distribution and weak in the tails, because it uses only the maximum deviation. Anderson-Darling weights the tails by $1/[F(1-F)]$ and detects tail misfit much better."
+ },
+ {
+  "id": "gof-14",
+  "topic": "gof",
+  "q": "What is the Anderson-Darling statistic, and what is its null distribution?",
+  "a": "The integral of $(F_n - F)^2$ with weight $1/[F(1-F)]$. If $F$ is continuous and fixed in advance, its null distribution is the same for every $F$. Once parameters are fitted it depends on the family, so use tables for that exact case or a parametric bootstrap."
+ },
+ {
+  "id": "gof-15",
+  "topic": "gof",
+  "q": "How does the Cramér-von Mises statistic differ from KS?",
+  "a": "It integrates the squared CDF deviation over the whole distribution, so it uses all deviations rather than only the largest one. It is often more powerful than KS for shifts across the bulk, and weaker than Anderson-Darling in the tails."
+ },
+ {
+  "id": "gof-16",
+  "topic": "gof",
+  "q": "What is the Lilliefors correction?",
+  "a": "A KS test of normality in which the mean and standard deviation are estimated from the same sample. Standard KS critical values are then too lenient, so Lilliefors tabulates larger critical values, or you can use a bootstrap."
+ },
+ {
+  "id": "gof-17",
+  "topic": "gof",
+  "q": "What is the null distribution of the likelihood-ratio statistic $-2\\ln\\Lambda$ for nested models?",
+  "a": "Approximately chi-square, with degrees of freedom equal to the difference in the number of free parameters. This is Wilks' theorem, and it needs nested models, an identifiable parameter, the null inside the parameter space, and a large sample."
+ },
+ {
+  "id": "gof-18",
+  "topic": "gof",
+  "q": "Name conditions under which Wilks' theorem fails.",
+  "a": "The null lies on the boundary of the parameter space, for example a variance or a mixing fraction at zero. Other cases are non-nested models, non-identifiable parameters under the null, and small samples. Then use a bootstrap instead of the chi-square reference."
+ },
+ {
+  "id": "gof-19",
+  "topic": "gof",
+  "q": "What is the null distribution of the Ljung-Box statistic?",
+  "a": "With $Q = n(n+2)\\sum_{k=1}^{h} \\hat\\rho_k^2/(n-k)$, the statistic is approximately chi-square with $h$ degrees of freedom minus the number of fitted ARMA parameters, under no autocorrelation up to lag $h$."
+ },
+ {
+  "id": "gof-20",
+  "topic": "gof",
+  "q": "What does the Kupiec test check, and what is its null distribution?",
+  "a": "It checks whether the observed number of Value-at-Risk exceedances in $T$ days matches the nominal rate $p$. The likelihood-ratio statistic is approximately chi-square with one degree of freedom."
+ },
+ {
+  "id": "gof-21",
+  "topic": "gof",
+  "q": "What is the null distribution of the two-sample KS statistic?",
+  "a": "If both samples come from the same continuous distribution, the distribution of $D_{n,m}$ depends only on the sample sizes $n$ and $m$, not on the distribution. Asymptotically it follows the Kolmogorov distribution with effective size $nm/(n+m)$."
+ },
+ {
+  "id": "gof-22",
+  "topic": "gof",
+  "q": "What is the null distribution of the chi-square test of independence in an $r \\times c$ table?",
+  "a": "Approximately chi-square with $(r-1)(c-1)$ degrees of freedom, when the expected counts are large enough, usually at least about 5 in each cell."
+ },
+ {
+  "id": "gof-23",
+  "topic": "gof",
+  "q": "What does a QQ plot show, and what does a straight line mean?",
+  "a": "It plots sorted data against the quantiles of the model. A straight line of slope 1, after allowing for location and scale, means the model matches the data; curvature or fanning shows where it fails, often in the tails."
+ },
+ {
+  "id": "gof-24",
+  "topic": "gof",
+  "q": "What is a pull, and what should its distribution look like?",
+  "a": "A pull is $(x_{\\mathrm{meas}} - x_{\\mathrm{true}})/\\sigma$, or for a fit the difference between fitted and expected value divided by the uncertainty. If the errors are right, pulls follow a standard normal, with mean 0 and standard deviation 1."
+ },
+ {
+  "id": "gof-25",
+  "topic": "gof",
+  "q": "What is the probability integral transform, and what does it give under the null?",
+  "a": "If $X$ has CDF $F$, then $U = F(X)$ is uniform on $(0,1)$ when the model is correct. A histogram of $U$ should be flat, and humps or dips show mis-calibration in the tails or the centre."
+ },
+ {
+  "id": "gof-26",
+  "topic": "gof",
+  "q": "What does a runs test check, and what is its null distribution?",
+  "a": "It checks whether the signs of the residuals alternate at random. Under independence, the number of runs $R$ has mean $2n_+n_-/n + 1$ and a known variance; too few runs signal a trend, too many signal alternation."
+ },
+ {
+  "id": "gof-27",
+  "topic": "gof",
+  "q": "Why do very large samples reject tiny, harmless misfits?",
+  "a": "The test's noise shrinks like $1/\\sqrt{n}$ while a fixed small misfit stays put, so the power grows with $n$. Ask whether the misfit changes the decision, not only whether $p < 0.05$."
+ },
+ {
+  "id": "gof-28",
+  "topic": "gof",
+  "q": "Why can a small sample fail to reject a clearly bad model?",
+  "a": "Low power: with few points the test cannot tell the data from the model even when the model is wrong. A large p-value then means no evidence against the model, not evidence that it is right."
+ },
+ {
+  "id": "gof-29",
+  "topic": "gof",
+  "q": "Do AIC and BIC test goodness of fit?",
+  "a": "No. They rank models by penalised likelihood, $\\mathrm{AIC} = 2k - 2\\ln L$ and $\\mathrm{BIC} = k\\ln n - 2\\ln L$, but they do not say whether the best model is adequate. A goodness-of-fit test is still needed."
+ },
+ {
+  "id": "gof-30",
+  "topic": "gof",
+  "q": "Why is the null distribution different when a parameter sits on the boundary of its range?",
+  "a": "Half of the probability of the statistic is pushed to zero. For one boundary parameter the reference is a 50:50 mixture of $\\chi^2_0$ and $\\chi^2_1$, so using $\\chi^2_1$ alone is too conservative."
+ },
+ {
+  "id": "gof-31",
+  "topic": "gof",
+  "q": "What is the look-elsewhere effect?",
+  "a": "Searching over many windows, bins or cuts makes it likely that some fluctuation is large by chance. The local p-value must be corrected for the number of places searched, for example with a global p-value from pseudo-experiments."
+ },
+ {
+  "id": "gof-32",
+  "topic": "gof",
+  "q": "What is overdispersion of counts, and how do you detect it?",
+  "a": "The variance is larger than the mean, whereas a Poisson has variance equal to mean. A Pearson or deviance statistic divided by its degrees of freedom well above 1, where a Poisson fit gives about 1, signals overdispersion."
+ },
+ {
+  "id": "gof-33",
+  "topic": "gof",
+  "q": "How is calibration a goodness-of-fit test for probabilities?",
+  "a": "A calibrated model gives probability $p$ to events that occur with frequency close to $p$. Bin the predictions and compare the observed frequency with the mean predicted probability in each bin, for example with a chi-square statistic."
+ },
+ {
+  "id": "gof-34",
+  "topic": "gof",
+  "q": "What is a sample ratio mismatch check in an A/B test?",
+  "a": "A chi-square goodness-of-fit test of the observed group sizes against the planned split, such as 50:50. If it rejects, the randomisation or the logging is broken, and the treatment effect should not be trusted until that is fixed."
+ },
+ {
+  "id": "gof-35",
+  "topic": "gof",
+  "q": "Under the null, with a continuous statistic and a simple hypothesis, what is the distribution of the p-value?",
+  "a": "Uniform on $(0,1)$. Under the null, every value in $(0,1)$ is equally likely, so a p-value of 0.5 says nothing special, while small values are rare."
+ },
+ {
+  "id": "prob-01",
+  "topic": "prob",
+  "q": "What is the expected value $E[X]$?",
+  "a": "The probability-weighted average of $X$: $\\sum_x x\\,P(X=x)$ for a discrete variable and $\\int x\\,p(x)\\,dx$ for a continuous one. It describes the distribution, not a typical sample value."
+ },
+ {
+  "id": "prob-02",
+  "topic": "prob",
+  "q": "What is the variance, and how is it related to the standard deviation?",
+  "a": "$\\mathrm{Var}(X) = E[(X-E[X])^2] = E[X^2] - E[X]^2$. The standard deviation is its square root and has the same units as $X$."
+ },
+ {
+  "id": "prob-03",
+  "topic": "prob",
+  "q": "Does zero correlation imply independence?",
+  "a": "No. Zero covariance excludes only a linear relation. Independence means $p(x,y) = p(x)p(y)$ everywhere; for jointly Gaussian variables the two are equivalent."
+ },
+ {
+  "id": "prob-04",
+  "topic": "prob",
+  "q": "What is $\\mathrm{Var}(X+Y)$ for two correlated variables?",
+  "a": "$\\mathrm{Var}(X) + \\mathrm{Var}(Y) + 2\\,\\mathrm{Cov}(X,Y)$. The variances add only when the covariance is zero."
+ },
+ {
+  "id": "prob-05",
+  "topic": "prob",
+  "q": "What is the variance of a binomial count with $n$ trials and success probability $p$?",
+  "a": "$np(1-p)$, with mean $np$. For small $p$ it is close to a Poisson distribution, where the variance equals the mean."
+ },
+ {
+  "id": "prob-06",
+  "topic": "prob",
+  "q": "When does a Poisson distribution describe counts?",
+  "a": "When events occur independently at a constant mean rate, with $P(k) = \\mu^k e^{-\\mu}/k!$. Mean and variance are both $\\mu$, and for large $\\mu$ it is close to a Gaussian."
+ },
+ {
+  "id": "prob-07",
+  "topic": "prob",
+  "q": "What fraction of a Gaussian lies within one, two and three standard deviations of the mean?",
+  "a": "About 68.3 percent, 95.4 percent and 99.7 percent, respectively. These are two-sided fractions."
+ },
+ {
+  "id": "prob-08",
+  "topic": "prob",
+  "q": "What does the central limit theorem say?",
+  "a": "The mean of $n$ independent samples with finite variance $\\sigma^2$ approaches a Gaussian with variance $\\sigma^2/n$ as $n$ grows, whatever the shape of a single sample's distribution. Convergence is slower for skewed or heavy-tailed distributions."
+ },
+ {
+  "id": "prob-09",
+  "topic": "prob",
+  "q": "What is the standard error of the mean?",
+  "a": "$\\sigma/\\sqrt{n}$ when $\\sigma$ is known; with the sample standard deviation $s$ it is $s/\\sqrt{n}$. It shrinks with the square root of the sample size, not linearly."
+ },
+ {
+  "id": "prob-10",
+  "topic": "prob",
+  "q": "What is Bayes' theorem?",
+  "a": "$P(A | B) = P(B | A)\\,P(A)/P(B)$. It turns the likelihood of the data under a hypothesis into the probability of the hypothesis given the data, using a prior."
+ },
+ {
+  "id": "prob-11",
+  "topic": "prob",
+  "q": "Why does a test that is 99 percent sensitive and 99 percent specific not mean a 99 percent chance of disease?",
+  "a": "The posterior depends on the base rate. For a disease with prevalence 0.1 percent, the probability of disease given a positive result is about 9 percent, because false positives from the large healthy group outnumber true positives."
+ },
+ {
+  "id": "prob-12",
+  "topic": "prob",
+  "q": "What is the difference between a probability density and a probability?",
+  "a": "A density $p(x)$ is a probability per unit of $x$, and a probability is $\\int p(x)\\,dx$ over an interval. A density can exceed 1; a probability cannot."
+ },
+ {
+  "id": "prob-13",
+  "topic": "prob",
+  "q": "Why can the sample mean be a poor summary?",
+  "a": "For heavy-tailed distributions a few outliers can dominate the mean, and for very heavy tails the mean may not converge at all. The median or a trimmed mean is more robust."
+ },
+ {
+  "id": "prob-14",
+  "topic": "prob",
+  "q": "Where does the chi-square distribution with $k$ degrees of freedom come from?",
+  "a": "It is the distribution of a sum of $k$ squared, independent standard normal variables. Its mean is $k$ and its variance is $2k$."
+ },
+ {
+  "id": "prob-15",
+  "topic": "prob",
+  "q": "Why use Student's $t$ distribution for a mean when the standard deviation is estimated from the sample?",
+  "a": "Estimating $\\sigma$ adds uncertainty. The statistic $(\\bar x - \\mu)/(s/\\sqrt{n})$ follows Student's $t$ with $n-1$ degrees of freedom, whose tails are heavier than a Gaussian for small $n$."
+ },
+ {
+  "id": "prob-16",
+  "topic": "prob",
+  "q": "What does the law of large numbers say?",
+  "a": "The sample mean converges to the expected value as $n$ grows. It does not say how fast; the central limit theorem gives the typical size of the deviation, $\\sigma/\\sqrt{n}$."
+ },
+ {
+  "id": "prob-17",
+  "topic": "prob",
+  "q": "What is the covariance matrix used for in a multivariate Gaussian?",
+  "a": "Its diagonal holds the variances and its off-diagonal entries the covariances. The probability contours are ellipses set by its eigenvectors, and a linear map $A$ transforms it to $A\\Sigma A^{T}$."
+ },
+ {
+  "id": "prob-18",
+  "topic": "prob",
+  "q": "What is linear error propagation for $f(x,y)$?",
+  "a": "$\\sigma_f^2 \\approx (\\partial_x f)^2\\sigma_x^2 + (\\partial_y f)^2\\sigma_y^2 + 2\\,\\partial_x f\\,\\partial_y f\\,\\mathrm{Cov}(x,y)$. It is accurate when $f$ is close to linear over the size of the uncertainties."
+ },
+ {
+  "id": "prob-19",
+  "topic": "prob",
+  "q": "What is the Jacobian rule for transforming a density?",
+  "a": "If $Y = g(X)$ with $g$ monotone, then $p_Y(y) = p_X(g^{-1}(y))\\,|dg^{-1}/dy|$. Probabilities are preserved, but densities pick up the Jacobian factor."
+ },
+ {
+  "id": "prob-20",
+  "topic": "prob",
+  "q": "What is the quantile function, and how is it used for sampling?",
+  "a": "$Q(p)$ is the value $x$ with $P(X \\le x) = p$, the inverse of the CDF. Inverse-transform sampling draws $U$ uniform on $(0,1)$ and returns $Q(U)$."
+ },
+ {
+  "id": "inference-01",
+  "topic": "inference",
+  "q": "What does a 95 percent confidence interval mean?",
+  "a": "If the experiment were repeated many times and the interval built the same way each time, about 95 percent of the intervals would contain the true value. It does not give a 95 percent probability to the value in this one interval."
+ },
+ {
+  "id": "inference-02",
+  "topic": "inference",
+  "q": "What is a Bayesian credible interval?",
+  "a": "An interval with 95 percent posterior probability of containing the parameter, given the prior and the data. It answers the question a confidence interval does not, but it depends on the prior."
+ },
+ {
+  "id": "inference-03",
+  "topic": "inference",
+  "q": "What are the significance level and the power of a test?",
+  "a": "The significance level $\\alpha$ is the probability of rejecting the null hypothesis when it is true, a type I error. Power is $1-\\beta$, the probability of rejecting it when a specified alternative is true."
+ },
+ {
+  "id": "inference-04",
+  "topic": "inference",
+  "q": "Why do many tests at the 5 percent level produce false discoveries?",
+  "a": "Each test has a 5 percent false positive rate under the null, so 100 true null hypotheses give about 5 false positives. Control the family-wise error rate or the false discovery rate."
+ },
+ {
+  "id": "inference-05",
+  "topic": "inference",
+  "q": "What does the Bonferroni correction do?",
+  "a": "It tests each of $m$ hypotheses at level $\\alpha/m$, which controls the family-wise error rate at $\\alpha$ under any dependence. It is conservative when the tests are correlated or many effects are real."
+ },
+ {
+  "id": "inference-06",
+  "topic": "inference",
+  "q": "When is Welch's $t$ test preferred to the pooled $t$ test?",
+  "a": "When the two groups may have unequal variances or unequal sizes. Welch's test uses separate variances and approximate degrees of freedom, and loses little power when the variances are in fact equal."
+ },
+ {
+  "id": "inference-07",
+  "topic": "inference",
+  "q": "Why report an effect size as well as a p-value?",
+  "a": "A p-value mixes the size of the effect with the sample size. A tiny effect becomes significant with enough data, and a large effect can be non-significant with few. Report the estimate with its interval."
+ },
+ {
+  "id": "inference-08",
+  "topic": "inference",
+  "q": "What is the nonparametric bootstrap?",
+  "a": "Resample the data with replacement, recompute the statistic each time, and use the spread of the replicates as its uncertainty. It needs no formula, but it assumes the sample represents the population."
+ },
+ {
+  "id": "inference-09",
+  "topic": "inference",
+  "q": "What inputs does a power calculation need?",
+  "a": "The significance level, the smallest effect you care about, the outcome variance, and the desired power, commonly 0.8. Together they determine the required sample size."
+ },
+ {
+  "id": "inference-10",
+  "topic": "inference",
+  "q": "Why is looking at an A/B test every day and stopping at the first p below 0.05 wrong?",
+  "a": "Repeated looks inflate the type I error well above 5 percent. Fix the sample size in advance, or use a sequential method that spends the error rate over the looks."
+ },
+ {
+  "id": "inference-11",
+  "topic": "inference",
+  "q": "What is a likelihood, and how does it differ from a probability?",
+  "a": "The likelihood $L(\\theta) = p(\\mathrm{data} | \\theta)$ is a function of the parameter with the data fixed. It is not a probability distribution over $\\theta$ and does not need to integrate to 1."
+ },
+ {
+  "id": "inference-12",
+  "topic": "inference",
+  "q": "What does a maximum likelihood estimate's uncertainty look like for large samples?",
+  "a": "Its variance is approximately the inverse of the Fisher information, which the Hessian of $-\\ln L$ at the maximum estimates. The estimate is asymptotically Gaussian."
+ },
+ {
+  "id": "inference-13",
+  "topic": "inference",
+  "q": "Why use a Wilson or exact interval for a proportion instead of the Wald interval?",
+  "a": "The Wald interval $\\hat p \\pm 1.96\\sqrt{\\hat p(1-\\hat p)/n}$ has poor coverage for small $n$ or for $\\hat p$ near 0 or 1. Wilson and Clopper-Pearson intervals are more accurate."
+ },
+ {
+  "id": "inference-14",
+  "topic": "inference",
+  "q": "What is prior sensitivity in a Bayesian analysis?",
+  "a": "How much the posterior changes when the prior changes. Repeat the analysis with reasonable alternative priors; if the conclusion changes, the data are not strong enough to override the prior."
+ },
+ {
+  "id": "inference-15",
+  "topic": "inference",
+  "q": "What is the null hypothesis of a two-sided test?",
+  "a": "The parameter equals a specified value, usually zero difference. The test asks whether data this far from that value would be unlikely if the null were true."
+ },
+ {
+  "id": "inference-16",
+  "topic": "inference",
+  "q": "Why is a non-significant result not evidence of no effect?",
+  "a": "It means the data do not reject the null at that level, which can simply reflect low power. To show that an effect is too small to matter, use an equivalence test such as TOST."
+ },
+ {
+  "id": "inference-17",
+  "topic": "inference",
+  "q": "What is the Benjamini-Hochberg procedure?",
+  "a": "Sort the $m$ p-values and find the largest $k$ with $p_{(k)} \\le k\\alpha/m$; reject the $k$ smallest. It controls the expected false discovery rate at $\\alpha$ under independence or positive dependence."
+ },
+ {
+  "id": "inference-18",
+  "topic": "inference",
+  "q": "What is the difference between a one-sided and a two-sided test?",
+  "a": "A one-sided test puts all of $\\alpha$ in one tail and detects deviations only in the stated direction, so the direction must be fixed before seeing the data. A two-sided test splits $\\alpha$ between both tails and detects either direction."
+ },
+ {
+  "id": "inference-19",
+  "topic": "inference",
+  "q": "What does a standard error measure?",
+  "a": "The estimated standard deviation of the sampling distribution of an estimate, that is, how much the estimate would vary if you repeated the whole sample. It is not the scatter of the individual data points."
+ },
+ {
+  "id": "inference-20",
+  "topic": "inference",
+  "q": "Why do you need four times the sample to halve the standard error?",
+  "a": "The standard error scales as $1/\\sqrt{n}$, so halving it requires multiplying $n$ by four."
+ },
+ {
+  "id": "ml-01",
+  "topic": "ml",
+  "q": "Why keep a separate test set?",
+  "a": "It gives an unbiased estimate of generalisation only if it was never used to choose the model or its hyperparameters. Every look at it used for decisions turns it into a validation set."
+ },
+ {
+  "id": "ml-02",
+  "topic": "ml",
+  "q": "What is overfitting, and how do you detect it?",
+  "a": "The model fits the noise in the training data, so training error keeps falling while validation error rises. Compare the learning curves for training and validation data."
+ },
+ {
+  "id": "ml-03",
+  "topic": "ml",
+  "q": "What is the bias-variance trade-off?",
+  "a": "Expected squared error equals bias squared plus variance plus irreducible noise. Simple models have high bias and low variance; flexible models have the reverse."
+ },
+ {
+  "id": "ml-04",
+  "topic": "ml",
+  "q": "What does $k$-fold cross-validation estimate?",
+  "a": "The average out-of-sample error over $k$ train-validation splits, used to choose hyperparameters or compare models. Time-ordered data need time-ordered splits instead."
+ },
+ {
+  "id": "ml-05",
+  "topic": "ml",
+  "q": "What does L2 regularisation do in linear regression?",
+  "a": "It adds $\\lambda\\|\\beta\\|^2$ to the loss and shrinks the coefficients toward zero; this is ridge regression. In a Bayesian reading it is a Gaussian prior on the coefficients."
+ },
+ {
+  "id": "ml-06",
+  "topic": "ml",
+  "q": "Why does L1 regularisation give sparse coefficients?",
+  "a": "The absolute-value penalty has a corner at zero, so the optimum often sits exactly at zero for some coefficients. This is why the lasso selects features."
+ },
+ {
+  "id": "ml-07",
+  "topic": "ml",
+  "q": "What is the output of logistic regression?",
+  "a": "A probability $\\sigma(\\beta^T x)$ with $\\sigma(z) = 1/(1+e^{-z})$, fitted by maximum likelihood, which is the same as minimising cross-entropy. The model is linear in the log-odds."
+ },
+ {
+  "id": "ml-08",
+  "topic": "ml",
+  "q": "Why is log-loss better than accuracy for a probabilistic classifier?",
+  "a": "Accuracy ignores how confident the predictions are and is flat over most of the probability range. Log-loss is a proper scoring rule, so it is minimised by the true probabilities."
+ },
+ {
+  "id": "ml-09",
+  "topic": "ml",
+  "q": "What is a poor way to report a classifier for rare events?",
+  "a": "Accuracy, because a model that always predicts the majority class scores high. Report precision and recall, the precision-recall curve, or the cost at the chosen threshold."
+ },
+ {
+  "id": "ml-10",
+  "topic": "ml",
+  "q": "What do precision and recall measure?",
+  "a": "Precision is $TP/(TP+FP)$, the fraction of positive predictions that are correct. Recall is $TP/(TP+FN)$, the fraction of actual positives that are found."
+ },
+ {
+  "id": "ml-11",
+  "topic": "ml",
+  "q": "What is ROC AUC?",
+  "a": "The probability that a randomly chosen positive gets a higher score than a randomly chosen negative. It does not depend on a threshold or on prevalence, but it can look good while precision is poor for a rare class."
+ },
+ {
+  "id": "ml-12",
+  "topic": "ml",
+  "q": "What is data leakage?",
+  "a": "Information from outside the training data, such as future values or the target itself, enters the features. Validation then looks too good; check the timing of every feature and fit the preprocessing inside each fold."
+ },
+ {
+  "id": "ml-13",
+  "topic": "ml",
+  "q": "Why does a random forest overfit less than a single deep tree?",
+  "a": "Averaging many trees trained on bootstrap samples, with random feature subsets, reduces the variance that a single deep tree has."
+ },
+ {
+  "id": "ml-14",
+  "topic": "ml",
+  "q": "What does gradient boosting fit at each step?",
+  "a": "A new weak learner to the negative gradient of the loss with respect to the current predictions. For squared error that gradient is the residual."
+ },
+ {
+  "id": "ml-15",
+  "topic": "ml",
+  "q": "When does feature scaling matter?",
+  "a": "For distance-based and gradient-based methods such as k-nearest neighbours, SVMs, regularised linear models and neural networks. Tree-based models do not depend on monotone rescaling of the features."
+ },
+ {
+  "id": "ml-16",
+  "topic": "ml",
+  "q": "What is calibration in a classifier?",
+  "a": "Predicted probabilities match observed frequencies. Good accuracy does not imply good calibration; check a reliability diagram and recalibrate with Platt scaling or isotonic regression if needed."
+ },
+ {
+  "id": "ml-17",
+  "topic": "ml",
+  "q": "Why does tuning on the test set bias the reported score?",
+  "a": "You select the configuration that happens to score best on that set, so its score is optimistic. Use nested cross-validation, or touch the holdout set once."
+ },
+ {
+  "id": "ml-18",
+  "topic": "ml",
+  "q": "Why can permutation importance mislead with correlated features?",
+  "a": "Shuffling one of two correlated features leaves the other to carry the same information, so both can look unimportant. Group the correlated features or test them together."
+ },
+ {
+  "id": "ml-19",
+  "topic": "ml",
+  "q": "What is backpropagation?",
+  "a": "The chain rule applied layer by layer to compute the gradient of the loss with respect to every weight, followed by a gradient descent step. It is reverse-mode automatic differentiation."
+ },
+ {
+  "id": "ml-20",
+  "topic": "ml",
+  "q": "What is concept drift?",
+  "a": "The relationship between the features and the target changes over time, so a model trained on old data degrades. Monitor the input distributions and the performance on recent labelled outcomes."
+ },
+ {
+  "id": "sql-01",
+  "topic": "sql",
+  "q": "What is the difference between WHERE and HAVING?",
+  "a": "WHERE filters rows before grouping, and HAVING filters groups after aggregation. An aggregate function such as SUM cannot appear in a WHERE clause."
+ },
+ {
+  "id": "sql-02",
+  "topic": "sql",
+  "q": "What does a LEFT JOIN return for a left-table row with no match?",
+  "a": "The row is kept, with NULL in every column that comes from the right-hand table."
+ },
+ {
+  "id": "sql-03",
+  "topic": "sql",
+  "q": "How does COUNT(column) differ from COUNT(*)?",
+  "a": "COUNT(column) counts the non-NULL values in that column, and COUNT(*) counts all rows."
+ },
+ {
+  "id": "sql-04",
+  "topic": "sql",
+  "q": "Why does WHERE x = NULL return no rows?",
+  "a": "NULL is not equal to anything, including NULL, so the comparison is unknown and the row is dropped. Use WHERE x IS NULL."
+ },
+ {
+  "id": "sql-05",
+  "topic": "sql",
+  "q": "What is a window function?",
+  "a": "A function that computes a value over a set of related rows without collapsing them, such as ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_date)."
+ },
+ {
+  "id": "sql-06",
+  "topic": "sql",
+  "q": "What does a WITH clause do?",
+  "a": "It names a subquery so that the query can refer to it several times and reads from the top down. In most engines it does not change the result."
+ },
+ {
+  "id": "sql-07",
+  "topic": "sql",
+  "q": "What is the difference between UNION and UNION ALL?",
+  "a": "UNION removes duplicate rows, which needs a sort or hash; UNION ALL keeps every row and is faster."
+ },
+ {
+  "id": "sql-08",
+  "topic": "sql",
+  "q": "What is join fan-out, and why is it dangerous for sums?",
+  "a": "If one table has several matching rows per key, rows from the other table are duplicated, so a SUM over the joined result is too large. Aggregate each table to the join key before joining."
+ },
+ {
+  "id": "sql-09",
+  "topic": "sql",
+  "q": "Why does a SELECT with a plain column and an aggregate need GROUP BY?",
+  "a": "Each group must return one value per column, and a column that is neither grouped nor aggregated has no single value. Add it to GROUP BY or aggregate it."
+ },
+ {
+  "id": "sql-10",
+  "topic": "sql",
+  "q": "How do you keep only the latest row per customer?",
+  "a": "Number the rows with ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY updated_at DESC) in a subquery or CTE, and keep the rows where the number equals 1."
+ },
+ {
+  "id": "ts-01",
+  "topic": "ts",
+  "q": "What is autocorrelation?",
+  "a": "The correlation between a series and a lagged copy of itself, $\\rho_k = \\mathrm{Corr}(y_t, y_{t-k})$. Positive values at many lags mean the series is persistent."
+ },
+ {
+  "id": "ts-02",
+  "topic": "ts",
+  "q": "What does stationarity mean?",
+  "a": "The mean, variance and autocorrelation structure do not change over time. Non-stationary series usually need differencing or detrending before ARIMA-type models."
+ },
+ {
+  "id": "ts-03",
+  "topic": "ts",
+  "q": "Why is random $k$-fold cross-validation wrong for forecasting?",
+  "a": "It trains on future observations in order to predict the past, which leaks information. Use rolling-origin or expanding-window validation."
+ },
+ {
+  "id": "ts-04",
+  "topic": "ts",
+  "q": "What is the Ljung-Box test used for in forecasting?",
+  "a": "It tests whether the residuals still show autocorrelation up to a set of lags. A rejection means the model has left structure unexplained."
+ },
+ {
+  "id": "ts-05",
+  "topic": "ts",
+  "q": "What is a seasonal naive forecast, and why is it a useful baseline?",
+  "a": "It predicts each value as the value one season earlier, such as the same weekday last week. It is hard to beat for strongly seasonal data, so report it first."
+ },
+ {
+  "id": "quant-01",
+  "topic": "quant",
+  "q": "What is a log return, and why is it used?",
+  "a": "$r_t = \\ln(P_t/P_{t-1})$. Log returns add over time and are closer to symmetric, which suits compounding models."
+ },
+ {
+  "id": "quant-02",
+  "topic": "quant",
+  "q": "What are fat tails?",
+  "a": "Extreme outcomes occur more often than a Gaussian predicts. Positive excess kurtosis is a common sign, and a normal model underestimates tail risk."
+ },
+ {
+  "id": "quant-03",
+  "topic": "quant",
+  "q": "What is Value at Risk?",
+  "a": "The loss that is exceeded with a small probability $\\alpha$ over a horizon, that is, the $1-\\alpha$ quantile of the loss. It says nothing about how large losses are beyond that threshold."
+ },
+ {
+  "id": "quant-04",
+  "topic": "quant",
+  "q": "What does expected shortfall add to Value at Risk?",
+  "a": "It is the average loss given that the loss exceeds the VaR, so it measures the size of the tail. It is also a coherent risk measure, which VaR is not in general."
+ },
+ {
+  "id": "quant-05",
+  "topic": "quant",
+  "q": "What is a factor model?",
+  "a": "A regression of asset returns on common factors, such as the market, size and value: $r_i = \\alpha_i + \\sum_k \\beta_{ik} f_k + \\varepsilon_i$. The alpha is the return the factors do not explain."
+ },
+ {
+  "id": "quant-06",
+  "topic": "quant",
+  "q": "What is survivorship bias in a backtest?",
+  "a": "Testing only on assets that still exist, so the failed ones are missing and past returns look better than they were. Use point-in-time constituent lists."
+ },
+ {
+  "id": "quant-07",
+  "topic": "quant",
+  "q": "What is look-ahead bias?",
+  "a": "Using information that was not available when the decision was made, such as a later revision of earnings or a price from after the signal. It makes a backtest look better than it could be."
+ },
+ {
+  "id": "quant-08",
+  "topic": "quant",
+  "q": "What is the Sharpe ratio, and what is its main weakness?",
+  "a": "The mean excess return divided by its standard deviation. It ignores skewness and fat tails, and a strategy chosen from many candidates can show a high in-sample value by chance."
+ },
+ {
+  "id": "quant-09",
+  "topic": "quant",
+  "q": "What does the Black-Scholes model assume about volatility?",
+  "a": "A constant volatility, log-normal prices, continuous trading and no transaction costs. Option prices in the market imply a volatility smile, so the constant-volatility assumption fails."
+ },
+ {
+  "id": "quant-10",
+  "topic": "quant",
+  "q": "What is the Black-Scholes price of a European call?",
+  "a": "$C = S\\,N(d_1) - K e^{-rT} N(d_2)$, with $d_1 = \\frac{\\ln(S/K) + (r + \\sigma^2/2)T}{\\sigma\\sqrt{T}}$ and $d_2 = d_1 - \\sigma\\sqrt{T}$."
+ }
+]

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Goodness of fit</title><meta name="description" content="Every test here asks the same thing: if this model were true, how often would data disagree with it at least this much?">
+<script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}catch{}</script>
+<link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
+<body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html' aria-current=page>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
+<div class='band'><h1>Goodness of fit</h1><p>Every test here asks the same thing: if this model were true, how often would data disagree with it at least this much?</p></div><div class='wrap one' style='--p:var(--industry)'><main><h2>The one idea</h2>
+<p>Every goodness-of-fit test has four steps. Only the third one changes.</p>
+<ol>
+<li><strong>Choose a discrepancy.</strong> One number that grows as the data move away from the model: a sum of squared pulls, the largest gap between two cumulative curves, a ratio of likelihoods.</li>
+<li><strong>Compute it on your data.</strong></li>
+<li><strong>Find its null distribution:</strong> what that number looks like when the model is true. It comes from theory, from a table, or from simulation.</li>
+<li><strong>Read the tail.</strong> The p-value is the fraction of the null distribution at least as extreme as your number.</li>
+</ol>
+<p>Most mistakes are in step 3. You use a null distribution that belongs to a different situation, almost always one where no parameter was fitted.</p>
+<aside class='note'><strong>When in doubt, simulate</strong>
+<p>The parametric bootstrap works whenever you can simulate from your model. Fit the model. Simulate a data set of the same size from the fit. <strong>Refit on the simulated data</strong>, compute the discrepancy, repeat a thousand times. If you skip the refit, your p-values come out too large and bad models pass.</p>
+</aside>
+<h2>Which test do I need?</h2>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Your situation</th>
+<th>Test</th>
+<th>Null distribution</th>
+<th>The trap</th>
+<th>Python</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Measurements with known errors, a fitted curve with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> parameters</td>
+<td>Chi-square of the residuals</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x02212;</mo><mi>p</mi></mrow></math></span> degrees of freedom</td>
+<td>Wrong or correlated errors. Exact only for linear models with Gaussian errors</td>
+<td><code>stats.chi2.sf(c2, n - p)</code></td>
+</tr>
+<tr>
+<td>Same, but errors unknown</td>
+<td>Residual plots, runs test, lack-of-fit F test with replicates</td>
+<td>Depends on the test</td>
+<td>Scaling errors until reduced chi-square is 1, then &quot;testing&quot; the fit: it passes by construction</td>
+<td><code>stats.f.sf</code></td>
+</tr>
+<tr>
+<td>Counts in categories, known probabilities</td>
+<td>Pearson chi-square</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span></td>
+<td>Expected counts under about 5</td>
+<td><code>stats.chisquare(obs, exp)</code></td>
+</tr>
+<tr>
+<td>Binned counts, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> parameters fitted to those counts</td>
+<td>Pearson or deviance</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>m</mi></mrow></math></span></td>
+<td>Fitting on the unbinned data: the truth lies between <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>m</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span></td>
+<td><code>stats.chisquare(obs, exp, ddof=m)</code></td>
+</tr>
+<tr>
+<td>Histogram with few counts per bin</td>
+<td>Poisson deviance</td>
+<td>Simulate</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> is a poor approximation here</td>
+<td><code>stats.power_divergence(..., lambda_=&quot;log-likelihood&quot;)</code></td>
+</tr>
+<tr>
+<td>Continuous sample, model fully specified in advance</td>
+<td>KS, Cramér-von Mises, Anderson-Darling</td>
+<td>Known, the same for every continuous model</td>
+<td>KS is weak in the tails; Anderson-Darling is not</td>
+<td><code>stats.kstest</code>, <code>stats.cramervonmises</code></td>
+</tr>
+<tr>
+<td>Continuous sample, parameters fitted from it</td>
+<td>The same statistics</td>
+<td><strong>Simulate, refitting each time</strong></td>
+<td><code>kstest(x, stats.norm(mean, sd).cdf)</code> with the fitted mean and sd gives p-values that are too large</td>
+<td><code>stats.goodness_of_fit</code></td>
+</tr>
+<tr>
+<td>&quot;Is it normal?&quot;</td>
+<td>QQ plot, then Shapiro-Wilk or Lilliefors</td>
+<td>Tabulated or simulated</td>
+<td>With huge samples, harmless departures are rejected</td>
+<td><code>stats.shapiro</code>, <code>lilliefors</code></td>
+</tr>
+<tr>
+<td>Are two samples from the same distribution?</td>
+<td>Two-sample KS, or a permutation test</td>
+<td>Exact, or by shuffling</td>
+<td>Many features: correct for multiple tests</td>
+<td><code>stats.ks_2samp</code>, <code>stats.permutation_test</code></td>
+</tr>
+<tr>
+<td>Two categorical variables</td>
+<td>Chi-square of the table</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>r</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00028;</mo><mi>c</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span></td>
+<td>Tiny cells: use Fisher</td>
+<td><code>stats.chi2_contingency</code></td>
+</tr>
+<tr>
+<td>Does the bigger, nested model fit better?</td>
+<td>Likelihood ratio</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with the number of extra parameters</td>
+<td>Parameter on a boundary (a peak with zero height) or a peak of unknown position: simulate</td>
+<td><code>stats.chi2.sf(2 * (l1 - l0), k)</code></td>
+</tr>
+<tr>
+<td>Which of several models?</td>
+<td>AIC, BIC</td>
+<td>None: this is ranking, not testing</td>
+<td>The best of five bad models is still bad</td>
+<td><code>.aic</code>, <code>.bic</code></td>
+</tr>
+<tr>
+<td>Predicted probabilities</td>
+<td>Reliability curve, Hosmer-Lemeshow</td>
+<td>About <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>g</mi><mo>&#x02212;</mo><mn>2</mn></mrow></math></span> on the training data, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>g</mi></mrow></math></span> on fresh data</td>
+<td>Depends on the bins</td>
+<td><code>calibration_curve</code></td>
+</tr>
+<tr>
+<td>Predicted distributions or intervals</td>
+<td>PIT histogram, coverage</td>
+<td>Uniform on 0 to 1</td>
+<td>Serial correlation makes plain KS too strict</td>
+<td><code>stats.kstest(pit, &quot;uniform&quot;)</code></td>
+</tr>
+<tr>
+<td>Is anything left in the residuals of a time series?</td>
+<td>Ljung-Box</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with lags minus fitted ARMA terms</td>
+<td>Forgetting to subtract them</td>
+<td><code>acorr_ljungbox(r, model_df=p)</code></td>
+</tr>
+<tr>
+<td>Counts, &quot;is it Poisson?&quot;</td>
+<td>Dispersion, variance over mean</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><msup><mi>s</mi><mn>2</mn></msup><mo>&#x0002F;</mo><mover><mrow><mi>x</mi></mrow><mo stretchy="true">&#x000AF;</mo></mover></mrow></math></span></td>
+<td>Overdispersion is the rule in business data</td>
+<td><code>stats.chi2.sf</code></td>
+</tr>
+<tr>
+<td>VaR exceedances</td>
+<td>Kupiec, Christoffersen</td>
+<td>$\chi^2$ with 1 and 2</td>
+<td>Few exceedances, so little power</td>
+<td>By hand, chapter 20</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>stats</code> is <code>scipy.stats</code>; <code>lilliefors</code> and <code>acorr_ljungbox</code> live in <code>statsmodels.stats.diagnostic</code>.</p>
+<h2>Five sentences to keep</h2>
+<ul>
+<li><strong>Not rejected is not the same as correct.</strong> With 20 points almost everything passes.</li>
+<li><strong>Rejected is not the same as useless.</strong> With a million rows everything fails. Ask how big the misfit is and whether it changes the decision.</li>
+<li><strong>A fit can be too good.</strong> A chi-square far below its degrees of freedom usually means overestimated errors.</li>
+<li><strong>Reduced chi-square has a width.</strong> It is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mi>&#x000B1;</mi><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mi>&#x003BD;</mi></mrow></msqrt></mrow></math></span>. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>50</mn></mrow></math></span> degrees of freedom, 1.2 is ordinary; with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>5000</mn></mrow></math></span> it is a disaster.</li>
+<li><strong>Look before you test.</strong> Residuals, QQ plots and PIT histograms tell you <em>how</em> a model fails. A p-value only says that it does.</li>
+</ul>
+<h2>Where you will use it</h2>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Chapter</th>
+<th>What gets tested</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="04-goodness-of-fit-1.html">Goodness of fit I</a></td>
+<td>Curves with error bars, histograms</td>
+</tr>
+<tr>
+<td><a href="05-goodness-of-fit-2.html">Goodness of fit II</a></td>
+<td>Whole distributions, fitted parameters, nested models</td>
+</tr>
+<tr>
+<td><a href="06-cern-find-a-particle.html">Find a particle</a></td>
+<td>Is that bump real?</td>
+</tr>
+<tr>
+<td><a href="10-experiments.html">Experiments</a></td>
+<td>Was the randomisation healthy?</td>
+</tr>
+<tr>
+<td><a href="11-credit-risk.html">Credit risk</a></td>
+<td>Do predicted probabilities match reality?</td>
+</tr>
+<tr>
+<td><a href="12-forecasting-load.html">Forecasting</a></td>
+<td>Do 90% intervals contain 90%?</td>
+</tr>
+<tr>
+<td><a href="14-sensors-hydraulic.html">Sensors</a> and <a href="18-production.html">Production</a></td>
+<td>Has the data drifted?</td>
+</tr>
+<tr>
+<td><a href="17-extreme-rain.html">Extreme rain</a></td>
+<td>Do the tails hold?</td>
+</tr>
+<tr>
+<td><a href="19-returns.html">Returns</a> and <a href="20-value-at-risk.html">Value at risk</a></td>
+<td>Are losses as rare as the model says?</td>
+</tr>
+<tr>
+<td><a href="22-honest-backtest.html">Honest backtest</a></td>
+<td>Is the best of many strategies just luck?</td>
+</tr>
+</tbody>
+</table></div>
+</main></div>
+<footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
+<script src="assets/site.js"></script></body></html>

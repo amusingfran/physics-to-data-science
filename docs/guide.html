@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How it works</title><meta name="description" content="One chapter at a time, the same shape every week, and a client brief when you can already solve it.">
+<script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}catch{}</script>
+<link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
+<body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html' aria-current=page>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
+<div class='band'><h1>How it works</h1><p>One chapter at a time, the same shape every week, and a client brief when you can already solve it.</p></div><div class='wrap one' style='--p:var(--industry)'><main><h2>A normal week</h2>
+<p>Plan about 24 hours and keep 6 as a buffer. Swap days freely; keep Saturday's review.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Day</th>
+<th>What</th>
+<th>Hours</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Monday</td>
+<td>Read the chapter and run its code</td>
+<td>5</td>
+</tr>
+<tr>
+<td>Tuesday</td>
+<td>Exercises, without opening the solutions</td>
+<td>5</td>
+</tr>
+<tr>
+<td>Wednesday</td>
+<td>The same method on a question of your own, same data</td>
+<td>5</td>
+</tr>
+<tr>
+<td>Thursday</td>
+<td>Finish. Answer the interview questions out loud</td>
+<td>5</td>
+</tr>
+<tr>
+<td>Friday</td>
+<td>Client brief, if the week has one. If not, catch up</td>
+<td>3</td>
+</tr>
+<tr>
+<td>Saturday</td>
+<td>Redo one exercise from two weeks ago from memory. Commit and push</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Sunday</td>
+<td>Off</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>Add ten minutes of <a href="cards.html">cards</a> every day from week 2, and one <a href="sql-gym.html">SQL gym</a> query a day from week 3. SQL is the first filter in most interviews, so it starts early and never stops.</p>
+<p><strong>If you miss days,</strong> start again at the first unchecked chapter. Nothing expires. Weeks 6, 13 and 20 have lighter chapters, so use them to catch up.</p>
+<h2>The client briefs</h2>
+<p>Twelve companies write to you. Their messages are vague, like real ones. You decide what the problem is, what to deliver and what to charge. Four are marked <strong>Core</strong>: do those. The other eight are there when you want more practice or that industry.</p>
+<p>The companies are invented. The data are real and public, from other companies and countries, so each brief says what had to be assumed.</p>
+<h2>Working on your Mac</h2>
+<p>You need <a href="https://docs.astral.sh/uv/">uv</a> and the course folder. Install everything:</p>
+<pre><code class="language-bash">uv sync
+</code></pre>
+<p>Open the notebooks:</p>
+<pre><code class="language-bash">uv run jupyter lab notebooks
+</code></pre>
+<h2>Working on a tablet or a borrowed computer</h2>
+<p>Press <strong>Open in Colab</strong> on any chapter. It runs in the browser and fetches the course by itself. Save a copy in your Drive before you start, or your changes are lost.</p>
+<h2>Rules that make it work</h2>
+<ol>
+<li><strong>Thirty minutes before the solution.</strong> The struggle is the part that stays.</li>
+<li><strong>If you opened the solution, redo the exercise tomorrow</strong> from an empty cell.</li>
+<li><strong>Use AI as a reviewer.</strong> Ask it to attack your code or to interview you. Never publish a line you cannot explain.</li>
+<li><strong>Write the conclusion first.</strong> Every notebook starts with one sentence: what should someone do differently?</li>
+</ol>
+<h2>Move your progress to another device</h2>
+<p>Checkmarks and cards live in this browser. Save them to a file here and load it on the other device.</p>
+<div class="row"><button class="btn" id="export" type="button">Save progress to a file</button> <label class="btn plain">Load progress <input id="import" type="file" accept="application/json" style="max-width:13rem"></label></div>
+<p id="import-msg" role="status"></p></main></div>
+<footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
+<script src="assets/site.js"></script></body></html>

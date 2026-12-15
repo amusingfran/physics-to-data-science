@@ -1,0 +1,1127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SQL I: one shop, eleven tables</title><meta name="description" content="Answer business questions from a relational database with SELECT, joins, CASE, subqueries and CTEs, and reconcile every total.">
+<script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}catch{}</script>
+<link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
+<body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
+<div class='band ' style='--p:var(--industry)'><p class='facts'>Week 7, about 22 hours</p><h1>SQL I: one shop, eleven tables</h1><p>Answer business questions from a relational database with SELECT, joins, CASE, subqueries and CTEs, and reconcile every total.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/08-sql-1-chinook.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/08-sql-1-chinook.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='08-sql-1-chinook'> Done</label></div></div><div class='wrap' style='--p:var(--industry)'><main><h2 id='the-problem'>The problem</h2>
+<p>Chinook is a small online music store. Its owner has a database of eleven tables and three questions before the next round of licence renewals. Which countries pay the bills? Which genres earn the money? How much of the catalogue has never sold a single track? Each answer is a number that someone will act on: where to advertise, which labels to keep paying, what to drop.</p>
+<p>The numbers must also agree with the till. The invoice header says one total, the invoice lines say another, and a join written carelessly can make revenue nine times too large without raising an error. In this chapter you will write SQL for these questions, compare each result with pandas, and reconcile every total before you trust it.</p>
+<h2 id='the-data'>The data</h2>
+<p>Chinook ships as one SQLite file with eleven tables: <code>Artist</code>, <code>Album</code>, <code>Track</code>, <code>Genre</code>, <code>MediaType</code>, <code>Playlist</code>, <code>PlaylistTrack</code>, <code>Customer</code>, <code>Employee</code>, <code>Invoice</code> and <code>InvoiceLine</code>. A row of <code>InvoiceLine</code> is one track bought on one invoice, a row of <code>Invoice</code> is one purchase with its total, and the other tables describe tracks, people and playlists. The tables link through numeric keys such as <code>TrackId</code> and <code>CustomerId</code>.</p>
+<p>DuckDB can attach a SQLite file directly, but that needs a download of an extension, so the course takes a shorter route. One helper reads each table into a DataFrame, and <code>sql()</code> then lets you query the DataFrames by name:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
+<span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
+</code></pre></div>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">sqlite3</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">chinook</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""Read the eleven Chinook tables from the SQLite file into DataFrames, with real dates."""</span>
+    <span class="n">con</span> <span class="o">=</span> <span class="n">sqlite3</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">path</span><span class="p">(</span><span class="s2">"chinook"</span><span class="p">))</span>
+    <span class="n">names</span> <span class="o">=</span> <span class="p">[</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"</span><span class="p">)]</span>
+    <span class="n">tables</span> <span class="o">=</span> <span class="p">{</span><span class="n">n</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">read_sql</span><span class="p">(</span><span class="sa">f</span><span class="s2">"SELECT * FROM </span><span class="si">{</span><span class="n">n</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">con</span><span class="p">)</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">names</span><span class="p">}</span>
+    <span class="n">con</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+    <span class="n">tables</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">][</span><span class="s2">"InvoiceDate"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="n">tables</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">][</span><span class="s2">"InvoiceDate"</span><span class="p">])</span>
+    <span class="k">for</span> <span class="n">col</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"BirthDate"</span><span class="p">,</span> <span class="s2">"HireDate"</span><span class="p">):</span>
+        <span class="n">tables</span><span class="p">[</span><span class="s2">"Employee"</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="n">tables</span><span class="p">[</span><span class="s2">"Employee"</span><span class="p">][</span><span class="n">col</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">tables</span>
+
+<span class="n">CH</span> <span class="o">=</span> <span class="n">chinook</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">({</span><span class="n">name</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">CH</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
+</code></pre><pre class='out'>{&#x27;Album&#x27;: 347, &#x27;Artist&#x27;: 275, &#x27;Customer&#x27;: 59, &#x27;Employee&#x27;: 8, &#x27;Genre&#x27;: 25, &#x27;Invoice&#x27;: 412, &#x27;InvoiceLine&#x27;: 2240, &#x27;MediaType&#x27;: 5, &#x27;Playlist&#x27;: 18, &#x27;PlaylistTrack&#x27;: 8715, &#x27;Track&#x27;: 3503}</pre></div>
+<p>The <code>**CH</code> in every query expands the dictionary into keyword arguments, so <code>Customer</code>, <code>Invoice</code> and the rest are visible as tables. SQLite stores dates as text; the helper converts them so that date functions work. A first look at one table:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"SELECT * FROM Customer LIMIT 3"</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>CustomerId</th>
+      <th>FirstName</th>
+      <th>LastName</th>
+      <th>Company</th>
+      <th>Address</th>
+      <th>City</th>
+      <th>State</th>
+      <th>Country</th>
+      <th>PostalCode</th>
+      <th>Phone</th>
+      <th>Fax</th>
+      <th>Email</th>
+      <th>SupportRepId</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>1</td>
+      <td>Luís</td>
+      <td>Gonçalves</td>
+      <td>Embraer - Empresa Brasileira de Aeronáutica S.A.</td>
+      <td>Av. Brigadeiro Faria Lima, 2170</td>
+      <td>São José dos Campos</td>
+      <td>SP</td>
+      <td>Brazil</td>
+      <td>12227-000</td>
+      <td>+55 (12) 3923-5555</td>
+      <td>+55 (12) 3923-5566</td>
+      <td>luisg@embraer.com.br</td>
+      <td>3</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>2</td>
+      <td>Leonie</td>
+      <td>Köhler</td>
+      <td>NaN</td>
+      <td>Theodor-Heuss-Straße 34</td>
+      <td>Stuttgart</td>
+      <td>NaN</td>
+      <td>Germany</td>
+      <td>70174</td>
+      <td>+49 0711 2842222</td>
+      <td>NaN</td>
+      <td>leonekohler@surfeu.de</td>
+      <td>5</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>3</td>
+      <td>François</td>
+      <td>Tremblay</td>
+      <td>NaN</td>
+      <td>1498 rue Bélanger</td>
+      <td>Montréal</td>
+      <td>QC</td>
+      <td>Canada</td>
+      <td>H2G 1A7</td>
+      <td>+1 (514) 721-4711</td>
+      <td>NaN</td>
+      <td>ftremblay@gmail.com</td>
+      <td>3</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The helper below, folded away, compares two result tables for the exercises: it ignores column and row order unless a task asks for an ORDER BY, and it tolerates floating-point noise.</p>
+<div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="o">**</span><span class="n">tables</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Run a student query and turn any DuckDB error into a short, readable message."""</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">sql</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="o">**</span><span class="n">tables</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"Your query did not run: "</span> <span class="o">+</span> <span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">e</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span> <span class="ow">or</span> <span class="p">[</span><span class="s2">"empty query"</span><span class="p">])[</span><span class="mi">0</span><span class="p">])</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">same_table</span><span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">,</span> <span class="n">ordered</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Compare two result tables by value: any column order, any row order unless ordered=True."""</span>
+    <span class="n">got</span><span class="p">,</span> <span class="n">want</span> <span class="o">=</span> <span class="n">got</span><span class="o">.</span><span class="n">copy</span><span class="p">(),</span> <span class="n">want</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">got</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="n">want</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">c</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">got</span><span class="o">.</span><span class="n">columns</span><span class="p">],</span> <span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">c</span><span class="p">)</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">want</span><span class="o">.</span><span class="n">columns</span><span class="p">]</span>
+    <span class="k">assert</span> <span class="nb">set</span><span class="p">(</span><span class="n">got</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="o">==</span> <span class="nb">set</span><span class="p">(</span><span class="n">want</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">got</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="n">want</span><span class="o">.</span><span class="n">columns</span><span class="p">),</span> \
+        <span class="sa">f</span><span class="s2">"Wrong columns. Expected </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">want</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span><span class="si">}</span><span class="s2">, got </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">got</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+    <span class="n">got</span> <span class="o">=</span> <span class="n">got</span><span class="p">[</span><span class="nb">list</span><span class="p">(</span><span class="n">want</span><span class="o">.</span><span class="n">columns</span><span class="p">)]</span>
+    <span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">got</span><span class="p">)</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="n">want</span><span class="p">),</span> <span class="sa">f</span><span class="s2">"Expected </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">want</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows, got </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">got</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">norm</span><span class="p">(</span><span class="n">df</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+            <span class="n">s</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">c</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">pd</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">types</span><span class="o">.</span><span class="n">is_datetime64_any_dtype</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="ow">and</span> <span class="n">s</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">:</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="s2">"year"</span><span class="p">))</span><span class="o">.</span><span class="n">all</span><span class="p">()):</span>
+                <span class="n">df</span><span class="p">[</span><span class="n">c</span><span class="p">]</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="n">s</span><span class="p">)</span>
+            <span class="k">elif</span> <span class="n">pd</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">types</span><span class="o">.</span><span class="n">is_numeric_dtype</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="ow">or</span> <span class="n">pd</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">types</span><span class="o">.</span><span class="n">is_bool_dtype</span><span class="p">(</span><span class="n">s</span><span class="p">):</span>
+                <span class="n">df</span><span class="p">[</span><span class="n">c</span><span class="p">]</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">df</span>
+    <span class="n">got</span><span class="p">,</span> <span class="n">want</span> <span class="o">=</span> <span class="n">norm</span><span class="p">(</span><span class="n">got</span><span class="p">),</span> <span class="n">norm</span><span class="p">(</span><span class="n">want</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">ordered</span><span class="p">:</span>
+        <span class="n">got</span><span class="p">,</span> <span class="n">want</span> <span class="o">=</span> <span class="n">got</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span> <span class="n">want</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">keys</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">want</span><span class="o">.</span><span class="n">columns</span> <span class="k">if</span> <span class="n">want</span><span class="p">[</span><span class="n">c</span><span class="p">]</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">!=</span> <span class="s2">"f"</span><span class="p">]</span> <span class="o">+</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">want</span><span class="o">.</span><span class="n">columns</span> <span class="k">if</span> <span class="n">want</span><span class="p">[</span><span class="n">c</span><span class="p">]</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span><span class="p">]</span>
+        <span class="n">got</span><span class="p">,</span> <span class="n">want</span> <span class="o">=</span> <span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">sort_values</span><span class="p">(</span><span class="n">keys</span><span class="p">,</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"stable"</span><span class="p">,</span> <span class="n">ignore_index</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">for</span> <span class="n">df</span> <span class="ow">in</span> <span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">))</span>
+    <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">want</span><span class="o">.</span><span class="n">columns</span><span class="p">:</span>
+        <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">got</span><span class="p">[</span><span class="n">c</span><span class="p">],</span> <span class="n">want</span><span class="p">[</span><span class="n">c</span><span class="p">]</span>
+        <span class="n">bad</span> <span class="o">=</span> <span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">a</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">),</span> <span class="n">b</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="n">rtol</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="n">atol</span><span class="p">,</span> <span class="n">equal_nan</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">if</span> <span class="n">b</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span> <span class="k">else</span> <span class="o">~</span><span class="p">((</span><span class="n">a</span> <span class="o">==</span> <span class="n">b</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">a</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span> <span class="o">&amp;</span> <span class="n">b</span><span class="o">.</span><span class="n">isna</span><span class="p">()))</span>
+        <span class="k">if</span> <span class="n">bad</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">i</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">bad</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+            <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Column '</span><span class="si">{</span><span class="n">c</span><span class="si">}</span><span class="s2">' differs in row </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">: your result has </span><span class="si">{</span><span class="n">a</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="si">!r}</span><span class="s2">, expected </span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="si">!r}</span><span class="s2">. "</span>
+                                 <span class="sa">f</span><span class="s2">"(</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">bad</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">bad</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows differ</span><span class="si">{</span><span class="s1">''</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">ordered</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="s1">'; rows were sorted before comparing'</span><span class="si">}</span><span class="s2">.)"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="kc">True</span>
+</code></pre></div></details></div>
+<p>Before any analysis, count what is there. These two queries give the size of the sales data and its known gaps.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT COUNT(*) AS invoices, COUNT(DISTINCT CustomerId) AS customers,</span>
+<span class="s2">       MIN(InvoiceDate) AS first_day, MAX(InvoiceDate) AS last_day, SUM(Total) AS revenue</span>
+<span class="s2">FROM Invoice</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>invoices</th>
+      <th>customers</th>
+      <th>first_day</th>
+      <th>last_day</th>
+      <th>revenue</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>412</td>
+      <td>59</td>
+      <td>2021-01-01</td>
+      <td>2025-12-22</td>
+      <td>2328.6</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT COUNT(*) AS tracks, COUNT(Composer) AS with_composer,</span>
+<span class="s2">       (SELECT COUNT(*) FROM Customer) AS customers, (SELECT COUNT(Company) FROM Customer) AS with_company,</span>
+<span class="s2">       (SELECT COUNT(State) FROM Customer) AS with_state,</span>
+<span class="s2">       (SELECT COUNT(DISTINCT Quantity) FROM InvoiceLine) AS distinct_quantities</span>
+<span class="s2">FROM Track</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>tracks</th>
+      <th>with_composer</th>
+      <th>customers</th>
+      <th>with_company</th>
+      <th>with_state</th>
+      <th>distinct_quantities</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>3503</td>
+      <td>2526</td>
+      <td>59</td>
+      <td>10</td>
+      <td>30</td>
+      <td>1</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The store has 412 invoices from 59 customers, between 2021-01-01 and 2025-12-22, adding up to 2328.60 dollars. That figure is the one every later total must hit. The dirt is mild and typical. The composer is missing for 977 of 3503 tracks, only 10 of 59 customers have a company, and <code>State</code> is filled for 30 customers because most countries have no states. Every invoice line has quantity 1, so a line is one unit. This version of the file also has its dates shifted to 2021-2025; the original Chinook dates are from 2009 to 2013, so do not compare with older tutorials.</p>
+<h2 id='from-select-to-having'>From SELECT to HAVING</h2>
+<p>A query is written in one order and evaluated in another. You write <code>SELECT ... FROM ... WHERE ... GROUP BY ... HAVING ... ORDER BY ... LIMIT</code>. The engine evaluates <code>FROM</code> (and joins) first, then <code>WHERE</code> on single rows, then <code>GROUP BY</code>, then <code>HAVING</code> on the groups, then <code>SELECT</code>, <code>ORDER BY</code> and <code>LIMIT</code>. This explains three common errors: <code>WHERE</code> cannot use an aggregate because no groups exist yet, <code>HAVING</code> is where you filter on aggregates, and a column alias from <code>SELECT</code> can be used in <code>ORDER BY</code> but not in <code>WHERE</code>.</p>
+<p>Revenue by billing country is the first question, and pandas gives the same table with <code>groupby</code>:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT BillingCountry AS country, COUNT(*) AS invoices, SUM(Total) AS revenue</span>
+<span class="s2">FROM Invoice</span>
+<span class="s2">GROUP BY BillingCountry</span>
+<span class="s2">ORDER BY revenue DESC</span>
+<span class="s2">LIMIT 6</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>country</th>
+      <th>invoices</th>
+      <th>revenue</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>USA</td>
+      <td>91</td>
+      <td>523.06</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>Canada</td>
+      <td>56</td>
+      <td>303.96</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>France</td>
+      <td>35</td>
+      <td>195.10</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>Brazil</td>
+      <td>35</td>
+      <td>190.10</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>Germany</td>
+      <td>28</td>
+      <td>156.48</td>
+    </tr>
+    <tr>
+      <th>5</th>
+      <td>United Kingdom</td>
+      <td>21</td>
+      <td>112.86</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">inv</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">]</span>
+<span class="n">by_country</span> <span class="o">=</span> <span class="p">(</span><span class="n">inv</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"BillingCountry"</span><span class="p">)</span>
+                  <span class="o">.</span><span class="n">agg</span><span class="p">(</span><span class="n">invoices</span><span class="o">=</span><span class="p">(</span><span class="s2">"InvoiceId"</span><span class="p">,</span> <span class="s2">"size"</span><span class="p">),</span> <span class="n">revenue</span><span class="o">=</span><span class="p">(</span><span class="s2">"Total"</span><span class="p">,</span> <span class="s2">"sum"</span><span class="p">))</span>
+                  <span class="o">.</span><span class="n">sort_values</span><span class="p">(</span><span class="s2">"revenue"</span><span class="p">,</span> <span class="n">ascending</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="mi">6</span><span class="p">))</span>
+<span class="n">by_country</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>invoices</th>
+      <th>revenue</th>
+    </tr>
+    <tr>
+      <th>BillingCountry</th>
+      <th></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>USA</th>
+      <td>91</td>
+      <td>523.06</td>
+    </tr>
+    <tr>
+      <th>Canada</th>
+      <td>56</td>
+      <td>303.96</td>
+    </tr>
+    <tr>
+      <th>France</th>
+      <td>35</td>
+      <td>195.10</td>
+    </tr>
+    <tr>
+      <th>Brazil</th>
+      <td>35</td>
+      <td>190.10</td>
+    </tr>
+    <tr>
+      <th>Germany</th>
+      <td>28</td>
+      <td>156.48</td>
+    </tr>
+    <tr>
+      <th>United Kingdom</th>
+      <td>21</td>
+      <td>112.86</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The two tables agree: the USA brings 523.06 dollars from 91 invoices, followed by Canada (303.96), France (195.10), Brazil (190.10), Germany (156.48) and the United Kingdom (112.86). The USA has 22% of the revenue (figure below). Now the same question for 2024 and later, keeping only countries with at least 8 invoices. <code>WHERE</code> removes the old invoices before grouping, <code>HAVING</code> removes the small countries after:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT BillingCountry AS country, COUNT(*) AS invoices, SUM(Total) AS revenue</span>
+<span class="s2">FROM Invoice</span>
+<span class="s2">WHERE InvoiceDate &gt;= DATE '2024-01-01'</span>
+<span class="s2">GROUP BY BillingCountry</span>
+<span class="s2">HAVING COUNT(*) &gt;= 8</span>
+<span class="s2">ORDER BY revenue DESC</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>country</th>
+      <th>invoices</th>
+      <th>revenue</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>USA</td>
+      <td>37</td>
+      <td>213.12</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>Canada</td>
+      <td>23</td>
+      <td>114.84</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>Brazil</td>
+      <td>16</td>
+      <td>91.08</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>France</td>
+      <td>13</td>
+      <td>77.25</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>United Kingdom</td>
+      <td>8</td>
+      <td>38.61</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>Germany, fifth in the full period, drops out because it has fewer than 8 invoices in 2024-2025.</p>
+<aside class='note'><strong>Dialects</strong>
+<p><code>LIMIT 6</code> is DuckDB, PostgreSQL and BigQuery; SQL Server writes <code>SELECT TOP 6</code>. <code>DATE '2024-01-01'</code> works in all three. Counting with a condition is <code>COUNT(*) FILTER (WHERE ...)</code> in DuckDB and PostgreSQL and <code>COUNTIF(...)</code> in BigQuery.</p>
+</aside>
+<div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">top</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT BillingCountry AS country, SUM(Total) AS revenue</span>
+<span class="s2">FROM Invoice GROUP BY 1 ORDER BY revenue DESC LIMIT 10</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">barh</span><span class="p">(</span><span class="n">top</span><span class="p">[</span><span class="s2">"country"</span><span class="p">][::</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">top</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">][::</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Revenue 2021-2025 (USD)"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="sa">f</span><span class="s2">"The USA brings </span><span class="si">{</span><span class="n">top</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">inv</span><span class="p">[</span><span class="s1">'Total'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">:</span><span class="s2">.0%</span><span class="si">}</span><span class="s2"> of all revenue"</span><span class="p">)</span>
+<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
+</code></pre></div></details><figure><img loading='lazy' src='img/08-sql-1-chinook-19-0.png' alt='Chart: The USA brings {top['></figure></div>
+<h2 id='joins-and-the-fan-out-trap'>Joins, and the fan-out trap</h2>
+<p>To get revenue by genre you must walk from the sale to the genre: <code>InvoiceLine</code> to <code>Track</code> to <code>Genre</code>. Every <code>JOIN ... ON</code> glues rows whose keys match. An inner join keeps only matches, a <code>LEFT JOIN</code> keeps every row of the left table and fills NULL where nothing matches. <code>USING (col)</code> is a shorthand when both tables name the key the same way.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT g.Name AS genre, SUM(il.UnitPrice * il.Quantity) AS revenue, COUNT(DISTINCT t.TrackId) AS tracks_sold</span>
+<span class="s2">FROM InvoiceLine il</span>
+<span class="s2">JOIN Track t ON t.TrackId = il.TrackId</span>
+<span class="s2">JOIN Genre g ON g.GenreId = t.GenreId</span>
+<span class="s2">GROUP BY g.Name</span>
+<span class="s2">ORDER BY revenue DESC</span>
+<span class="s2">LIMIT 5</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>genre</th>
+      <th>revenue</th>
+      <th>tracks_sold</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>Rock</td>
+      <td>826.65</td>
+      <td>745</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>Latin</td>
+      <td>382.14</td>
+      <td>340</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>Metal</td>
+      <td>261.36</td>
+      <td>231</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>Alternative &amp; Punk</td>
+      <td>241.56</td>
+      <td>203</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>TV Shows</td>
+      <td>93.53</td>
+      <td>43</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>Rock earns 826.65 dollars from 745 different tracks, Latin 382.14, Metal 261.36, Alternative and Punk 241.56, and TV Shows 93.53 from only 43 tracks. A table like this is only useful if it adds up. Three independent totals should be equal: the sum of the invoice headers, the sum of the invoice lines and the sum over genres.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">by_genre</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT g.Name AS genre, SUM(il.UnitPrice * il.Quantity) AS revenue</span>
+<span class="s2">FROM InvoiceLine il JOIN Track t USING (TrackId) JOIN Genre g USING (GenreId)</span>
+<span class="s2">GROUP BY g.Name</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">total_header</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">][</span><span class="s2">"Total"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+<span class="n">total_lines</span> <span class="o">=</span> <span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"InvoiceLine"</span><span class="p">][</span><span class="s2">"UnitPrice"</span><span class="p">]</span> <span class="o">*</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"InvoiceLine"</span><span class="p">][</span><span class="s2">"Quantity"</span><span class="p">])</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"invoice headers </span><span class="si">{</span><span class="n">total_header</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> | invoice lines </span><span class="si">{</span><span class="n">total_lines</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> | sum over genres </span><span class="si">{</span><span class="n">by_genre</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">total_header</span><span class="p">,</span> <span class="n">total_lines</span><span class="p">)</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">total_header</span><span class="p">,</span> <span class="n">by_genre</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
+</code></pre><pre class='out'>invoice headers 2328.60 | invoice lines 2328.60 | sum over genres 2328.60</pre></div>
+<p>All three are 2328.60, and the assertion would stop the chapter if they were not. Now the failure that this check exists to catch. An invoice header has one <code>Total</code>, and an invoice has several lines. Joining the two repeats the header total once per line, so summing it counts each invoice as many times as it has lines. This is the fan-out:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT SUM(i.Total) AS naive_revenue, COUNT(*) AS rows_after_join</span>
+<span class="s2">FROM Invoice i</span>
+<span class="s2">JOIN InvoiceLine il ON il.InvoiceId = i.InvoiceId</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>naive_revenue</th>
+      <th>rows_after_join</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>20848.62</td>
+      <td>2240</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The query returns 20848.62 dollars on 2240 rows: almost nine times the true 2328.60, with no error and a plausible-looking number. The rule is to ask what one row of the joined result is. After this join it is one invoice line, so only line-level amounts can be summed. A second example hides in a join that looks harmless. A track can be on several playlists, so joining lines to <code>PlaylistTrack</code> multiplies them:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT COUNT(*) AS rows_after_join, SUM(il.UnitPrice * il.Quantity) AS revenue</span>
+<span class="s2">FROM InvoiceLine il</span>
+<span class="s2">JOIN PlaylistTrack pt ON pt.TrackId = il.TrackId</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>rows_after_join</th>
+      <th>revenue</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>5572</td>
+      <td>5738.28</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The 2240 lines became 5572 rows and revenue became 5738.28. Revenue per playlist is a fair question, but then the same sale is counted in every playlist that holds the track, and the playlist totals will not add up to 2328.60. Two habits prevent most fan-out. Aggregate to the grain you need before joining, and compare the total after every join with the total before.</p>
+<p>Reconciling header and lines is itself a query. It lists the invoices whose header differs from the sum of their lines by more than half a cent:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT i.InvoiceId, i.Total AS header_total, SUM(il.UnitPrice * il.Quantity) AS lines_total</span>
+<span class="s2">FROM Invoice i JOIN InvoiceLine il USING (InvoiceId)</span>
+<span class="s2">GROUP BY i.InvoiceId, i.Total</span>
+<span class="s2">HAVING ABS(i.Total - SUM(il.UnitPrice * il.Quantity)) &gt; 0.005</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>InvoiceId</th>
+      <th>header_total</th>
+      <th>lines_total</th>
+    </tr>
+  </thead>
+  <tbody>
+  </tbody>
+</table>
+</div></div></div>
+<p>The result has no rows, so all 412 invoices are consistent. Now the owner's third question, the tracks that were never bought. This is an anti-join: a <code>LEFT JOIN</code> followed by a filter for the rows where the right side is NULL.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT COUNT(*) AS never_sold</span>
+<span class="s2">FROM Track t</span>
+<span class="s2">LEFT JOIN InvoiceLine il ON il.TrackId = t.TrackId</span>
+<span class="s2">WHERE il.InvoiceLineId IS NULL</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>never_sold</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>1519</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">tr</span><span class="p">,</span> <span class="n">il</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Track"</span><span class="p">],</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"InvoiceLine"</span><span class="p">]</span>
+<span class="n">merged</span> <span class="o">=</span> <span class="n">tr</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">il</span><span class="p">[[</span><span class="s2">"TrackId"</span><span class="p">,</span> <span class="s2">"InvoiceLineId"</span><span class="p">]],</span> <span class="n">on</span><span class="o">=</span><span class="s2">"TrackId"</span><span class="p">,</span> <span class="n">how</span><span class="o">=</span><span class="s2">"left"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"pandas never sold:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">merged</span><span class="p">[</span><span class="s2">"InvoiceLineId"</span><span class="p">]</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"| tracks:"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">tr</span><span class="p">))</span>
+</code></pre><pre class='out'>pandas never sold: 1519 | tracks: 3503</pre></div>
+<p>1519 of 3503 tracks, 43% of the catalogue, never appeared on an invoice. pandas gets the same count with <code>merge(how=&quot;left&quot;)</code> and <code>isna()</code>. Be aware of two differences when you move between the tools. A pandas merge matches NaN keys to NaN keys, while SQL never joins NULL to NULL. A pandas <code>groupby</code> drops NaN keys by default, while SQL <code>GROUP BY</code> keeps NULL as its own group; the next section shows the consequence.</p>
+<div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">g</span> <span class="o">=</span> <span class="n">by_genre</span><span class="o">.</span><span class="n">sort_values</span><span class="p">(</span><span class="s2">"revenue"</span><span class="p">,</span> <span class="n">ascending</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="mi">10</span><span class="p">)</span>
+<span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">barh</span><span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"genre"</span><span class="p">][::</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">g</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">][::</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Revenue 2021-2025 (USD)"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Rock alone brings </span><span class="si">{</span><span class="n">g</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">total_lines</span><span class="si">:</span><span class="s2">.0%</span><span class="si">}</span><span class="s2"> of revenue"</span><span class="p">)</span>
+<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
+</code></pre></div></details><figure><img loading='lazy' src='img/08-sql-1-chinook-35-0.png' alt='Chart: Rock alone brings {g['></figure></div>
+<h2 id='nulls-case-and-dates'>NULLs, CASE and dates</h2>
+<p>NULL means unknown, not zero and not an empty string. Any comparison with NULL is itself unknown, and <code>WHERE</code> keeps only rows where the condition is true. So <code>Company = NULL</code> never matches anything, even for customers with no company. The test is <code>IS NULL</code>:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT COUNT(*) AS customers,</span>
+<span class="s2">       COUNT(Company) AS with_company,</span>
+<span class="s2">       COUNT(*) FILTER (WHERE Company = NULL) AS equals_null,</span>
+<span class="s2">       COUNT(*) FILTER (WHERE Company IS NULL) AS is_null</span>
+<span class="s2">FROM Customer</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>customers</th>
+      <th>with_company</th>
+      <th>equals_null</th>
+      <th>is_null</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>59</td>
+      <td>10</td>
+      <td>0</td>
+      <td>49</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>Zero rows match <code>= NULL</code>, and 49 match <code>IS NULL</code>. A worse version of the same problem is <code>NOT IN</code>. We want the employees who manage nobody, so we ask for the employees whose id is not in the list of <code>ReportsTo</code> values. The general manager has <code>ReportsTo = NULL</code>, and the list therefore contains an unknown, so <code>NOT IN</code> cannot say that anything is outside it:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT EmployeeId, FirstName, LastName, ReportsTo FROM Employee</span>
+<span class="s2">WHERE EmployeeId NOT IN (SELECT ReportsTo FROM Employee)</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>EmployeeId</th>
+      <th>FirstName</th>
+      <th>LastName</th>
+      <th>ReportsTo</th>
+    </tr>
+  </thead>
+  <tbody>
+  </tbody>
+</table>
+</div></div></div>
+<p>The result is empty, silently. <code>NOT EXISTS</code> asks the question correctly and finds five employees, numbers 3, 4, 5, 7 and 8:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT EmployeeId, FirstName, LastName FROM Employee e</span>
+<span class="s2">WHERE NOT EXISTS (SELECT 1 FROM Employee x WHERE x.ReportsTo = e.EmployeeId)</span>
+<span class="s2">ORDER BY EmployeeId</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>EmployeeId</th>
+      <th>FirstName</th>
+      <th>LastName</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>3</td>
+      <td>Jane</td>
+      <td>Peacock</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>4</td>
+      <td>Margaret</td>
+      <td>Park</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>5</td>
+      <td>Steve</td>
+      <td>Johnson</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>7</td>
+      <td>Robert</td>
+      <td>King</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>8</td>
+      <td>Laura</td>
+      <td>Callahan</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>Aggregates also skip NULL: <code>COUNT(Composer)</code> counts the 2526 filled values while <code>COUNT(*)</code> counts all 3503 rows, and <code>AVG</code> divides by the filled values only. <code>GROUP BY</code> goes the other way and keeps NULL as a group. In pandas, <code>groupby(&quot;State&quot;)</code> loses the customers without a state, and SQL keeps them as one group:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="nb">print</span><span class="p">(</span><span class="s2">"pandas groupby('State') sees"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Customer"</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"State"</span><span class="p">)</span><span class="o">.</span><span class="n">size</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"of"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Customer"</span><span class="p">]),</span> <span class="s2">"customers"</span><span class="p">)</span>
+<span class="n">sql</span><span class="p">(</span><span class="s2">"SELECT State, COUNT(*) AS customers FROM Customer GROUP BY State ORDER BY customers DESC, State LIMIT 3"</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><pre class='out'>pandas groupby(&#x27;State&#x27;) sees 30 of 59 customers</pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>State</th>
+      <th>customers</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>NaN</td>
+      <td>29</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>CA</td>
+      <td>3</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>SP</td>
+      <td>3</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>pandas sees 30 of 59 customers, and the largest SQL group is the 29 with a NULL state.</p>
+<p><code>CASE</code> is the if-else of SQL, and it turns a number into classes. Here the tracks are binned by length, and the query also shows how many in each class have a composer.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT CASE WHEN Milliseconds &lt; 180000 THEN 'under 3 min'</span>
+<span class="s2">            WHEN Milliseconds &lt; 360000 THEN '3 to 6 min'</span>
+<span class="s2">            WHEN Milliseconds &lt; 600000 THEN '6 to 10 min'</span>
+<span class="s2">            ELSE 'over 10 min' END AS length_class,</span>
+<span class="s2">       COUNT(*) AS tracks,</span>
+<span class="s2">       COUNT(Composer) AS with_composer,</span>
+<span class="s2">       ROUND(AVG(UnitPrice), 2) AS avg_price,</span>
+<span class="s2">       ROUND(100.0 * COUNT(*) / (SELECT COUNT(*) FROM Track), 1) AS pct_of_tracks</span>
+<span class="s2">FROM Track</span>
+<span class="s2">GROUP BY length_class</span>
+<span class="s2">ORDER BY MIN(Milliseconds)</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>length_class</th>
+      <th>tracks</th>
+      <th>with_composer</th>
+      <th>avg_price</th>
+      <th>pct_of_tracks</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>under 3 min</td>
+      <td>480</td>
+      <td>366</td>
+      <td>0.99</td>
+      <td>13.7</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>3 to 6 min</td>
+      <td>2400</td>
+      <td>1819</td>
+      <td>0.99</td>
+      <td>68.5</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>6 to 10 min</td>
+      <td>363</td>
+      <td>300</td>
+      <td>0.99</td>
+      <td>10.4</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>over 10 min</td>
+      <td>260</td>
+      <td>41</td>
+      <td>1.80</td>
+      <td>7.4</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The last class is odd: 260 tracks longer than 10 minutes cost 1.80 dollars on average instead of 0.99, and only 41 of them have a composer. Which genres are they?</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT g.Name AS genre, COUNT(*) AS long_tracks</span>
+<span class="s2">FROM Track t JOIN Genre g USING (GenreId)</span>
+<span class="s2">WHERE t.Milliseconds &gt;= 600000</span>
+<span class="s2">GROUP BY g.Name ORDER BY long_tracks DESC LIMIT 4</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>genre</th>
+      <th>long_tracks</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>TV Shows</td>
+      <td>93</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>Drama</td>
+      <td>62</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>Rock</td>
+      <td>38</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>Sci Fi &amp; Fantasy</td>
+      <td>26</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>Mostly video: TV Shows (93 tracks), Drama (62) and Sci Fi and Fantasy (26), with 38 long Rock songs in between. The surprise is that the <code>Track</code> table mixes music and video, so any per-track or per-minute statistic over the whole table mixes both.</p>
+<p>Dates in SQL are real values. <code>year()</code> extracts the year and <code>date_trunc('month', ...)</code> rounds a timestamp down to the first of its month, which is the usual way to build a monthly table:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT year(InvoiceDate) AS year, COUNT(*) AS invoices, SUM(Total) AS revenue,</span>
+<span class="s2">       MIN(InvoiceDate) AS first_day, MAX(InvoiceDate) AS last_day</span>
+<span class="s2">FROM Invoice GROUP BY 1 ORDER BY 1</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>year</th>
+      <th>invoices</th>
+      <th>revenue</th>
+      <th>first_day</th>
+      <th>last_day</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>2021</td>
+      <td>83</td>
+      <td>449.46</td>
+      <td>2021-01-01</td>
+      <td>2021-12-26</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>2022</td>
+      <td>83</td>
+      <td>481.45</td>
+      <td>2022-01-08</td>
+      <td>2022-12-25</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>2023</td>
+      <td>83</td>
+      <td>469.58</td>
+      <td>2023-01-02</td>
+      <td>2023-12-27</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>2024</td>
+      <td>83</td>
+      <td>477.53</td>
+      <td>2024-01-01</td>
+      <td>2024-12-30</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>2025</td>
+      <td>80</td>
+      <td>450.58</td>
+      <td>2025-01-02</td>
+      <td>2025-12-22</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The store has exactly 83 invoices in each of 2021 to 2024, and 80 in 2025, which ends on 22 December. Real shops are not that regular, so this file looks like generated sample data, and the lesson is about method, not about the music business. Revenue per year is 449.46, 481.45, 469.58, 477.53 and 450.58 dollars.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">monthly</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">SELECT date_trunc('month', InvoiceDate) AS month, SUM(Total) AS revenue</span>
+<span class="s2">FROM Invoice GROUP BY 1 ORDER BY 1</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">monthly</span><span class="p">),</span> <span class="s2">"months; mean"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="mi">2</span><span class="p">),</span> <span class="s2">"min"</span><span class="p">,</span> <span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="s2">"max"</span><span class="p">,</span> <span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
+<span class="n">mode</span> <span class="o">=</span> <span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">mode</span><span class="p">()</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"most common monthly revenue:"</span><span class="p">,</span> <span class="n">mode</span><span class="p">,</span> <span class="s2">"in"</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span> <span class="o">==</span> <span class="n">mode</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"months"</span><span class="p">)</span>
+</code></pre><pre class='out'>60 months; mean 38.81 min 23.76 max 52.62
+most common monthly revenue: 37.62 in 43 months</pre></div>
+<p>There are 60 months with a mean of 38.81 dollars, a minimum of 23.76 and a maximum of 52.62. The chart shows no trend, and something odder: 43 of the 60 months have exactly 37.62 dollars. Real demand does not behave like that, which confirms that this is generated sample data. The method transfers, the business conclusions do not.</p>
+<aside class='note'><strong>Dialects</strong>
+<p><code>year(x)</code> is DuckDB (and MySQL). PostgreSQL and BigQuery write <code>EXTRACT(YEAR FROM x)</code>. <code>date_trunc('month', x)</code> exists in DuckDB and PostgreSQL, and BigQuery reverses the arguments and writes <code>DATE_TRUNC(x, MONTH)</code>. In DuckDB <code>/</code> between two integers is a true division; PostgreSQL gives an integer result, which is why the queries above multiply by <code>100.0</code> before dividing.</p>
+</aside>
+<div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"month"</span><span class="p">],</span> <span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">],</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">marker</span><span class="o">=</span><span class="s2">"o"</span><span class="p">,</span> <span class="n">ms</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">axhline</span><span class="p">(</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">ls</span><span class="o">=</span><span class="s2">"--"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Month"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"Revenue per month (USD)"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Revenue is flat: about $</span><span class="si">{</span><span class="n">monthly</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> a month, no trend"</span><span class="p">)</span>
+<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
+</code></pre></div></details><figure><img loading='lazy' src='img/08-sql-1-chinook-53-0.png' alt='Chart: Revenue is flat: about ${monthly['></figure></div>
+<h2 id='subqueries-and-ctes'>Subqueries and CTEs</h2>
+<p>A subquery is a query inside a query. A scalar subquery returns one value and can sit wherever a number can, such as in <code>WHERE total_spend &gt; (SELECT AVG(...))</code>. A common table expression (CTE, <code>WITH name AS (...)</code>) names an intermediate table so that the main query reads top to bottom. Use a CTE when the same intermediate table is used twice, as the average and the filter are used here.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">WITH spend AS (</span>
+<span class="s2">    SELECT CustomerId, SUM(Total) AS total_spend</span>
+<span class="s2">    FROM Invoice</span>
+<span class="s2">    GROUP BY CustomerId</span>
+<span class="s2">)</span>
+<span class="s2">SELECT COUNT(*) AS above_average, ROUND(AVG(total_spend), 2) AS their_mean_spend,</span>
+<span class="s2">       (SELECT ROUND(AVG(total_spend), 2) FROM spend) AS all_customers_mean</span>
+<span class="s2">FROM spend</span>
+<span class="s2">WHERE total_spend &gt; (SELECT AVG(total_spend) FROM spend)</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>above_average</th>
+      <th>their_mean_spend</th>
+      <th>all_customers_mean</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>22</td>
+      <td>42.35</td>
+      <td>39.47</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>Of 59 customers, 22 spend more than the average of 39.47 dollars, and their own mean is 42.35. The distribution is narrow: nobody spends less than 36.64 or more than 49.62, so &quot;above average&quot; is not a real segment here. The second query chains two CTEs: lines, then customers, then countries. It rebuilds customer revenue from the lines, so it also serves as a reconciliation:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">WITH lines AS (</span>
+<span class="s2">    SELECT i.CustomerId, il.UnitPrice * il.Quantity AS amount</span>
+<span class="s2">    FROM Invoice i JOIN InvoiceLine il USING (InvoiceId)</span>
+<span class="s2">),</span>
+<span class="s2">per_customer AS (</span>
+<span class="s2">    SELECT CustomerId, SUM(amount) AS spend FROM lines GROUP BY CustomerId</span>
+<span class="s2">)</span>
+<span class="s2">SELECT c.Country, COUNT(*) AS customers, ROUND(SUM(p.spend), 2) AS revenue,</span>
+<span class="s2">       ROUND(AVG(p.spend), 2) AS revenue_per_customer</span>
+<span class="s2">FROM per_customer p JOIN Customer c USING (CustomerId)</span>
+<span class="s2">GROUP BY c.Country</span>
+<span class="s2">ORDER BY revenue DESC</span>
+<span class="s2">LIMIT 5</span>
+<span class="s2">"""</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+</code></pre><div class='scroll out'><div>
+
+<table border="1" class="dataframe">
+  <thead>
+    <tr style="text-align: right;">
+      <th></th>
+      <th>Country</th>
+      <th>customers</th>
+      <th>revenue</th>
+      <th>revenue_per_customer</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <th>0</th>
+      <td>USA</td>
+      <td>13</td>
+      <td>523.06</td>
+      <td>40.24</td>
+    </tr>
+    <tr>
+      <th>1</th>
+      <td>Canada</td>
+      <td>8</td>
+      <td>303.96</td>
+      <td>37.99</td>
+    </tr>
+    <tr>
+      <th>2</th>
+      <td>France</td>
+      <td>5</td>
+      <td>195.10</td>
+      <td>39.02</td>
+    </tr>
+    <tr>
+      <th>3</th>
+      <td>Brazil</td>
+      <td>5</td>
+      <td>190.10</td>
+      <td>38.02</td>
+    </tr>
+    <tr>
+      <th>4</th>
+      <td>Germany</td>
+      <td>4</td>
+      <td>156.48</td>
+      <td>39.12</td>
+    </tr>
+  </tbody>
+</table>
+</div></div></div>
+<p>The 13 customers in the USA spend 40.24 dollars each on average and the 8 in Canada 37.99. The country revenues are the same as the invoice-header sums. A last check against pandas closes the loop:</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">cust_total</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"CustomerId"</span><span class="p">)[</span><span class="s2">"Total"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"customers:"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">cust_total</span><span class="p">),</span> <span class="s2">"| sum of customer totals:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">cust_total</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="mi">2</span><span class="p">),</span> <span class="s2">"| above the mean:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="n">cust_total</span> <span class="o">&gt;</span> <span class="n">cust_total</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span>
+      <span class="s2">"| min and max spend:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">cust_total</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="mi">2</span><span class="p">),</span> <span class="nb">round</span><span class="p">(</span><span class="n">cust_total</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="mi">2</span><span class="p">))</span>
+</code></pre><pre class='out'>customers: 59 | sum of customer totals: 2328.6 | above the mean: 22 | min and max spend: 36.64 49.62</pre></div>
+<p>The 59 customer totals sum to 2328.6 and the 22 above the mean match the SQL. Whatever route you take, the same number keeps appearing: 2328.60.</p>
+<h2 id='exercises'>Exercises</h2>
+<p>Each exercise gives you a variable <code>q_k</code> that holds a SQL string. Run it with <code>sql(q_k, **CH)</code> to see the result, then run the check. A check compares your result table with a pandas calculation of the same question and tells you where it differs.</p>
+<p><strong>Exercise 8.1.</strong> Write <code>q_1</code>: for each customer country (<code>Customer.Country</code>) with at least 3 customers, return <code>country</code>, <code>customers</code> (distinct customers) and <code>revenue</code> (sum of <code>Invoice.Total</code>).</p>
+<div class='cell'><div class='exercise' id='ex-8.1'><p class='exn'>Exercise 8.1</p><pre class='code' data-lang='python'><code><span class="n">q_1</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
+</code></pre></div></div>
+<div class='cell'><details class='check'><summary>Check for 8.1</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_1</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">m</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">]</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Customer"</span><span class="p">][[</span><span class="s2">"CustomerId"</span><span class="p">,</span> <span class="s2">"Country"</span><span class="p">]],</span> <span class="n">on</span><span class="o">=</span><span class="s2">"CustomerId"</span><span class="p">)</span>
+<span class="n">want</span> <span class="o">=</span> <span class="n">m</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"Country"</span><span class="p">)</span><span class="o">.</span><span class="n">agg</span><span class="p">(</span><span class="n">customers</span><span class="o">=</span><span class="p">(</span><span class="s2">"CustomerId"</span><span class="p">,</span> <span class="s2">"nunique"</span><span class="p">),</span> <span class="n">revenue</span><span class="o">=</span><span class="p">(</span><span class="s2">"Total"</span><span class="p">,</span> <span class="s2">"sum"</span><span class="p">))</span><span class="o">.</span><span class="n">reset_index</span><span class="p">()</span>
+<span class="n">want</span> <span class="o">=</span> <span class="n">want</span><span class="p">[</span><span class="n">want</span><span class="p">[</span><span class="s2">"customers"</span><span class="p">]</span> <span class="o">&gt;=</span> <span class="mi">3</span><span class="p">]</span><span class="o">.</span><span class="n">rename</span><span class="p">(</span><span class="n">columns</span><span class="o">=</span><span class="p">{</span><span class="s2">"Country"</span><span class="p">:</span> <span class="s2">"country"</span><span class="p">})</span>
+<span class="n">same_table</span><span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"8.1 correct"</span><span class="p">)</span>
+</code></pre></div></details></div>
+<div class='cell'><details class='solution'><summary>Solution for 8.1</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">q_1</span> <span class="o">=</span> <span class="s2">"""</span>
+<span class="s2">SELECT c.Country AS country, COUNT(DISTINCT c.CustomerId) AS customers, SUM(i.Total) AS revenue</span>
+<span class="s2">FROM Customer c JOIN Invoice i USING (CustomerId)</span>
+<span class="s2">GROUP BY c.Country</span>
+<span class="s2">HAVING COUNT(DISTINCT c.CustomerId) &gt;= 3</span>
+<span class="s2">"""</span>
+</code></pre></div></details></div>
+<p><strong>Exercise 8.2.</strong> Write <code>q_2</code>: the ten artists with the highest revenue, from invoice lines through <code>Track</code>, <code>Album</code> and <code>Artist</code>. Columns <code>artist</code> and <code>revenue</code>, ordered by revenue descending.</p>
+<div class='cell'><div class='exercise' id='ex-8.2'><p class='exn'>Exercise 8.2</p><pre class='code' data-lang='python'><code><span class="n">q_2</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
+</code></pre></div></div>
+<div class='cell'><details class='check'><summary>Check for 8.2</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_2</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">m</span> <span class="o">=</span> <span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"InvoiceLine"</span><span class="p">]</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Track"</span><span class="p">],</span> <span class="n">on</span><span class="o">=</span><span class="s2">"TrackId"</span><span class="p">)</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Album"</span><span class="p">],</span> <span class="n">on</span><span class="o">=</span><span class="s2">"AlbumId"</span><span class="p">)</span>
+     <span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Artist"</span><span class="p">],</span> <span class="n">on</span><span class="o">=</span><span class="s2">"ArtistId"</span><span class="p">,</span> <span class="n">suffixes</span><span class="o">=</span><span class="p">(</span><span class="s2">""</span><span class="p">,</span> <span class="s2">"_artist"</span><span class="p">)))</span>
+<span class="n">m</span><span class="p">[</span><span class="s2">"amount"</span><span class="p">]</span> <span class="o">=</span> <span class="n">m</span><span class="p">[</span><span class="s2">"UnitPrice_x"</span><span class="p">]</span> <span class="o">*</span> <span class="n">m</span><span class="p">[</span><span class="s2">"Quantity"</span><span class="p">]</span>
+<span class="n">want</span> <span class="o">=</span> <span class="n">m</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"Name_artist"</span><span class="p">)[</span><span class="s2">"amount"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="o">.</span><span class="n">sort_values</span><span class="p">(</span><span class="n">ascending</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="mi">10</span><span class="p">)</span><span class="o">.</span><span class="n">reset_index</span><span class="p">()</span>
+<span class="n">want</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"artist"</span><span class="p">,</span> <span class="s2">"revenue"</span><span class="p">]</span>
+<span class="n">same_table</span><span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">,</span> <span class="n">ordered</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"8.2 correct"</span><span class="p">)</span>
+</code></pre></div></details></div>
+<div class='cell'><details class='solution'><summary>Solution for 8.2</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">q_2</span> <span class="o">=</span> <span class="s2">"""</span>
+<span class="s2">SELECT ar.Name AS artist, SUM(il.UnitPrice * il.Quantity) AS revenue</span>
+<span class="s2">FROM InvoiceLine il</span>
+<span class="s2">JOIN Track t USING (TrackId)</span>
+<span class="s2">JOIN Album al USING (AlbumId)</span>
+<span class="s2">JOIN Artist ar USING (ArtistId)</span>
+<span class="s2">GROUP BY ar.Name</span>
+<span class="s2">ORDER BY revenue DESC</span>
+<span class="s2">LIMIT 10</span>
+<span class="s2">"""</span>
+</code></pre></div></details></div>
+<p><strong>Exercise 8.3.</strong> Write <code>q_3</code>: the albums none of whose tracks was ever sold. Columns <code>AlbumId</code> and <code>Title</code>.</p>
+<div class='cell'><div class='exercise' id='ex-8.3'><p class='exn'>Exercise 8.3</p><pre class='code' data-lang='python'><code><span class="n">q_3</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
+</code></pre></div></div>
+<div class='cell'><details class='check'><summary>Check for 8.3</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_3</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">sold</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">CH</span><span class="p">[</span><span class="s2">"InvoiceLine"</span><span class="p">][</span><span class="s2">"TrackId"</span><span class="p">])</span>
+<span class="n">t</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Track"</span><span class="p">]</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">sold</span><span class="o">=</span><span class="k">lambda</span> <span class="n">d</span><span class="p">:</span> <span class="n">d</span><span class="p">[</span><span class="s2">"TrackId"</span><span class="p">]</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">sold</span><span class="p">))</span>
+<span class="n">unsold_albums</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"AlbumId"</span><span class="p">)[</span><span class="s2">"sold"</span><span class="p">]</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+<span class="n">ids</span> <span class="o">=</span> <span class="n">unsold_albums</span><span class="p">[</span><span class="o">~</span><span class="n">unsold_albums</span><span class="p">]</span><span class="o">.</span><span class="n">index</span>
+<span class="n">want</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Album"</span><span class="p">][</span><span class="n">CH</span><span class="p">[</span><span class="s2">"Album"</span><span class="p">][</span><span class="s2">"AlbumId"</span><span class="p">]</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">ids</span><span class="p">)][[</span><span class="s2">"AlbumId"</span><span class="p">,</span> <span class="s2">"Title"</span><span class="p">]]</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">want</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+<span class="n">same_table</span><span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"8.3 correct"</span><span class="p">)</span>
+</code></pre></div></details></div>
+<div class='cell'><details class='solution'><summary>Solution for 8.3</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">q_3</span> <span class="o">=</span> <span class="s2">"""</span>
+<span class="s2">SELECT al.AlbumId, al.Title</span>
+<span class="s2">FROM Album al</span>
+<span class="s2">WHERE NOT EXISTS (</span>
+<span class="s2">    SELECT 1 FROM Track t JOIN InvoiceLine il USING (TrackId) WHERE t.AlbumId = al.AlbumId</span>
+<span class="s2">)</span>
+<span class="s2">"""</span>
+</code></pre></div></details></div>
+<p><strong>Exercise 8.4.</strong> Write <code>q_4</code>: the employees who manage nobody (nobody has their <code>EmployeeId</code> in <code>ReportsTo</code>). Column <code>EmployeeId</code>. Watch the NULL in <code>ReportsTo</code>.</p>
+<div class='cell'><div class='exercise' id='ex-8.4'><p class='exn'>Exercise 8.4</p><pre class='code' data-lang='python'><code><span class="n">q_4</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
+</code></pre></div></div>
+<div class='cell'><details class='check'><summary>Check for 8.4</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_4</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">e</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Employee"</span><span class="p">]</span>
+<span class="n">want</span> <span class="o">=</span> <span class="n">e</span><span class="p">[</span><span class="o">~</span><span class="n">e</span><span class="p">[</span><span class="s2">"EmployeeId"</span><span class="p">]</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">e</span><span class="p">[</span><span class="s2">"ReportsTo"</span><span class="p">]</span><span class="o">.</span><span class="n">dropna</span><span class="p">())][[</span><span class="s2">"EmployeeId"</span><span class="p">]]</span>
+<span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">got</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="s2">"Your query returned no rows. Is a NULL in ReportsTo emptying a NOT IN?"</span>
+<span class="n">same_table</span><span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"8.4 correct"</span><span class="p">)</span>
+</code></pre></div></details></div>
+<div class='cell'><details class='solution'><summary>Solution for 8.4</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">q_4</span> <span class="o">=</span> <span class="s2">"""</span>
+<span class="s2">SELECT EmployeeId FROM Employee</span>
+<span class="s2">WHERE EmployeeId NOT IN (SELECT ReportsTo FROM Employee WHERE ReportsTo IS NOT NULL)</span>
+<span class="s2">"""</span>
+</code></pre></div></details></div>
+<p><strong>Exercise 8.5.</strong> Write <code>q_5</code> with a CTE: the customers whose total spend is above the average total spend per customer. Columns <code>CustomerId</code> and <code>total_spend</code>.</p>
+<div class='cell'><div class='exercise' id='ex-8.5'><p class='exn'>Exercise 8.5</p><pre class='code' data-lang='python'><code><span class="n">q_5</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
+</code></pre></div></div>
+<div class='cell'><details class='check'><summary>Check for 8.5</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_5</span><span class="p">,</span> <span class="o">**</span><span class="n">CH</span><span class="p">)</span>
+<span class="n">s</span> <span class="o">=</span> <span class="n">CH</span><span class="p">[</span><span class="s2">"Invoice"</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"CustomerId"</span><span class="p">)[</span><span class="s2">"Total"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+<span class="n">want</span> <span class="o">=</span> <span class="n">s</span><span class="p">[</span><span class="n">s</span> <span class="o">&gt;</span> <span class="n">s</span><span class="o">.</span><span class="n">mean</span><span class="p">()]</span><span class="o">.</span><span class="n">reset_index</span><span class="p">()</span>
+<span class="n">want</span><span class="o">.</span><span class="n">columns</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"CustomerId"</span><span class="p">,</span> <span class="s2">"total_spend"</span><span class="p">]</span>
+<span class="n">same_table</span><span class="p">(</span><span class="n">got</span><span class="p">,</span> <span class="n">want</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"8.5 correct"</span><span class="p">)</span>
+</code></pre></div></details></div>
+<div class='cell'><details class='solution'><summary>Solution for 8.5</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">q_5</span> <span class="o">=</span> <span class="s2">"""</span>
+<span class="s2">WITH spend AS (SELECT CustomerId, SUM(Total) AS total_spend FROM Invoice GROUP BY CustomerId)</span>
+<span class="s2">SELECT CustomerId, total_spend FROM spend</span>
+<span class="s2">WHERE total_spend &gt; (SELECT AVG(total_spend) FROM spend)</span>
+<span class="s2">"""</span>
+</code></pre></div></details></div>
+<h2 id='what-a-company-would-ask'>What a company would ask</h2>
+<p><strong>&quot;Which countries should we advertise in?&quot;</strong> A good answer is a table of revenue, customers and revenue per customer by country, with the check that it sums to the till, and a sentence of caution. With 59 customers in total, outside the five largest countries each has only a few, so differences of a few dollars per customer are noise. The USA, with 13 customers and 22% of revenue, is the only clear conclusion.</p>
+<p><strong>&quot;Which part of the catalogue can we drop?&quot;</strong> Deliver the 1519 unsold tracks, grouped by genre and album, and say what &quot;never sold&quot; means: never sold in these 412 invoices over five years. Warn that a track sold once is not very different from one never sold, and that the long video tracks are priced differently.</p>
+<p><strong>&quot;Can you give me a number for the board?&quot;</strong> Then you owe the reconciliation: total from the headers, total from the lines, and the query that lists any invoice where they differ (none here). Put the definitions in the answer, such as which dates and whether tax or refunds are included.</p>
+<h2 id='interview'>Interview</h2>
+<p><strong>What is the difference between WHERE and HAVING?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p><code>WHERE</code> filters rows before grouping and cannot use aggregates. <code>HAVING</code> filters groups after aggregation and can. Putting a row-level condition in <code>WHERE</code> is also faster, because fewer rows reach the grouping.</p>
+</div></details>
+<p><strong>You join orders to order lines and sum the order total. The result is too large. Why, and how do you fix it?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The order total is repeated once per line after the join (fan-out). Sum at the grain of the table where the amount lives, for example <code>SUM(unit_price * quantity)</code> over lines, or aggregate the lines to one row per order before joining. Then reconcile the new total with the total before the join.</p>
+</div></details>
+<p><strong>Why does <code>NOT IN (subquery)</code> return nothing when the subquery has a NULL?</strong></p>
+<details><summary>Answer</summary><div class='fold'>
+<p><code>x NOT IN (a, b, NULL)</code> means <code>x &lt;&gt; a AND x &lt;&gt; b AND x &lt;&gt; NULL</code>, and the last term is unknown, so the whole condition is never true. Filter the NULLs out of the subquery, or use <code>NOT EXISTS</code>, which does not have the problem.</p>
+</div></details>
+<h2 id='take-it-further'>Take it further</h2>
+<p>Write a query that for each customer lists the genres they bought, and find the customers whose purchases are all in one genre. Then repeat it in pandas with <code>groupby</code> and <code>nunique</code> and compare the two answers. The deliberate point is how much longer the pandas version is for a question with two levels of grouping.</p>
+<ul>
+<li>Anthony Molinaro, <em>SQL Cookbook</em> (O'Reilly), recipes for joins, NULLs and dates.</li>
+<li>Markus Winand, <em>SQL Performance Explained</em>, and its free web version at use-the-index-luke.com.</li>
+<li>The DuckDB documentation at duckdb.org/docs, especially the SQL introduction and the friendly SQL page.</li>
+</ul>
+<div class='ends'><a href='07-magic-signal-background.html'>Previous: Signal or background: the MAGIC telescope</a><a href='09-sql-2-messy-retail.html'>Next: SQL II: messy retail data</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#from-select-to-having'>From SELECT to HAVING</a><a href='#joins-and-the-fan-out-trap'>Joins, and the fan-out trap</a><a href='#nulls-case-and-dates'>NULLs, CASE and dates</a><a href='#subqueries-and-ctes'>Subqueries and CTEs</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
+<footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
+<script src="assets/site.js"></script></body></html>
