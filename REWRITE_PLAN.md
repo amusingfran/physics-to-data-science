@@ -551,7 +551,7 @@ Full means rebuild the teaching sequence throughout the guidance and solution. P
 | pages/career.md | “Publish from 70.” An additive score can reward a project with leakage or no reproducible run. | partial | Edited · pending final QA |
 | pages/gof.md | “Only the third one changes.” The choice of discrepancy and relevant tail also depends on the question. | partial | Edited · pending final QA |
 | pages/guide.md | “Commit and push” assumes Git knowledge and a configured destination. Friday alone cannot fit a full brief. | partial | Edited · pending final QA |
-| pages/interviews.md | “the mismatch is not chance” overstates a test. The SQL growth answer also skips absent months. | partial | Planned |
+| pages/interviews.md | “the mismatch is not chance” overstates a test. The SQL growth answer also skips absent months. | partial | Edited · pending final QA |
 
 ## Teaching plans
 
