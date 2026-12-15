@@ -10,11 +10,26 @@ summary: Forecast Spain's hourly electricity load a day ahead, validate it with 
 
 ## The problem
 
-A company buys electricity for its customers the day before it delivers it. Every morning it must say how many megawatt-hours it will need in each of the 24 hours of tomorrow. If it buys too little, it covers the gap at the balancing price. If it buys too much, it sells the surplus cheaply. Either way the cost grows with the size of the error, and it is not symmetric.
+An electricity retailer buys energy before its customers use it. Buying too little means paying the balancing price to cover the gap. Buying too much means selling the surplus, possibly at a lower price. You need a forecast for every hour and a buying rule that accounts for both costs.
 
-You are asked for that forecast for Spain, hour by hour, and for something harder: a statement of how wrong it might be. There is a catch. The grid operator already publishes its own day-ahead forecast, built with real weather forecasts and decades of expert knowledge. Your model has to be compared with it honestly, and you should expect to lose. The useful question is by how much, where, and what is still worth doing with a model that loses.
+Use Spain's national load as a worked example. By the end you can
+
+- audit which inputs exist at the time a forecast is issued,
+- compare a model with a weekly baseline and the grid operator on the same hours,
+- measure the uncertainty in that comparison without splitting up days,
+- check a forecast band and choose an order quantity under unequal costs.
+
+You will use [indexed tables](01-python-for-julia-users.html), [quantiles and bootstrap resampling](02-probability-by-simulation.html), and [boosting and leakage](07-magic-signal-background.html).
 
 ## The data
+
+Madrid gives a single weather proxy for a country with many climates. It cannot capture every regional heat wave. Picture issuing a forecast at noon for tomorrow. Yesterday’s readings are available, this evening’s load is still unknown and tomorrow’s observed weather arrives too late. Draw that line before choosing any input.
+
+**Load** is power demanded, in megawatts (MW). Energy is power integrated over time, in megawatt-hours (MWh). An average load of 20 MW for an hour uses 20 MWh. If the next hour averages 30 MW, the two hours use $20+30=50$ MWh.
+
+Each row in `eu_load` is one hour for one country. Actual load, the operator's day-ahead forecast and solar generation come from ENTSO-E via Open Power System Data. The Madrid weather table comes from ERA5 via Open-Meteo. ERA5 is a **reanalysis**, a reconstruction of historical weather from observations and a model. One city's weather is a coarse proxy for a whole country's conditions.
+
+Start by indexing Spain's rows by timestamp. Then `reindex(full)` aligns the table to every expected UTC hour, adding missing values where records are absent. To find consecutive gaps, compare the missing-value flag with its previous value using `shift()`. The cumulative sum of changes labels each run so `groupby` can count the missing hours in it.
 
 ```python
 import numpy as np, pandas as pd
@@ -37,13 +52,24 @@ gap = es["load_mw"].isna(); runs = gap.groupby((gap != gap.shift()).cumsum()).su
 print("longest run of missing load (hours):", int(runs.max()), "| weather rows:", len(wx), "| wind_mw all missing for ES:", es["wind_mw"].isna().all())
 ```
 
-One row is one hour of one country. The load and the operator's day-ahead forecast come from the ENTSO-E transparency platform through Open Power System Data. The weather is ERA5 reanalysis for Madrid from Open-Meteo. Both are in UTC, and the clock matters in a moment.
+The raw Spain slice includes an extra boundary timestamp before the chosen grid. Read the gap counts on the regular grid, which runs from January 2015 through September 2020.
 
-The file covers 50,400 hours for Spain, from 1 January 2015 to 30 September 2020. Load runs from 16,575 to 41,015 MW. 22 hours of load and 2 of the operator forecast are missing, in runs of at most 8 hours, so linear interpolation over at most 12 hours is harmless and we do not drop rows. The wind column is empty for Spain in this release. We also use only one city's weather for a whole country, which is crude: Madrid is in the middle, but the coast is warmer.
+| What to inspect | Result |
+|---|---:|
+| Hours on regular grid | 50,400 |
+| Recorded load range (MW) | 16,575–41,015 |
+| Missing load hours on grid | 22 |
+| Longest run of missing load | 8 hours |
+| Missing operator forecast hours on grid | 2 |
+| Weather rows | 50,400 |
 
-The surprise is the lockdown. Spain declared a state of alarm on 14 March 2020, and in the 8 weeks that followed the load fell by 14% compared with the same weeks of 2019. No model trained on the earlier years has seen anything like it. We keep those months in the test set on purpose, because production data will do the same to you.
+Spain's wind column is empty in this release. In the worked analysis, **linear interpolation** fills short gaps by drawing a line between observed neighbours. If the values are 10, missing, 14, it fills in 12. That uses the following observation and can leak information across the issue time. Flag these rows when designing a live evaluation.
 
 ## Time is the first bug: UTC, local time and daylight saving
+
+UTC is the continuous time scale used for the hourly index. The local clock tells you when people wake up or go to work. Around the daylight-saving change, consecutive UTC rows can have local clock labels such as 01:00, 03:00, 04:00. The elapsed steps are still one hour.
+
+`tz_localize("UTC")` tells pandas what time zone the original timestamp labels mean. `tz_convert` expresses those same instants in Madrid time. Group ones by local date to count how many rows each date received.
 
 ```python
 local = full.tz_localize("UTC").tz_convert("Europe/Madrid")
@@ -51,6 +77,10 @@ days = pd.Series(1, index=local).groupby(local.date).sum(); days.index = pd.to_d
 print("local days:", len(days), "| with 23 hours:", int((days == 23).sum()), "| with 25 hours:", int((days == 25).sum()))
 print(days[days != 24].loc["2019-01-01":"2019-12-31"])
 ```
+
+In the 2019 output, the spring transition has 23 hourly rows and the autumn transition has 25. The full file has seven dates counted at 23 hours and five at 25. One of the short dates is the first date, because the file starts at 01:00 local.
+
+Does electricity demand follow the shift? Compare average Tuesday-to-Thursday profiles on either side of the spring change. The `hours` argument lets the same function group by UTC or Madrid clock labels. The morning **ramp** is the rise in demand. The code estimates its timing by finding the crossing halfway between the day's minimum and maximum and interpolating between neighbouring hours.
 
 ```python
 s = es["load_mw"].interpolate(limit=12)
@@ -77,15 +107,36 @@ for name, f in [("UTC", utc_h), ("local", loc_h)]:
     print(f"morning ramp in {name} hours: {r0:.2f} before, {r1:.2f} after, shift {r1 - r0:+.2f} h")
 ```
 
-In 2019 the Madrid day of 31 March has 23 hours and the day of 27 October has 25. Over the whole file there are 7 days with 23 hours, six spring clock changes plus the first day, because our file starts at 01:00 local, and 5 with 25. A model that uses "hour of the day" must use the **local** hour: people switch the lights on when the clock says so.
+Compare the morning rise across the two panels. It moved by $-1.15$ hours in UTC and $-0.15$ hours in local time. The local labels align the rise better. Changes in sunrise or in the mix of days could contribute to the remaining difference.
 
-The figure shows it. In UTC, the midweek curve two weeks after the change sits about an hour earlier than before. In local time the two curves nearly coincide. Measured by the hour at which the morning rise crosses halfway between night minimum and day maximum, the shift is -1.15 hours in UTC and -0.15 in local time. The small remainder is real: sunrise moved too.
+**Quick check.** Does going back 24 UTC rows always land on the same Madrid clock hour the day before?
 
-::: note Physics bridge
-This is a change of reference frame. The signal is fixed to the local clock, so a basis in UTC mixes two frames twice a year. Unlike a rotation, though, the transformation is not smooth: an hour is created or deleted. One local day has 23 or 25 samples, so "24 rows ago" is not always "yesterday at the same hour". We use 24-row lags on a UTC index, and on the two clock-change days a lag is off by one hour. That affects 2 of 365 days; the exercise of removing it is left to you.
+::: details Answer
+Across a daylight-saving change it can land an hour away. Use UTC for elapsed time and local labels for calendar features. When the decision needs yesterday's same clock hour, define a rule for skipped and repeated hours.
 :::
 
 ## Features, baselines and a backtest
+
+### Which inputs exist when you buy?
+
+A **feature** is an input to the model. A **lag** is an observation from a specified number of time steps earlier. The **forecast origin** is when you issue the forecast, and the **horizon** is the time from that origin to the target.
+
+Suppose you buy at midnight at the start of local day $D-1$ for delivery on day $D$. Consider noon on $D$, away from a clock change.
+
+| Input for the noon forecast | Observation time | Available at issue? |
+|---|---|---|
+| Load lagged 24 hours | Noon on $D-1$ | No |
+| Load lagged 48 hours | Noon on $D-2$ | Yes, if reported on time |
+| Load lagged 168 hours | Noon a week earlier | Yes, if reported on time |
+| Target-hour temperature and radiation | Noon on $D$ | Observations arrive later |
+
+Using inputs that arrive after issue is **look-ahead leakage**. The code below retains the historical experiment so you can reproduce its comparisons. Treat its scores as retrospective. To replay a fixed-origin purchase, audit every hour against the same issue time and use only inputs available by then.
+
+### Why divide by a recent level?
+
+Suppose recent loads were 18 and 22 MW, and the target is 24 MW. The recent mean is 20 MW, so the target is $24/20=1.2$ times that level. If the model predicts the same ratio when the recent mean is 25 MW, it predicts $1.2\times25=30$ MW. A tree predicts from learned groups of values and has limited ability to extrapolate their levels. Predicting a ratio lets the MW forecast move with the recent level.
+
+Build the feature table. `shift(24).rolling(168).mean()` first moves the load series down by a day of UTC hours, then averages a trailing week's worth of rows. At target time $t$, `m7` includes rows from $t-191$ through $t-24$, with offsets in hours. The endpoint moves with each target. The shorter `dm1r` uses a trailing day of shifted rows. Both it and the individual load lags divide by `m7`, as does the target.
 
 ```python
 def holidays(years):
@@ -104,7 +155,7 @@ def make_frame(raw, wx):
     d["hour"], d["dow"], d["doy"] = lt.hour, lt.day_of_week, lt.day_of_year
     d["hol"] = pd.DatetimeIndex(lt.date).isin(holidays(range(2014, 2022))).astype(int)
     d["wk"] = ((d["dow"] >= 5) | (d["hol"] == 1)).astype(int)
-    d["m7"] = d["y"].shift(24).rolling(168).mean()          # mean of the 7 days that end at midnight before the target day
+    d["m7"] = d["y"].shift(24).rolling(168).mean()          # trailing 168-hour mean ending 24 hours before each target
     for k in (24, 48, 168):
         d[f"l{k}r"] = d["y"].shift(k) / d["m7"]
     d["dm1r"] = d["y"].shift(24).rolling(24).mean() / d["m7"]
@@ -118,13 +169,21 @@ print(d.shape, d.index.min(), "to", d.index.max())
 print("holidays flagged in 2019:", d.loc["2019", "hol"].groupby(d.loc["2019"].index.date).max().sum(), "days")
 ```
 
-The rule for every feature: it must be known when the forecast is made. We forecast the 24 hours of day D at midnight local time of D-1, so the latest load we may use is that of the hour before midnight. A lag of 24 hours is fine, a lag of 1 hour is not.
+The resulting frame has 50,208 rows, beginning on 9 January 2015 after the initial window fills. Use the holiday count as a diagnostic. The code extracts local dates to set `hol`, which marks selected fixed national holidays plus Holy Thursday and Good Friday. The printed 21 counts **UTC dates touched** by those flags in 2019, since the final grouping uses the UTC index. `wk` treats flagged holidays like weekends.
 
-The features are: local hour, day of week, day of the year, a holiday flag (fixed national holidays plus Holy Thursday and Good Friday, flagged on 21 days of 2019, some of them on weekends), the load 24, 48 and 168 hours earlier, the mean of the previous day, and the weather. One trick matters more than the rest. Instead of predicting the load in megawatts, we predict **the load divided by `m7`**, the mean of the last 7 days that end at midnight. Trees cannot extrapolate: if the level falls to a value never seen in training, a tree predicts the lowest value it knows. A ratio to the recent level stays inside the range it has seen even when the level moves, which is what a lockdown does. The lags are divided by the same level.
+**Quick check.** If you remove observed weather, can you call this a backtest of the fixed midnight purchase?
 
-We lose the first week of 2015 to the rolling mean, which leaves 50,208 rows. The weather columns are observed values, and in production that is not what you would have. We come back to this.
+::: details Answer
+You still need to check the issue time of the lagged loads and the moving averages. The 24-hour lag reaches past the cutoff in the noon example. Interpolation can also use a later endpoint.
+:::
 
-### Baselines, then a model
+### Fit on earlier dates and compare on common hours
+
+Start with a **seasonal naive** forecast, which repeats the observation one seasonal period earlier. Here the period is a week of UTC hours. A second baseline uses calendar and temperature. It gives each hour and day type an indicator column (one when the category matches, zero otherwise), uses smooth annual terms, and lets high and low temperatures have different slopes. **Ridge regression** fits a linear model while penalizing the sum of squared coefficients, which discourages large weights.
+
+A **backtest** replays past predictions and compares them with what happened. In an **expanding-window backtest**, each test block is preceded by all the training history available before that block. Here the six test blocks start in January 2018 and end in September 2020. The training labels respect those block boundaries. The feature availability problems above still apply within blocks.
+
+Set the test boundaries. The gradient boosting model adds trees in stages to reduce the training loss, as in [Chapter 7](07-magic-signal-background.html). Define one fit per interval and then a wrapper to repeat it across the test dates.
 
 ```python
 FOLDS = pd.DatetimeIndex(["2018-01-01", "2018-07-01", "2019-01-01", "2019-07-01", "2020-01-01", "2020-07-01", "2020-10-01"])
@@ -141,7 +200,13 @@ def fit_predict(d, start, end, quantile=None, features=FEATURES, max_iter=60):
 
 def backtest(d, quantile=None, **kw):
     return pd.concat([fit_predict(d, a, b, quantile, **kw) for a, b in zip(FOLDS[:-1], FOLDS[1:])])
+```
 
+In the fit function, check that the last training row is one hour before the test starts. Predictions return in MW after multiplication by the target hour’s `m7`. The wrapper uses `zip` to pair boundary dates and `pd.concat` to join the resulting series.
+
+Now define the calendar baseline on the same windows. Use indicator columns for hour and day type, plus the annual and temperature terms. Keep the same column order in training and test.
+
+```python
 def calendar_design(df):
     X = pd.get_dummies((df["wk"] * 24 + df["hour"]).astype(str), prefix="h").astype(float)
     for k in (1, 2, 3):
@@ -157,7 +222,29 @@ def calendar_backtest(d):
         m = Ridge(alpha=1.0).fit(X, tr["target"])
         out.append(pd.Series(m.predict(calendar_design(te).reindex(columns=X.columns, fill_value=0)) * te["m7"], index=te.index))
     return pd.concat(out)
+```
 
+The baseline also returns MW. Its calendar and weather features can describe the expected shape of a week. It has the recent scale but no direct input for what happened at the matching hour a day or week earlier.
+
+::: details Going deeper
+The calendar baseline uses sine and cosine pairs with one, two and three cycles per year, called annual harmonics. The heating column is positive only below 18 °C, and the cooling column is positive only above 22 °C. `clip(lower=0)` implements that rule. When the test design matrix is reindexed to the training columns, an absent indicator is filled with zero.
+:::
+
+### How large is a miss?
+
+Take actuals of 10 and 20 MW and forecasts of 8 and 24 MW. The signed errors $e_t=y_t-f_t$, actual minus forecast at hour $t$, have opposite signs. Measure magnitude first.
+
+| Metric | Calculation in the hand example |
+|---|---|
+| Mean absolute error (MAE) | $(2+4)/2=3$ MW |
+| Mean absolute percentage error (MAPE) | $(2/10+4/20)/2=20\%$ |
+| Bias, mean forecast minus actual | $(-2+4)/2=1$ MW |
+
+MAPE divides each miss by the actual before averaging. It gives more weight to equal-sized misses at low load and is unstable near zero. **Mean absolute scaled error** (MASE) divides test MAE by the seasonal naive MAE measured on training data. If that training scale is 2 MW, this example's MASE is $3/2=1.5$. Below one means below the **training** scale. To tell whether a method beats the weekly baseline on test hours, compare their test MAEs directly.
+
+Build the four prediction series with a shared index, then score them. In the scale calculation, the two NumPy slices pair training observations separated by the seasonal period. In the score table, `.T` puts one method on each row.
+
+```python
 def mase(y, f, y_train, m=168):
     scale = np.mean(np.abs(np.asarray(y_train)[m:] - np.asarray(y_train)[:-m]))
     return float(np.mean(np.abs(np.asarray(y) - np.asarray(f))) / scale)
@@ -177,13 +264,16 @@ def table(preds, mask=slice(None)):
 print(table(preds))
 ```
 
-Every forecast is tested the same way: **expanding window**. For each half-year from January 2018 to September 2020, fit on everything before it and predict the half-year. There are 6 refits and nothing from the future is used. A random split would let the model see Tuesday and predict the Monday around it.
+| Forecast | MAE (MW) | MAPE | MASE | Bias (MW) |
+|---|---:|---:|---:|---:|
+| Same UTC hour last week | 1,284.93 | 4.52% | 0.97 | 4.68 |
+| Calendar + temperature | 1,168.41 | 4.24% | 0.88 | −9.26 |
+| Gradient boosting | 538.13 | 1.92% | 0.41 | −7.41 |
+| Operator | 290.99 | 1.03% | 0.22 | 3.52 |
 
-Four forecasts, scored on the same test hours. MAE is in megawatts. MAPE is the mean absolute percentage error, easy to read and unfair to low-load hours. MASE divides the MAE by that of the weekly seasonal naive forecast in the training years: below 1 beats "same hour last week". Bias is mean forecast minus mean actual.
+Compare the MAE column first. The model with load lags improves on both course baselines. Its MAE remains about 1.85 times the operator's. The comparison uses matching test hours, but the operator could use actual weather forecasts and operational knowledge that our model lacks.
 
-The seasonal naive has an MAE of 1,285 MW (MAPE 4.52%). The calendar and temperature regression only reaches 1,168 MW: it knows the shape of the week, the season and the temperature, and it scales by the recent level, but it has no memory of yesterday's and last week's hour-by-hour pattern. Gradient boosting with lags is at 538 MW (1.92%, MASE 0.41). The operator is at 291 MW (1.03%, MASE 0.22). Our model has 1.85 times the operator's error.
-
-That is what the honest comparison looks like. The week below shows where the difference comes from: the model draws the right week, and the operator is closer to the actual line in the details of each day.
+Plot one common test week to see what a lower MAE looks like. The graph divides MW by 1,000 to label load in gigawatts (GW).
 
 ```python hide
 wk = slice("2019-12-02", "2019-12-08 23:00")
@@ -199,9 +289,15 @@ ax.set_title("The model has the shape of the week; the operator has the details"
 ax.legend(ncols=3); plt.show()
 ```
 
+Follow the daily peaks and valleys. Both forecasts trace the weekly pattern. The operator follows the smaller daily changes more closely in this example.
+
 ## Two threats: the weather leak and the spring of 2020
 
-### The leak: observed temperature is not a forecast
+### How much do the models gain from weather?
+
+The fitted model uses temperature and radiation at the very hour being predicted. At issue time, those observations are still in the future. An archived weather forecast would give the values actually issued at the time. Without that archive, compare dropping weather with adding simulated temperature errors.
+
+A forecast can run warm for several successive hours. **Autocorrelation** measures the association of a series with its own lagged values. For example, add a fresh error of $-0.1$ to $0.9$ times the previous error of $1.0$ and you get $0.8$. This recurrence keeps much of the previous hour's error.
 
 ```python
 rng = np.random.default_rng(12)
@@ -222,13 +318,27 @@ print("share of the weather gain that survives a 1.5 degC error:",
       round((leak.iloc[2, 0] - leak.iloc[1, 0]) / (leak.iloc[2, 0] - leak.iloc[0, 0]), 2))
 ```
 
-The model above used the temperature **observed** at the hour being forecast. In production you only have a temperature forecast, which has errors, and the operator has a better one than you. Using observed values flatters the model. How much?
+The simulation assumes a long-run error standard deviation of 1.5 °C and a lag-one autocorrelation of 0.9. These are modelling choices. The noisy run still uses observed radiation and applies noisy temperature in both fit and test. It is a sensitivity check, not a replay of archived forecasts.
 
-We cannot download historical weather forecasts here, so we simulate one: observed temperature plus an error with standard deviation 1.5 degC, correlated from hour to hour (autocorrelation 0.9). The 1.5 degC is an assumption, not a measurement. The result is plain. With no weather the MAE is 551 MW, with observed weather 538 MW, with the noisy forecast 541 MW. Weather adds only 2.3% accuracy here, and 81% of that survives the simulated error.
+| Weather inputs | MAE (MW) | MAPE |
+|---|---:|---:|
+| Observed temperature and radiation | 538.13 | 1.92% |
+| Simulated noisy temperature, observed radiation | 540.58 | 1.92% |
+| No weather | 550.72 | 1.96% |
 
-Weather matters less than you would expect because the previous day's load already contains yesterday's weather, and weather is persistent. The lesson is not that the leak is small. It is that you must measure it, and that if the weather helped a lot, the honest model would be the one trained on archived forecasts. If you ever see a forecasting result that depends strongly on same-hour weather, assume it is leaking until shown otherwise.
+The observed inputs improve MAE by about 2.3% relative to the no-weather run. The noisy run retains 81% of that measured gain. Recent load already reflects some recent weather. All three runs keep the same load features, so the comparison leaves their timing issues unresolved.
 
-### The spring of 2020: a regime change
+**Quick check.** Did the noisy run simulate the inputs you would actually have at issue?
+
+::: details Answer
+No. It perturbed the reconstructed temperature, kept same-hour observed radiation and used the same load lags. Use the exercise to measure sensitivity to one assumed error process.
+:::
+
+### What happens when the demand pattern changes?
+
+A **regime change** is a sustained shift in how the data behave. Spain declared a state of alarm on 14 March 2020. Keep that period in the evaluation to see how forecasts respond when past routines stop being reliable.
+
+Group absolute errors by UTC week for the plot. A comparison of matching date windows then separates the lockdown weeks from the same dates a year earlier.
 
 ```python
 wk_ix = y.index.to_period("W")
@@ -241,21 +351,33 @@ for c, col in zip(["seasonal naive", "gradient boosting", "operator"], [C.muted,
     ax.plot(w20.index, w20[c], color=col, label=c)
 ax.axvline(pd.Timestamp("2020-03-14"), color=C.red, ls="--"); ax.text(pd.Timestamp("2020-03-16"), w20.max().max() * 0.95, "state of alarm", color=C.red, fontsize=9)
 ax.set_ylabel("MAE of the week (MW)"); ax.set_xlabel("week starting")
-ax.set_title("The lockdown breaks every forecast, the operator's the least"); ax.legend(); plt.show()
+ax.set_title("The operator usually stays ahead during lockdown"); ax.legend(); plt.show()
 lk = (y.index >= "2020-03-14") & (y.index < "2020-05-11"); pre = (y.index >= "2019-03-14") & (y.index < "2019-05-11")
-print("MAE in the 8 weeks from 14 March:   ", {k: round(v) for k, v in cmp[lk].mean().items()})
+print("MAE in the 58 days from 14 March:   ", {k: round(v) for k, v in cmp[lk].mean().items()})
 print("MAE in the same weeks of 2019:      ", {k: round(v) for k, v in cmp[pre].mean().items()})
 print("load in those weeks, 2020 vs 2019:", round(y[lk].mean() / y[pre].mean() - 1, 3))
 print("weeks of 2020 in which our MAE is above the operator's:", int((w20["gradient boosting"] > w20["operator"]).sum()), "of", len(w20))
 ```
 
-From 14 March 2020 the load fell by 14% in a few days. In the 8 weeks from that date, the model's MAE was 725 MW against 586 MW in the same weeks of 2019, a rise of 24%. The operator's went from 268 MW to 556 MW, a rise of 107%. The gap between us shrank from 2.2 times to 1.3 times. The seasonal naive forecast is at 1,392 MW, against 1,458 MW in 2019.
+Mean load in the 58-day window from 14 March through 10 May was 14.1% lower than in the comparison window. That percentage describes a window average, so it gives no estimate of how fast the fall occurred.
 
-A plausible reason, which I did not isolate, is the ratio target. After a week of lockdown the level `m7` has caught up and the model works with the shape of the day, which changed less than the level. I cannot see inside the operator's method, but a forecast built on how similar days behaved in the past will suffer when for weeks no day is similar.
+| Forecast | 2019 MAE (MW) | 2020 MAE (MW) | Change |
+|---|---:|---:|---:|
+| Gradient boosting | 586 | 725 | +24% |
+| Operator | 268 | 556 | +107% |
+| Weekly naive | 1,458 | 1,392 | |
 
-Do not take too much comfort. We still lose in 37 of the 39 weeks of 2020 in the figure. And the lockdown also tells you what to monitor. Compare the recent error with the error in the past: if it doubles, tell someone before the invoice does.
+Our model's error rose, even as the ratio to the operator narrowed from about 2.2 to 1.3. The operator still had lower MAE in 37 of the 39 plotted weeks. Follow levels and ratios together when monitoring a model. Two models can both deteriorate even when the gap closes.
+
+The moving level `m7` catches up after roughly a week at a new level. That could explain some of the model's relative performance, but this experiment does not isolate the effect or reveal the operator's method.
 
 ## Is the gap real? Uncertainty on the comparison
+
+Would a different mix of easy and difficult days erase the gap? Errors within a day can move together. A **block bootstrap** extends the [bootstrap](02-probability-by-simulation.html) by resampling groups with replacement and keeping their contents together. Pair the models when you sample so both get the same easy or difficult dates.
+
+Suppose ours and the operator's daily MAEs are $(6,3)$ on one day and $(8,5)$ on another. With one of each day the ratio is $(6+8)/(3+5)=1.75$. If you draw the first day twice, the ratio is $(6+6)/(3+3)=2$. Repeating this calculation gives a distribution of ratios.
+
+Reduce each Madrid date to one mean per forecast. Each row of `idx` is a list of sampled day positions. Apply that same row to both arrays. The middle 95% of the bootstrap ratios gives the **percentile interval**.
 
 ```python
 local_day = y.index.tz_localize("UTC").tz_convert("Europe/Madrid").date
@@ -271,11 +393,29 @@ pre20 = np.array([dd.year < 2020 for dd in pd.unique(local_day)])
 print(f"before 2020 only: ratio {ours[pre20].mean() / theirs[pre20].mean():.2f}")
 ```
 
-Is a ratio of 1.85 real, or did it come from a few strange days? The hours are not independent, so a bootstrap over hours would give a falsely narrow interval. We resample **whole days** instead: 1,005 days, 2,000 resamples. The MAE ratio is 1.85, with a 95% interval from 1.77 to 1.93. Our model has the lower error on 14.7% of days. Before 2020 the ratio is 1.97, so the lockdown narrows the gap and does not widen it.
+Across 1,005 local dates, the paired ratio is 1.85. Its 95% interval is 1.77 to 1.93, well above parity, the ratio of one. The model still has lower MAE on 14.7% of dates. The pre-2020 ratio is 1.97.
 
-The gap is real. It would take a better model, not more days, to close it. What would help is what the operator has: archived weather forecasts and a longer list of calendar effects (regional holidays, school terms, bridges between a holiday and a weekend).
+Each date has equal weight here. [Chapter 13](13-ship-it.html) uses day sums so each hour has equal weight. The day bootstrap retains within-day dependence but treats dates as exchangeable. Dependence across days and changes like lockdown can weaken that approximation. Longer blocks are a useful sensitivity check, and archived weather forecasts or richer regional calendars are candidates for improving the model.
+
+**Quick check.** Why use the same day positions for both forecasts?
+
+::: details Answer
+The models faced the same demand on each date. Separate draws would compare forecasts on different mixes of difficult days and discard the pairing.
+:::
 
 ## Quantiles, coverage and a cost
+
+### Which side of a miss matters?
+
+A forecast **quantile** at level $q$ is a threshold that the outcome should fall at or below with probability $q$, given the inputs. See [Chapter 2](02-probability-by-simulation.html) for the distribution version. The median has $q=0.5$.
+
+Suppose actual load is 10 MW and you are comparing forecasts of 8 and 12 MW at $q=0.75$. The miss is 2 MW in either case. The low forecast pays $0.75\times2=1.5$ and the high forecast pays $0.25\times2=0.5$. **Pinball loss** assigns that unequal weight to the two sides. For actual $y$ and forecast $f$, the per-hour score is
+
+$$L_q(y,f)=\max\big(q(y-f),(q-1)(y-f)\big).$$
+
+One term is nonnegative. It is the first when you forecast too low and the second when you forecast too high. Averaging this loss gives a score whose expected value is minimized by a true $q$-quantile.
+
+Fit the same expanding windows separately at each level in `QS`. In `pinball`, `np.maximum` compares the two terms element by element. The code then counts which actuals fall inside the band and computes a second coverage estimate using equal weight per local day.
 
 ```python
 QS = [0.05, 0.25, 0.5, 0.75, 0.95]
@@ -293,6 +433,22 @@ bs = cover_days[np.random.default_rng(8).integers(0, len(cover_days), (2000, len
 print(f"90% band coverage with day-block 95% interval: {cover_days.mean():.3f} ({np.percentile(bs, 2.5):.3f} to {np.percentile(bs, 97.5):.3f})")
 ```
 
+A **prediction band** gives a lower and upper forecast for the realised load. Its **coverage** is the fraction of actuals inside it in this evaluation. The range between the 5th and 95th percentiles targets 90% coverage. In a hand example with actuals 8, 10, 12 and a band from 9 to 12, two of the three actuals are inside, including the endpoint.
+
+| Hours scored | Observed coverage |
+|---|---:|
+| All test hours | 85.7% |
+| 2018 | 86.1% |
+| 2019 | 86.7% |
+| 2020 | 83.7% |
+| Lockdown window | 77.7% |
+
+The day-weighted estimate is 85.6% with a 95% interval of 84.4% to 86.8%. Under the block-resampling approximation, random day selection alone is a poor explanation for the shortfall. A band can miss more often on certain days even if its overall rate looks acceptable.
+
+### Are the misses in the tails?
+
+**Calibration** here means that forecasts hit their stated frequencies over repeated predictions. The reliability plot pairs each intended quantile level with the observed fraction below it. Compare that point with the diagonal, where intended and observed fractions agree.
+
 ```python hide
 fig, ax = plt.subplots(1, 2, figsize=(9.5, 3.8))
 ax[0].plot([0, 1], [0, 1], color=C.muted, ls="--", label="perfect")
@@ -309,11 +465,23 @@ ax[1].set_title("Coarse PIT histogram"); ax[1].set_ylim(0, 0.32); ax[1].legend(n
 print("share in the outer slices (<5 and >95):", round(counts[0] + counts[-1], 3), "expected 0.10")
 ```
 
-A forecast without a range is a guess. We fitted gradient boosting with the pinball loss for five quantiles (0.05, 0.25, 0.5, 0.75, 0.95). The pinball loss for quantile $q$ is $\max(q\,(y-f),\,(q-1)(y-f))$ and its minimum is the true quantile, so it is the proper score for this job.
+The upper and lower quantiles allow too little variation on these test hours. The combined outside share is 14.3%, against a target of 10%. One repair is to measure errors on a separate calibration period, use them to widen the band, and then check coverage on later untouched dates.
 
-Now the goodness-of-fit question: if a band says 90%, does it contain 90%? The 5% to 95% band contains the actual load in 85.7% of hours: 86.1% in 2018, 86.7% in 2019, 83.7% in 2020, and 77.7% in the lockdown weeks. With days as blocks the 95% interval for the overall coverage is 84.4% to 86.8%, so the shortfall is not noise. The left panel shows the reliability curve: each quantile is a little off, and the tails are the worst. The right panel is a coarse probability-integral-transform histogram: if the forecast distribution were right, the actual would fall in each of the six slices as often as the orange dots say. 14.3% fall in the two outer slices against 10% expected. The distribution is too narrow, most of all in the tails.
+::: details Going deeper
+The **probability integral transform** (PIT) evaluates the forecast cumulative distribution at the realised value. For continuous, correctly specified forecast distributions the resulting values should be uniform. With only five quantiles we can estimate how often each slice was hit by differencing cumulative counts. The comparison dots show the slice widths, so the expected bars differ in height. Separate quantile fits can cross, so check ordering before interpreting the differences as bin counts.
+:::
 
-A likely reason, which I did not test, is that a model fitted on past errors meets larger errors on new data, so a band that suits the past is too narrow for the future. The usual repairs are to widen the band using errors measured out of sample, or to use conformal prediction (see the references).
+**Quick check.** If a band covers the right fraction when pooled over the year, will it necessarily cover that fraction in lockdown?
+
+::: details Answer
+No. The pooled fraction averages different conditions. Check coverage within periods where decisions or levels differ.
+:::
+
+### Do the errors carry over?
+
+Compare an error sequence with earlier copies of itself. Errors $2,3,4,5$ keep increasing, so adjacent errors tend to move together. A **lag-one autocorrelation** summarizes that association one step back. With hourly forecasts, several hours can miss in the same direction. Ask whether that dependence persists after averaging to a daily error.
+
+The **Ljung–Box test** combines autocorrelations through a chosen lag and checks them against a reference for zero autocorrelation. Run it on median forecast errors, then on daily mean errors. `iloc[0]` selects the first result by row position.
 
 ```python
 e_med = y - qpred[0.5]
@@ -325,7 +493,30 @@ print("daily mean errors, 7 lags: Q =", round(lb_d["lb_stat"].iloc[0], 1), "p ="
 print("lag-1 autocorrelation of hourly errors:", round(e_med.autocorr(1), 2), "| of daily mean errors:", round(daily.autocorr(1), 2))
 ```
 
-One more check of the median forecast: is anything left in the errors? The Ljung-Box statistic sums squared autocorrelations over a set of lags and is compared with a chi-square with lags minus fitted terms as degrees of freedom (here no terms were fitted, so `model_df=0`). On hourly errors it is nonsense: the errors of consecutive hours are strongly correlated (lag-1 autocorrelation 0.87) and a day-ahead forecast is built that way, so Q is 114,300 and p is zero without telling us anything. The sharper test uses one error per day, the mean over the 24 hours. Its lag-1 autocorrelation is 0.35, and Q over 7 lags is 180.6 with p effectively zero. Yesterday's mistake still predicts today's: the model corrects for last week's level but not for last night's surprise. A model that used yesterday's error as a feature would remove part of it.
+| Error series | Lag-one autocorrelation | Last lag included | Ljung–Box $Q$ | Printed p-value |
+|---|---:|---:|---:|---:|
+| Hourly | 0.87 | 24 | 114,300 | 0.0 |
+| Daily means | 0.35 | 7 | 180.6 | 0.0 |
+
+The p-values are extremely small at the displayed precision. The hourly test mainly confirms the dependence you would expect within days. The daily result suggests that errors persist across days too. Test whether a **known-at-issue** recent error helps on fresh dates before including it as a feature.
+
+::: details Going deeper
+For $n$ errors and lag $k$, let $r_k$ be the sum of products of mean-centred errors $k$ steps apart divided by the sum of squared centred errors. For the hand series above, the centred values are $-1.5,-0.5,0.5,1.5$, so $r_1=(0.75-0.25+0.75)/5=0.25$. This sample definition uses a common denominator, unlike the Pearson calculation in pandas `autocorr`, which correlates the overlapping slices. Ljung–Box uses
+
+$$Q=n(n+2)\sum_{k=1}^{L}\frac{r_k^2}{n-k},$$
+
+where $L$ is the last lag included. For the hand series at $L=1$, $Q=4(4+2)(0.25)^2/(4-1)=0.5$. Such a short series illustrates the statistic only. The p-value uses the upper tail of an approximate chi-square reference, with $L$ degrees of freedom here because the diagnostic uses `model_df=0`. For fitted time-series models that use a degrees-of-freedom adjustment, subtract the number of fitted terms accounted for by that adjustment. See [Chapter 4](04-goodness-of-fit-1.html) for the role of reference distributions.
+:::
+
+### How much should you buy?
+
+Suppose shortages cost 60 EUR/MWh and surpluses cost 20 EUR/MWh. These are assumptions. If actual hourly load is 10 MW and you buy for 8, the shortage costs $2\times60=120$ EUR. If you buy for 13, the surplus costs $3\times20=60$ EUR.
+
+Consider one more small unit of energy. It saves $c_\mathrm{short}$ per unit if you would have been short and adds $c_\mathrm{long}$ per unit if you would have had a surplus. If $q$ is the chance that demand is at or below your current order, balance $c_\mathrm{short}(1-q)$ against $c_\mathrm{long}q$. Solving gives the **critical quantile**, the cost-minimizing level for linear shortage and surplus penalties, also called the newsvendor rule.
+
+$$q^*=\frac{c_\mathrm{short}}{c_\mathrm{short}+c_\mathrm{long}}=\frac{60}{60+20}=0.75.$$
+
+Compute total cost for four purchase rules. The operator adjustment adds the critical quantile of historical signed errors, actual minus published forecast. `np.maximum` makes the shortage and surplus nonnegative separately. Each difference is hourly average power, so multiplying by one hour converts it to MWh before pricing.
 
 ```python
 c_under, c_over = 60.0, 20.0          # EUR per MWh short and long: assumptions, not market prices
@@ -340,15 +531,35 @@ print("cost in million EUR over 2018-01 to 2020-09 for the whole Spanish load");
 print("critical quantile:", q_star, "| share of hours the actual exceeded our 0.75 forecast:", round(float((y > qpred[0.75]).mean()), 3))
 ```
 
-Now money. Suppose being short costs 60 EUR per MWh and being long costs 20 EUR per MWh. These are assumptions to make the arithmetic concrete, not market prices. The newsvendor result says the best amount to buy is not the median but the quantile $q^* = c_\mathrm{short}/(c_\mathrm{short}+c_\mathrm{long}) = 0.75$: buy more than you expect, because running short hurts three times as much.
+| Quantity bought | Cost over January 2018–September 2020 (million EUR) |
+|---|---:|
+| Model median | 536.7 |
+| Model's 0.75 quantile | 435.1 |
+| Published operator forecast | 278.8 |
+| Operator forecast + historical error quantile | 229.4 |
 
-Over the test period, summed for the whole Spanish load, buying our median costs 536.7 million EUR, and buying our 0.75 quantile costs 435.1 million. The operator's own number costs 278.8 million. The cheapest option is the operator's forecast plus a shift: the 0.75 quantile of the operator's errors in 2015 to 2017 is 228 MW, and adding it gives 229.4 million, 18% below the operator's number as published. A retailer with 1% of the market pays one hundredth of those sums. The share of hours in which the actual exceeded our 0.75 forecast is 29%, not 25%, which is the same under-dispersion again.
+The operator adjustment is 228 MW, estimated on 2015–2017 errors. It reduces this historical bill by about 18% relative to the published forecast under the assumed penalties. A retailer with a uniform 1% share and the same unit costs would pay one hundredth of these totals. Check a retailer's actual load and costs before applying that scaling.
 
-This is the practical conclusion of the chapter, and it is not the one you hoped for. Your model does not beat the operator. But a quantile of the operator's own error distribution, computed in an afternoon, saves 18% of the bill. If your job is to buy energy and not to win a forecasting contest, start there.
+The actual exceeded our model's 0.75 quantile on 29% of hours, above the target 25%. That is a calibration problem. The historical bill suggests a decision worth testing with the published forecast as a starting point. Check when the published value was available, and test the margin on data that were held back from choosing it.
+
+**Quick check.** Why use earlier errors to set the margin, even though you have the test-period errors in memory?
+
+::: details Answer
+A buyer could not know realised test-period errors before ordering. Choosing the margin with them and scoring it on the same hours could overstate its value.
+:::
 
 ## Exercises
 
-Five exercises. Each one is a piece of the evaluation above, written as a function you can reuse.
+Check input availability at the forecast origin. Compare forecasts on matching hours.
+Use paired day blocks for uncertainty. Check coverage before relying on a band.
+Use the actual shortage and surplus costs to choose a purchase quantile.
+
+| If you need to measure | Use |
+|---|---|
+| Size of a typical miss | MAE, or MASE for a stated training scale |
+| Accuracy of a specified quantile | Pinball loss and observed fraction below it |
+| Uncertainty with neighbouring hours that move together | Whole-day resampling |
+| Dependence left across several lags | Ljung–Box and the lag-specific correlations |
 
 **Exercise 12.1.** Write `mase`, the scaled error used in the table. The scale is the in-sample MAE of the seasonal naive forecast with period `m`.
 
@@ -430,7 +641,7 @@ def newsvendor(y, f, c_under, c_over):
     return c_under / (c_under + c_over), float(cost)
 ```
 
-**Exercise 12.4.** Write the coverage with a block-bootstrap interval, resampling whole days.
+**Exercise 12.4.** Return the fraction of hours inside the band and its percentile interval. Resample whole blocks. If block lengths differ, add the inside counts and the hour counts separately before dividing, so each hour gets equal weight.
 
 ```python exercise=12.4
 def coverage_ci(inside, block_ids, n_boot=2000, seed=0):
@@ -465,7 +676,7 @@ def coverage_ci(inside, block_ids, n_boot=2000, seed=0):
     return float(inside.mean()), float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))
 ```
 
-**Exercise 12.5.** Write the Ljung-Box statistic by hand and its p-value, with the correction for fitted terms.
+**Exercise 12.5.** Implement the Ljung–Box formula from the worked example, using its common denominator for the sample autocorrelations. Return the statistic and the upper-tail probability with the requested adjustment for fitted terms.
 
 ```python exercise=12.5
 def ljung_box(x, lags, model_df=0):
@@ -500,36 +711,36 @@ def ljung_box(x, lags, model_df=0):
 
 ## What a company would ask
 
-**"Can you beat the grid operator's forecast?"** Not with the data in this chapter, and the answer is a number: 1.85 times its MAE, with an interval of 1.77 to 1.93. A good reply says what would be needed (archived weather forecasts, regional calendars) and proposes the cheaper win: using the operator's forecast as the starting point and correcting its bias and spread to your cost ratio.
+**Can you beat the grid operator?** Give the two models the same test hours and report their ratio with the paired interval. Include a feature availability table so the recipient can distinguish this retrospective result from a fixed-origin test. Archived weather forecasts and regional calendars would support a stronger follow-up comparison.
 
-**"What does a wrong forecast cost us?"** The reply is in money, with the assumptions written: at 60 and 20 EUR per MWh for short and long, buying the 0.75 quantile of the operator's error distribution saved 18% against buying the published forecast, over 2018 to 2020. Give the range too: the saving depends on the ratio of the two costs, and the company knows it better than you do.
+**What does a wrong purchase cost?** Ask for both unit penalties. Show the bill for the unadjusted operator forecast and the bill after adding a margin estimated from earlier errors. Repeat with plausible cost ratios, since the retailer's costs determine the order level.
 
-**"How will you tell us when it stops working?"** A weekly report of the MAE against the operator and of the share of hours inside the band, with a threshold. In March 2020 the MAE doubled within a week. Say how you would have known and what the fallback is, for instance switching to the operator's number plus a margin.
+**How will you know when performance changes?** Monitor weekly MAE against the operator and coverage against the band target. Agree with operations on an alert threshold and a fallback, such as a published forecast plus a reviewed margin.
 
 ## Interview
 
-**Why is a random train/test split wrong for load forecasting?**
+**Why split forecast data by time?**
 
 ::: details Answer
-Neighbouring hours are almost copies of each other: the lag-1 autocorrelation of the errors alone is 0.87. A random split puts the hour before and the hour after a test hour in the training set, so the model can interpolate. In production you forecast a day that has no neighbours after it. Use an expanding or rolling window, and leave a gap if a feature looks further back than the forecast horizon.
+A random split puts later labels into training and can give the model neighbouring hours before scoring an earlier hour. Fit on earlier labels and test in time order. Separately check when each test feature was available and whether interpolation crosses that cutoff.
 :::
 
-**What is the difference between MAE, MAPE and MASE, and which do you report?**
+**How do MAE, MAPE and MASE differ?**
 
 ::: details Answer
-MAE is in the unit of the data and easy to turn into money. MAPE is a percentage but overweights hours with low load and cannot be used when the actual is near zero. MASE divides by the error of a naive forecast, so it is unit-free and says whether you beat the naive method. Report MAE in MW and MASE against a stated naive baseline, and the money if the cost is known.
+MAE measures average error magnitude in MW. MAPE divides each absolute error by the actual first, so small actuals can dominate. MASE uses a common training baseline scale. Report MAE and a clearly specified MASE for accuracy, plus cost when the business supplies unit penalties.
 :::
 
-**Your 90% interval contains 86% of the actuals. What do you do?**
+**What would you do if a 90% band covered about 86% of actuals?**
 
 ::: details Answer
-First, check whether the shortfall is larger than noise: use blocks (days) for the interval, not hours. Here it is. Then find where: by year, by season, by regime. Then repair it: widen the interval with quantiles of out-of-sample errors, or use conformal prediction. Re-check coverage on data that played no part in the repair. And tell the user that the interval is narrower than it says.
+Quantify uncertainty with blocks, then check coverage across seasons and demand regimes. Estimate a repair from separate past errors and check the repaired band on untouched later dates.
 :::
 
 ## Take it further
 
-Try to beat the operator by combining with it: add the operator's forecast and its error 24 hours earlier as features, and see whether the model improves on the published number, with a day-block interval on the difference. Then correct the coverage problem with split conformal prediction, using the last 90 days of errors as calibration.
+Start with the published forecast and fit a correction using calendar features and the most recent operator error known at issue. A 24-hour lag still needs a cutoff check. Compare with the published number using paired day blocks. Then try **split conformal prediction**, which uses a separate set of prediction errors to adjust a band. Start with the last 90 available error days for calibration and check the result on later dates. Usual coverage guarantees rely on assumptions about how calibration and future errors relate. A regime change can break those assumptions.
 
 - Hyndman and Athanasopoulos, *Forecasting: Principles and Practice*, 3rd edition, free at otexts.com/fpp3.
-- Gneiting and Raftery (2007), "Strictly proper scoring rules, prediction, and estimation", *Journal of the American Statistical Association*.
-- Hong et al. (2016), "Probabilistic electric load forecasting: a tutorial review", *International Journal of Forecasting*.
+- Gneiting and Raftery (2007), “Strictly proper scoring rules, prediction, and estimation”, *Journal of the American Statistical Association*.
+- Hong et al. (2016), “Probabilistic electric load forecasting: a tutorial review”, *International Journal of Forecasting*.

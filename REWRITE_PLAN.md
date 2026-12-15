@@ -131,7 +131,7 @@ Keep fixed sections, first imports, execution order, seeds, data, results and al
 | 09-sql-2-messy-retail.md | “First, flag every line with a window function” assumes syntax taught later. | full | Edited · pending final QA |
 | 10-experiments.md | “because the e-mail works for everyone” infers individual benefit from subgroup averages. | full | Edited · pending final QA |
 | 11-credit-risk.md | “The file has PD only.” The file records outcomes. The model estimates probabilities. | full | Edited · pending final QA |
-| 12-forecasting-load.md | “A lag of 24 hours is fine” conflicts with midnight on D−1 for later hours of D. | full | Planned |
+| 12-forecasting-load.md | “A lag of 24 hours is fine” conflicts with midnight on D−1 for later hours of D. | full | Edited · pending final QA |
 | 13-ship-it.md | “The app below is the real file” leads into an entire module before tracing one interaction. | partial | Planned |
 | 90-sql-gym.md | “If you need more than five minutes” offers a time limit without diagnosing the failed skill. | partial | Planned |
 
