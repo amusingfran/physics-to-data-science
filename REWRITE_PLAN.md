@@ -8,7 +8,7 @@ The original build changed four benchmark timings in 09 and test timings or form
 |---|---|---|---|
 | chapters/01-python-for-julia-users.md | “The rest of the language in one block” combines function options, containers, formatting and exceptions before the reader can check any one skill. | full | Edited · pending final QA |
 | chapters/02-probability-by-simulation.md | “the p-values must be uniform” precedes the discrete exception. The first KS output also precedes the definition of a p-value. | full | Edited · pending final QA |
-| chapters/03-least-squares-nist.md | “A new reading will fall within 0.236 of it.” This promises certainty and obscures the repeated-sampling meaning of a prediction interval. | full | Planned |
+| chapters/03-least-squares-nist.md | “A new reading will fall within 0.236 of it.” This promises certainty and obscures the repeated-sampling meaning of a prediction interval. | full | Edited · pending final QA |
 | chapters/04-goodness-of-fit-1.md | “The null is right” compresses moments, false alarms and power into one verdict. The reader needs to build the reference distribution and see what each check can establish. | full | Edited · pending final QA |
 | chapters/05-goodness-of-fit-2.md | “A $D$ of 0.006 will not change a decision” assumes a tolerance before asking which tail matters or what an error costs. | full | Planned |
 
