@@ -541,7 +541,7 @@ Full means rebuild the teaching sequence throughout the guidance and solution. P
 | briefs/B03-who-gets-the-email.md | “If the groups differ before the e-mail” introduces an absolute veto even though random allocation allows imbalance. | full | Edited · pending final QA |
 | briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Edited · pending final QA |
 | briefs/B05-bikes-next-week.md | “Intervals.” Several fit dates and error windows follow without a timeline or a distinction between demand and staffing failures. | full | Edited · pending final QA |
-| briefs/B06-steel-power-bill.md | “when nothing is made” infers production from a fitted low-use group without output records. | full | Planned |
+| briefs/B06-steel-power-bill.md | “when nothing is made” infers production from a fitted low-use group without output records. | full | Edited · pending final QA |
 | briefs/B07-alarm-nobody-trusts.md | “three weeks of silent running” sounds conclusive despite dependent windows and reuse of development cycles. | full | Edited · pending final QA |
 | briefs/B08-solar-bank-estimate.md | “would cut the 4% to about 2%” presents an assumed measurement scenario as a guaranteed improvement. | full | Edited · pending final QA |
 | briefs/B09-motor-tariff.md | “Multiply by the relativities for the others.” Frequency multipliers alone cannot reproduce the combined model tested. | full | Edited · pending final QA |
