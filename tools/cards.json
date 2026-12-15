@@ -9,25 +9,25 @@
   "id": "gof-02",
   "topic": "gof",
   "q": "Does a p-value of 0.03 mean there is a 97 percent probability that the model is correct?",
-  "a": "No. The p-value is the probability of data this extreme given the model, $P(D | H_0)$, not $P(H_0 | D)$. Going from one to the other needs a prior, and a p-value contains none."
+  "a": "No. For an upper-tail test, the p-value is $P(T \\ge T_{\\mathrm{obs}} \\mid H_0)$, the probability under the null of a statistic at least as large as observed. It gives no posterior probability for the model."
  },
  {
   "id": "gof-03",
   "topic": "gof",
-  "q": "You fit $p$ parameters to a histogram with $k$ bins. What is the null distribution of the Pearson chi-square?",
-  "a": "Approximately chi-square with $k-1-p$ degrees of freedom, where $k$ is the number of bins and $p$ the number of parameters fitted to the same binned counts. The approximation needs expected counts of about 5 or more in every bin."
+  "q": "With a fixed total, you fit $p$ parameters by maximum likelihood to the counts in $k$ multinomial bins. What is the null reference for Pearson’s statistic?",
+  "a": "Under regular fitting conditions, the large-sample reference is chi-square with $k-1-p$ degrees of freedom. Sparse expected counts can weaken the approximation."
  },
  {
   "id": "gof-04",
   "topic": "gof",
-  "q": "How many degrees of freedom does a Pearson test have when $p$ parameters were fitted to the same binned data?",
-  "a": "$k-1-p$, where $k$ is the number of bins. Using $k-1$ instead makes the p-value too large, so the test becomes too lenient."
+  "q": "How does the Pearson degrees-of-freedom count differ between fixed-total multinomial bins and independent Poisson bins?",
+  "a": "With $k$ bins and $p$ parameters estimated by regular maximum likelihood from those counts, use $k-1-p$ for a fixed-total multinomial and $k-p$ for independent Poisson bins without conditioning on the total."
  },
  {
   "id": "gof-05",
   "topic": "gof",
-  "q": "Why must the expected count in each bin be at least about 5 for Pearson's test?",
-  "a": "The statistic is only close to chi-square when the bin counts are approximately Gaussian. Pool neighbouring bins until every expected count is at least about 5."
+  "q": "Why check expected bin counts before using Pearson’s chi-square approximation?",
+  "a": "Sparse expected counts can make the chi-square approximation poor. About five expected observations per bin is a rule of thumb. Pool suitable neighbouring bins or calibrate the test by simulation under the null."
  },
  {
   "id": "gof-06",
@@ -141,13 +141,13 @@
   "id": "gof-24",
   "topic": "gof",
   "q": "What is a pull, and what should its distribution look like?",
-  "a": "A pull is $(x_{\\mathrm{meas}} - x_{\\mathrm{true}})/\\sigma$, or for a fit the difference between fitted and expected value divided by the uncertainty. If the errors are right, pulls follow a standard normal, with mean 0 and standard deviation 1."
+  "a": "A pull is a residual divided by its quoted uncertainty. With Gaussian measurement errors and the correct $\\sigma$, a pull $(x_{\\mathrm{meas}}-x_{\\mathrm{true}})/\\sigma$ against the true mean is standard normal. Pulls against a fitted mean can be narrower and correlated."
  },
  {
   "id": "gof-25",
   "topic": "gof",
   "q": "What is the probability integral transform, and what does it give under the null?",
-  "a": "If $X$ has CDF $F$, then $U = F(X)$ is uniform on $(0,1)$ when the model is correct. A histogram of $U$ should be flat, and humps or dips show mis-calibration in the tails or the centre."
+  "a": "If $X$ has a continuous CDF $F$, then $U=F(X)$ is uniform on $(0,1)$. Under a correct continuous model, the histogram of $U$ should be roughly flat. Systematic humps or dips can indicate miscalibration."
  },
  {
   "id": "gof-26",
@@ -176,8 +176,8 @@
  {
   "id": "gof-30",
   "topic": "gof",
-  "q": "Why is the null distribution different when a parameter sits on the boundary of its range?",
-  "a": "Half of the probability of the statistic is pushed to zero. For one boundary parameter the reference is a 50:50 mixture of $\\chi^2_0$ and $\\chi^2_1$, so using $\\chi^2_1$ alone is too conservative."
+  "q": "What is the likelihood-ratio reference for testing a single nonnegative amplitude at zero?",
+  "a": "If the other regularity conditions hold, the asymptotic reference is a 50:50 mixture of a point mass at zero ($\\chi^2_0$) and $\\chi^2_1$. The mixture depends on the constraints and model."
  },
  {
   "id": "gof-31",
@@ -201,7 +201,7 @@
   "id": "gof-34",
   "topic": "gof",
   "q": "What is a sample ratio mismatch check in an A/B test?",
-  "a": "A chi-square goodness-of-fit test of the observed group sizes against the planned split, such as 50:50. If it rejects, the randomisation or the logging is broken, and the treatment effect should not be trusted until that is fixed."
+  "a": "A chi-square goodness-of-fit test of observed group sizes against the planned split, such as 50:50. Rejection can occur by chance even in a healthy experiment. Investigate assignment, eligibility, filtering and logging before interpreting the treatment effect."
  },
  {
   "id": "gof-35",
@@ -297,7 +297,7 @@
   "id": "prob-15",
   "topic": "prob",
   "q": "Why use Student's $t$ distribution for a mean when the standard deviation is estimated from the sample?",
-  "a": "Estimating $\\sigma$ adds uncertainty. The statistic $(\\bar x - \\mu)/(s/\\sqrt{n})$ follows Student's $t$ with $n-1$ degrees of freedom, whose tails are heavier than a Gaussian for small $n$."
+  "a": "For $n$ independent observations from the same normal distribution, estimating $\\sigma$ with the sample standard deviation $s$ gives $(\\bar x-\\mu)/(s/\\sqrt{n})$ an exact Student’s $t$ distribution with $n-1$ degrees of freedom. Its tails are heavier than those of a standard normal."
  },
  {
   "id": "prob-16",
@@ -327,7 +327,7 @@
   "id": "prob-20",
   "topic": "prob",
   "q": "What is the quantile function, and how is it used for sampling?",
-  "a": "$Q(p)$ is the value $x$ with $P(X \\le x) = p$, the inverse of the CDF. Inverse-transform sampling draws $U$ uniform on $(0,1)$ and returns $Q(U)$."
+  "a": "For $0<p<1$, the quantile is the generalised inverse $Q(p)=\\inf\\{x:F(x)\\ge p\\}$, which also applies to discrete distributions. Inverse-transform sampling draws $U$ uniform on $(0,1)$ and returns $Q(U)$."
  },
  {
   "id": "inference-01",
@@ -513,7 +513,7 @@
   "id": "ml-11",
   "topic": "ml",
   "q": "What is ROC AUC?",
-  "a": "The probability that a randomly chosen positive gets a higher score than a randomly chosen negative. It does not depend on a threshold or on prevalence, but it can look good while precision is poor for a rare class."
+  "a": "The probability that a randomly chosen positive gets a higher score than a randomly chosen negative, plus half the probability of a tie. It does not depend on a threshold or on prevalence when the class-conditional score distributions are fixed. AUC can be high while precision is poor for a rare class."
  },
  {
   "id": "ml-12",
@@ -561,7 +561,7 @@
   "id": "ml-19",
   "topic": "ml",
   "q": "What is backpropagation?",
-  "a": "The chain rule applied layer by layer to compute the gradient of the loss with respect to every weight, followed by a gradient descent step. It is reverse-mode automatic differentiation."
+  "a": "Backpropagation applies the chain rule backwards through the layers to compute the loss gradients with respect to the model parameters. It is reverse-mode automatic differentiation. The optimizer uses those gradients in a separate update step."
  },
  {
   "id": "ml-20",
@@ -681,7 +681,7 @@
   "id": "quant-04",
   "topic": "quant",
   "q": "What does expected shortfall add to Value at Risk?",
-  "a": "It is the average loss given that the loss exceeds the VaR, so it measures the size of the tail. It is also a coherent risk measure, which VaR is not in general."
+  "a": "At confidence level $\\alpha$, expected shortfall averages the worst $1-\\alpha$ probability mass of losses, including as much mass at VaR as needed when there is a tie at the cutoff. It measures the severity of tail losses and is a coherent risk measure."
  },
  {
   "id": "quant-05",
@@ -716,7 +716,7 @@
  {
   "id": "quant-10",
   "topic": "quant",
-  "q": "What is the Black-Scholes price of a European call?",
+  "q": "What is the Black-Scholes price of a European call on a non-dividend-paying asset?",
   "a": "$C = S\\,N(d_1) - K e^{-rT} N(d_2)$, with $d_1 = \\frac{\\ln(S/K) + (r + \\sigma^2/2)T}{\\sigma\\sqrt{T}}$ and $d_2 = d_1 - \\sigma\\sqrt{T}$."
  }
 ]
