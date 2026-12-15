@@ -355,7 +355,7 @@ Each path gives the dependency order with the typical error in parentheses. Star
 | chapters/16-solar-and-weather.md | “There is no trend in the series” turns a noisy slope estimate into certainty. | full | Edited · pending final QA |
 | chapters/17-extreme-rain.md | “whatever the parent distribution” omits conditions for a limiting law and suggests an exact fit. | full | Edited · pending final QA |
 | chapters/18-production.md | “at least `days` days before” reverses the lower bound in the 18.3 prompt. The code uses the preceding window. | partial | Edited · pending final QA |
-| chapters/19-returns.md | “would make the excess kurtosis” attributes fourth-moment scaling to a finite-variance limit theorem. | full | Planned |
+| chapters/19-returns.md | “would make the excess kurtosis” attributes fourth-moment scaling to a finite-variance limit theorem. | full | Edited · pending final QA |
 | chapters/20-value-at-risk.md | “monotone, translation invariant, positively homogeneous and subadditive” lists four properties without showing their implications for losses. | full | Planned |
 | chapters/21-factors.md | “Alpha is what is left” leaves the intercept and daily residual easy to confuse. | full | Planned |
 | chapters/22-honest-backtest.md | “A significant p-value says the timing is not luck.” The inference depends on the chosen shifts and search family. | full | Planned |
