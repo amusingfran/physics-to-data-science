@@ -353,7 +353,7 @@ Each path gives the dependency order with the typical error in parentheses. Star
 | chapters/14-sensors-hydraulic.md | “AUC of a single threshold” confuses score ranking across cutoffs with accuracy at one cutoff. | full | Edited · pending final QA |
 | chapters/15-reservoir-from-space.md | “The first three combine in quadrature” gives a rule without explaining dependence or what the resulting bar measures. | full | Edited · pending final QA |
 | chapters/16-solar-and-weather.md | “There is no trend in the series” turns a noisy slope estimate into certainty. | full | Edited · pending final QA |
-| chapters/17-extreme-rain.md | “whatever the parent distribution” omits conditions for a limiting law and suggests an exact fit. | full | Planned |
+| chapters/17-extreme-rain.md | “whatever the parent distribution” omits conditions for a limiting law and suggests an exact fit. | full | Edited · pending final QA |
 | chapters/18-production.md | “at least `days` days before” reverses the lower bound in the 18.3 prompt. The code uses the preceding window. | partial | Planned |
 | chapters/19-returns.md | “would make the excess kurtosis” attributes fourth-moment scaling to a finite-variance limit theorem. | full | Planned |
 | chapters/20-value-at-risk.md | “monotone, translation invariant, positively homogeneous and subadditive” lists four properties without showing their implications for losses. | full | Planned |
