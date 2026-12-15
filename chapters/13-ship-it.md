@@ -10,11 +10,24 @@ summary: Turn the forecasting notebook into a small repository with functions, t
 
 ## The problem
 
-You have a notebook that forecasts Spain's electricity load. It works on your laptop, in the order you ran the cells, with a file in a folder only you know about. A colleague who opens it cannot tell whether it is right, cannot run it a year from now, and cannot click anything. A recruiter will not open it at all.
+A colleague wants to see what happens to tomorrow's electricity purchase when covering a shortage gets more expensive. They need a tool they can run, a way to verify its inputs and a clear account of the risks. Your notebook from [Chapter 12](12-forecasting-load.html) gives you the forecast experiment. Here you turn it into a small application with a reproducible evaluation.
 
-The decision at stake is yours: whether this work can be shown to a stranger. In this chapter you turn chapter 12 into a small repository: functions instead of cells, tests that can fail, metrics with an interval, an app, and a README whose first sentence says what decision it improves. The model is the same one. Nothing here makes it more accurate. It makes it checkable, which is what an employer is really buying.
+By the end you can
+
+- move forecasting code into functions and verify that it gives the same results,
+- write a test that detects a deliberate timing mistake and specify a data contract,
+- report forecast error with uncertainty using paired day blocks,
+- trace a cost change through the app and write a handoff someone else can follow.
+
+You will use [Python functions, imports and Git](01-python-for-julia-users.html) and [forecast windows, time zones and error metrics](12-forecasting-load.html).
 
 ## The data
+
+Start with [the load experiment](12-forecasting-load.html). In this course checkout use `apps/load_app.py` and `tests/test_load_app.py`. The standalone layout below is a suggested reorganisation. Any score that uses observed future weather describes a retrospective experiment and cannot validate a live forecast.
+
+The inputs are hourly Spanish load and the operator forecast from ENTSO-E via Open Power System Data, plus Madrid's ERA5 reanalysis from Open-Meteo. One row is an hour. The app keeps actual load in `y` and the published operator value in `op`, both in MW. Spain's wind column is empty in this release.
+
+Import `apps/load_app.py` under the alias `la`. `sys.path.insert` adds the course's `apps` folder to the list of places Python searches for modules. Call `make_frame` with the two tables. The missing-value expression counts missing entries by column, then keeps only counts above zero.
 
 ```python
 import numpy as np, pandas as pd
@@ -34,15 +47,17 @@ print("missing after cleaning:", d[la.FEATURES + ["y", "op"]].isna().sum()[lambd
 print("the operator forecast is in the frame as 'op'; ES wind is empty in this release; eu_load is not redistributable (licence unclear)")
 ```
 
-The data are those of chapter 12: hourly Spanish load, the operator's day-ahead forecast and Madrid weather, from 2015 to September 2020. After the cleaning in `make_frame` there are 50,208 rows and no missing value in any column the model uses, because the 22 missing load hours are interpolated. That interpolation looks at the next value as well as the previous one. For 22 hours in 50,400 it does no harm here, but it is a forward-looking operation inside a forecasting pipeline, and in a system that runs live you would carry the last value forward instead.
+The cleaned table has 50,208 rows and the selected columns have no remaining missing entries. Missing load and operator values were interpolated, and the first rows lack the history needed by the rolling features. As in [Chapter 12](12-forecasting-load.html), interpolation can use an observation after issue. A live rule could carry forward a past value for an approved short gap and flag that value as filled.
 
-One practical fact will matter at the end. The load file is not ours to redistribute: its licence is not stated clearly. So the repository must contain the code to fetch it, never the data.
+The course does not redistribute `eu_load` because the licence is unclear. Your handoff should give retrieval instructions and list the expected data release and columns.
 
 ## From notebook to repository
 
-A repository for a forecast has one rule: **what you import is separate from what you run**. The logic lives in functions in a package, with inputs and outputs and no global state. The app, the notebook and the tests are three ways of calling them. Here is the layout we will follow. In this course folder the code is one file, `apps/load_app.py`, because it is small; in a real repository it would be split as shown.
+### Give callers an explicit input and output
 
-The next block shows what changes when you refactor. It is shown and not run, because the "before" code depends on variables that only exist in a notebook, which is the whole point.
+**Refactoring** means changing how code is organized while preserving its intended behaviour. A module is a file of Python code you can import. Put the model logic in a module so that a test, an app or a notebook can call the same function. The app reads a date, calls the model and draws a chart. Training and scoring can run without the app.
+
+The following directory sketch is for a standalone repository. It is shown as a file tree and is not run. In the course checkout the app and functions live together in `apps/load_app.py`.
 
 ```bash norun
 load-forecast/
@@ -56,8 +71,12 @@ load-forecast/
   .gitignore             data/raw, .venv, __pycache__, secrets, model files
 ```
 
+When a colleague needs to rerun the model, the README gives the commands, `pyproject.toml` declares the Python dependencies, and `data/README.md` tells them how to acquire the files. The test folder gives them a way to verify that the installation works.
+
+Read this sketch of a notebook cell beside a function signature. It is shown and not run because the notebook fragment relies on prior cell state and the signature omits the implementation.
+
 ```python norun
-# Before: everything in cells, state in globals, impossible to test (this block is shown, not run)
+# Before: everything in cells, state in globals, hard to test in isolation (this block is shown, not run)
 d = pd.read_parquet("eu_load.parquet")
 d = d[d.country == "ES"]
 d["m7"] = d.load_mw.shift(24).rolling(168).mean()
@@ -65,9 +84,16 @@ split = "2019-07-01"
 model = HistGradientBoostingRegressor().fit(d[d.ts < split][FEATURES], d[d.ts < split].target)
 print((d[d.ts >= split].load_mw - model.predict(d[d.ts >= split][FEATURES])).abs().mean())
 
-# After: a function with inputs and outputs, no globals, a refusal for bad input, a docstring
+# After: a function with inputs and outputs, explicit inputs and a return value
 def fit_predict(d, start, end, quantile=0.5, features=FEATURES, max_iter=60) -> pd.Series: ...
 ```
+
+In the first sketch you have to find which cells created the features and target. In the function call, you can pass a table and time window directly. A **docstring** is the text immediately inside a function definition that describes how to call it. `fit_predict` also checks for a nonempty forecast slice and at least a year's worth of usable hourly training rows.
+
+A **data contract** states what makes an input acceptable and what to do if it violates those rules. A contract here might require sorted, unique timestamps, an hourly grid and positive power values within a plausible range. Checking history length and window size at the function boundary prevents some bad requests from reaching the model.
+
+::: details Going deeper
+Inspect the module through Python. `inspect.getmembers` lists names and objects. The comprehension keeps functions defined in `load_app` whose names do not start with an underscore, a convention for internal names. `inspect.signature` shows the arguments and defaults.
 
 ```python
 public = [n for n, f in inspect.getmembers(la, inspect.isfunction) if f.__module__ == "load_app" and not n.startswith("_")]
@@ -76,11 +102,14 @@ print(inspect.signature(la.fit_predict))
 print(inspect.getdoc(la.pinball))
 ```
 
-The file has eight public functions: `holidays`, `make_frame`, `fit_predict`, `pinball`, `critical_quantile`, `mase`, `day_window_utc` and `main`. Only the last one knows Streamlit exists. The others can be imported by a test, a notebook or a scheduled job. Each has a docstring that says what goes in and what comes out, and `fit_predict` refuses to run with less than a year of history. A function that stops loudly on input it cannot handle is part of being testable.
-
-::: note Physics bridge
-This is the difference between a derivation in a notebook and a function in a library. The derivation is right once, for the numbers you wrote on the page. The function is right for every input, and its tests are your checks of limiting cases: the answer for a constant forecast, the case where a known value must come out.
+Find `make_frame`, `fit_predict` and `day_window_utc` in the printed list. They handle table preparation, modelling and conversion of the app's chosen date. Only `main` needs Streamlit. The displayed `pd.Series` return annotation documents the output type.
 :::
+
+### Verify the forecast after the move
+
+What should stay the same when you refactor? Suppose the actual at one hour is 10 MW. A mean forecast of 8 and a median forecast of 9 have different absolute errors. Compare the old and new mean forecasts with each other. Compare the medians separately.
+
+Use the same chronological folds as Chapter 12. Passing `None` for the quantile selects squared-error loss for the mean model. Passing `0.5` selects pinball loss for the median. `pd.concat` joins the pieces. The last step aligns actual and operator values to the prediction index.
 
 ```python
 FOLDS = pd.DatetimeIndex(["2018-01-01", "2018-07-01", "2019-01-01", "2019-07-01", "2020-01-01", "2020-07-01", "2020-10-01"])
@@ -93,10 +122,36 @@ print(f"app functions, {len(med)} hours: MAE of the mean model {np.abs(y - mean_
 print("MASE of the mean model:", round(la.mase(y, mean_fc, d.loc[:"2017-12-31", "y"]), 3), "| pinball loss of the median model at q=0.5:", round(la.pinball(y, med, 0.5), 1))
 ```
 
+| Forecast or score | Result |
+|---|---:|
+| Mean model MAE (MW) | 538.13 |
+| Mean model MASE | 0.406 |
+| Median model MAE (MW) | 553.01 |
+| Median model pinball loss | 276.5 |
+| Operator MAE (MW) | 290.99 |
 
-A refactor must change nothing. We check that. The backtest of chapter 12 used a squared-error loss and gave an MAE of 538.13 MW over 24,096 hours. Running the same six half-year folds through the functions of the app gives 538.13 MW to the last digit, with a MASE of 0.406 (0.41 in chapter 12). The app's default forecast is the median, fitted with the pinball loss: its MAE is 553.01 MW and its pinball loss at 0.5 is 276.5, the number in the quantile table of chapter 12. The operator is at 290.99 MW. If a refactor moves one of these numbers, you broke something, and you want to find out before a user does.
+The mean model reproduces the Chapter 12 MAE on 24,096 hours. The median pinball score reproduces the Chapter 12 quantile result. The higher MAE of the median belongs to a different fit. For a stricter refactor check, compare output indexes and values as well as matching summary scores.
+
+**Quick check.** After a code move the MAE changes from the mean result to the median result. What do you inspect first?
+
+::: details Answer
+Check which loss and quantile each version used and whether their target hours match. Once those match, check the predictions hour by hour.
+:::
 
 ## Tests that can fail
+
+### Choose tests that establish different things
+
+A test makes a claim about a small computation or behaviour, then fails if the claim is false. Use known answers for arithmetic, properties for behaviour across inputs, and deliberate bad cases for failure detection.
+
+| Test type | What you can ask |
+|---|---|
+| Known answer | Do the costs of 60 and 20 give the critical quantile $60/(60+20)=0.75$? Is Good Friday in the holiday calendar? |
+| Property | Does pinball loss reach its minimum near the target quantile? Is MASE one when the errors scored are the baseline errors used for the scale? |
+| Guard | Does the fit reject too little history? Is a returned forecast in a plausible range? |
+| Planted fault | Does a deliberate look-ahead cause the comparison to fail? |
+
+`pytest` is the test runner. The next block launches the course tests using the same Python interpreter as the chapter and prints one status line per test.
 
 ```python
 r = subprocess.run([sys.executable, "-m", "pytest", "tests/test_load_app.py", "-v", "-p", "no:cacheprovider"], capture_output=True, text=True)
@@ -107,13 +162,17 @@ for l in lines:
 print(lines[-1])
 ```
 
-Nine tests pass in a few seconds. Three kinds of test are here, and a project needs all three.
+The cached run reports nine passes. Read the test names for the behaviours checked, especially the two time-boundary tests and the test of the deliberate failure.
 
-- **Known answers:** the pinball loss of a simple case, the critical quantile 60/(60+20) = 0.75, Good Friday 2019 in the holiday list. These are small and fast.
-- **Properties:** the pinball loss is smallest at the true quantile; the MASE of the naive forecast against itself is 1.
-- **A planted fault:** `test_frame_features_use_only_the_past` overwrites every load value from midnight of a given day with 1,000,000 MW and checks that the features of that day do not move. `test_fit_predict_ignores_everything_after_start` does the same with the training window. If someone later adds a feature that looks ahead, one of them fails.
+::: details Going deeper
+`subprocess.run` launches another program. `sys.executable` supplies the current Python binary, and `capture_output=True` holds the process output for the chapter to print. The loop extracts readable names from pytest's verbose output. A continuous integration job should use the process exit status to decide whether tests passed.
+:::
 
-There is also a test of the test, `test_the_test_can_fail`: a centred rolling mean must change when the future is corrupted, so the method does detect a look-ahead. A test that cannot fail tells you nothing.
+### Change the future and try to move a feature
+
+Recall **look-ahead leakage** from [Chapter 12](12-forecasting-load.html). A **planted fault** is a deliberate mistake you use to check that a test can catch it. Take loads 10, 12, 14 and let the cutoff be the third position. A trailing mean that uses only the first two stays at 11 if you replace 14 with 100. A window centred on the second position changes from $36/3=12$ to $122/3$ because it includes the third position.
+
+Predict which columns will move in the next experiment. `moved_columns` copies the raw load file, substitutes a sentinel value of 1,000,000 MW from the cutoff onwards, and rebuilds both tables. A **sentinel** is a deliberately conspicuous value for the test. `np.allclose` compares numbers with a tolerance, and `equal_nan=True` treats matching missing entries as equal. `leaky_make` adds a centred moving average, whose window includes both earlier and later rows.
 
 ```python
 def moved_columns(make, eu, wx, first_hour_utc, cols):
@@ -134,11 +193,37 @@ print("honest features that moved:", moved_columns(la.make_frame, eu, wx, t, [c 
 print("leaky features that moved: ", moved_columns(leaky_make, eu, wx, t, ["m7_centred", "l24r"]))
 ```
 
-Here the same idea is written out so you can see it work. The helper corrupts the future load, rebuilds the frame and lists the columns that changed in the next 24 hours. For the real features it returns an empty list. We then add one plausible mistake, a 7-day level computed with a **centred** window (a common default), and the helper finds it at once. The mistake is easy to make and hard to see: the forecasts get better, and nothing crashes.
+No tested base feature moved, and `m7_centred` moved while `l24r` stayed fixed. The separate fit test checks whether changing later values affects the training calculation. These are two distinct boundaries. A training set can end on time even when a test feature uses future data.
 
-What the test does not cover is weather. The `temp`, `t24m` and `rad` columns are observed at the forecast hour, which is a leak in the sense of chapter 12 and is excluded from the test on purpose. The README must say so. A test suite proves what it tests, nothing more.
+The demonstrated cutoff is 22:00 UTC, the start of 12 June 2019 in Madrid, and the comparison covers the next 24 UTC hours. A 24-hour lag can pass that check. A forecast for those hours issued a day earlier has a different cutoff. To audit that product, perturb from the earlier issue time and compare the later target rows. Tests at ordinary dates also leave gap-related leakage open, since interpolation can read a following value when a gap straddles the cutoff.
+
+The comparison changes only load and leaves observed `temp`, `t24m` and `rad` outside the tested columns. To audit weather, check the time when each historical forecast was issued. Include the distinction between observed and forecast weather in the handoff.
+
+**Quick check.** Can a one-hour load lag pass for the first target and still leak during the forecast window?
+
+::: details Answer
+Yes. At the cutoff it uses the previous hour. At the next target it uses the value at the cutoff, which the test overwrote. Compare every target in the window.
+:::
+
+### Define a gap before writing its test
+
+There are two ways to lose an hourly value. A timestamp can be present with a missing load, or the timestamp itself can be absent. Align to the expected hourly grid before counting gaps if you want to catch both. Exercise 13.4 receives the grid as rows and tests runs of missing load values there.
+
+Mark missing load as true and compare each flag with the previous row's flag. For values 10, missing, missing, 12, missing, the missing runs have lengths two and one. Give each change a new run label with a cumulative sum as in [Chapter 12](12-forecasting-load.html). Then count missing values per run and report a problem if any run exceeds the allowed length. Check duplicates and ordering before accepting the grid.
 
 ## Metrics with uncertainty
+
+### Weight hours and resample dates
+
+Recall the [paired day bootstrap](12-forecasting-load.html). Each draw gives both models the same local dates. Here the reported quantity is an average over **hours**, so keep the sums of absolute errors and the count of hours for every date.
+
+In a small example, day A has hourly errors 2 and 4 MW and day B has one error of 9 MW. A draw containing both days gives $(2+4+9)/3=5$ MW. Averaging the daily means would give $(3+9)/2=6$ MW. The difference matters whenever days contribute different numbers of hours.
+
+For draw $b$, let $S_{A,b}$ and $S_{B,b}$ be the sums of absolute errors for our model and the operator over its sampled days. Let $N_b$ be the sum of their common hour counts. Then
+
+$$\mathrm{MAE}_{A,b}=\frac{S_{A,b}}{N_b},\qquad R_b=\frac{S_{A,b}}{S_{B,b}}.$$
+
+The hour count cancels in the ratio. In the block below, each row of `per_day` holds two sums and one count. Indexing that table with `pick` selects a whole set of paired dates for each draw. `sum(1)` adds over the sampled dates within a draw.
 
 ```python
 local_day = d.loc[med.index].index.tz_localize("UTC").tz_convert("Europe/Madrid").date
@@ -153,6 +238,15 @@ print(f"days: {len(per_day)} | MAE {e_ours.mean():.0f} MW, 95% interval {np.perc
 print(f"MAE ratio ours/operator: {e_ours.mean() / e_op.mean():.2f}, 95% interval {lo:.2f} to {hi:.2f}")
 ```
 
+| Metric | Estimate | Day-block 95% interval |
+|---|---:|---:|
+| Mean model MAE (MW) | 538 | 515–561 |
+| Mean model MAE divided by operator MAE | 1.85 | 1.78–1.93 |
+
+Chapter 12 equally weights daily means and uses a different random seed. Its ratio interval starts at 1.77 and ends at 1.93. Here we give each hour equal weight and keep the different lengths of local dates. Both procedures assume the selected local dates are exchangeable. Dependence across dates can affect the intervals.
+
+Plot the 2,000 ratios. The vertical reference is equal MAE for the two models.
+
 ```python hide
 fig, ax = plt.subplots()
 ax.hist(ratio, bins=40, color=C.blue)
@@ -161,15 +255,36 @@ ax.set_xlabel("MAE of our model divided by the operator's, 2000 resamples of day
 ax.set_title("The gap to the operator is not noise"); plt.show()
 ```
 
-A single MAE is a number without a width. The days are the unit that matters, so we resample days, as in chapter 12. The MAE of the model is 538 MW with a 95% interval of 515 to 561 MW. The ratio to the operator's MAE is 1.85, with an interval of 1.78 to 1.93 (chapter 12 gives 1.77 to 1.93, because it resamples day averages instead of day sums). Parity, a ratio of 1, is nowhere near. The figure shows 2,000 resampled ratios.
+The resampled ratios lie well above parity. In the README, give the score, the reference forecast and the test period alongside the interval. The interval describes uncertainty under the day-resampling scheme. It is not a bound on a future regime.
 
-Put numbers like these in the README with their interval. "538 MW (515 to 561)" tells the reader you know that the number moves. It also lets them see that you lost to the operator and by how much, which is worth more than a claim that you won.
+**Quick check.** If the same short day is drawn twice, what do you add twice?
+
+::: details Answer
+Add both models' absolute error sums and the short day's actual hour count twice. The date is the sampling unit and the hour remains the unit of the MAE.
+:::
 
 ## The app
 
-The app below is the real file `apps/load_app.py`, pasted without change. The part above `main()` imports nothing from Streamlit. Inside `main()` there are four things: a sidebar with a date and two costs, a cached function that fits the model on data before the month, a chart of the actual load, the operator's forecast, our median and band, and a line of cost.
+### Follow one change from input to chart
 
-Two design choices are worth copying. The model is fitted on data strictly before the first day of the chosen month, so the training data never includes the day being forecast. The weather inputs are still observed values, so the app's forecast is not strictly day-ahead (see chapter 12). And the app tells the user in its caption that the operator wins. A tool that hides its weakest number is not trusted twice.
+Streamlit turns a Python script into a page with **widgets**, interactive inputs such as the date picker and numeric cost boxes. Change the shortage cost and follow the flow.
+
+1. The widget supplies shortage and surplus costs to `critical_quantile`. Raising the shortage cost from 60 to 100 with surplus cost 20 changes the target from 0.75 to $100/(100+20)\approx0.83$.
+2. The app asks `forecasts` for the selected month and quantile. A **cache** stores results for equivalent inputs so a widget change can reuse previous work. Changing costs can get a new order forecast while reusing the median and band for that month.
+3. The app converts the local date to two UTC endpoints, selects the hours, and plots the new order line. It scores the order, the median and the operator against actual load with the current costs.
+
+A date is a calendar label. On 11 June in Madrid, midnight occurs at 22:00 UTC on 10 June, and the next midnight occurs at 22:00 UTC on 11 June. Convert both once you have chosen the local dates. Add one local calendar day before converting the end, so the window can cover 23 or 25 hours when clocks change. The code drops the UTC zone metadata after conversion because the stored index uses UTC labels without an attached zone.
+
+**Quick check.** Does a UTC prediction slice starting at midnight on 1 June cover the entire first Madrid day of June?
+
+::: details Answer
+No. The local day starts on the previous UTC date. That can leave the first local hours absent from the cached forecast, so indexing by the day's full set of hours can fail. A month-based cache needs forecast boundaries that include the entire local month, plus fitting boundaries consistent with those issue times.
+:::
+
+The model refits before the selected UTC month and uses the retrospective features from Chapter 12. The warning about observed weather is part of the display. The listing's lag docstring describes an intended availability property. Audit the actual calls to `shift`, `rolling` and interpolation against the issue time. The code also rounds the buying quantile to two decimal places for the forecast call. With sufficiently unequal positive costs that can produce 0 or 1. A production interface needs an explicit policy for those endpoints and a trace of the quantile actually used.
+
+::: details Going deeper
+Open the full `apps/load_app.py` listing and follow `critical_quantile`, `forecasts`, `day_window_utc` and then the plot. The listing is shown without execution because the test below loads the actual file.
 
 ```python norun
 """Day-ahead load forecast for Spain: the app of chapter 13 (model of chapter 12).
@@ -344,6 +459,13 @@ if __name__ == "__main__":
     main()
 ```
 
+The `if __name__ == "__main__"` guard calls `main` when the file is run as a script. Importing the module gives the tests its functions without opening an app.
+:::
+
+### Check the widget and the display
+
+`AppTest` runs the Streamlit script without a browser. Start at its default date and read the output table. Then use `set_value(...).run()` to emulate a cost edit. Check for script exceptions before and after it.
+
 ```python
 import logging
 from streamlit.testing.v1 import AppTest
@@ -357,6 +479,18 @@ at.sidebar.number_input[0].set_value(100.0).run()
 print("critical quantile after changing the cost of being short to 100:", [m.value for m in at.sidebar.markdown][-1])
 print("exceptions after the change:", len(at.exception))
 ```
+
+| What the cached app test reports | Result |
+|---|---:|
+| Exceptions on first run | 0 |
+| Tables on first run | 1 |
+| Sidebar numeric inputs | 2 |
+| Target quantile after entering 100 EUR/MWh shortage cost | 0.83 |
+| Exceptions after edit | 0 |
+
+This checks one widget path at the default date. The original walkthrough also started the Streamlit server on port 8599 and verified an HTTP response. Opening a server, exercising a script without a browser, and verifying a browser deployment cover different behaviours.
+
+Now reproduce the default day's chart from the app functions. The shaded region is the band between the two fitted quantiles. As in Chapter 12, the vertical axis uses GW.
 
 ```python hide
 day = pd.Timestamp("2020-04-08"); s_utc, e_utc = la.day_window_utc(day)
@@ -374,9 +508,22 @@ inside = ((sel["y"] >= lo_.loc[sel.index]) & (sel["y"] <= hi_.loc[sel.index])).m
 print(f"that day: MAE ours {np.abs(sel['y'] - md_.loc[sel.index]).mean():.0f} MW, operator {np.abs(sel['y'] - sel['op']).mean():.0f} MW, hours inside the band {inside:.0%}")
 ```
 
-We did not trust ourselves on this one, so the app was run for real in two ways. `streamlit.testing.v1.AppTest` runs the script without a browser, as above: no exceptions at the first run, one table, two numeric inputs, and when the cost of being short rises from 60 to 100 EUR the quantile to order becomes 0.83, as 100/(100+20) says. The same file was also started with `uv run streamlit run apps/load_app.py --server.headless true --server.port 8599`, answered over HTTP, and was stopped afterwards. That last command is the one to put in your README. For 8 April 2020 the app shows what chapter 12 found: the operator's MAE is 214 MW, ours 561 MW, and 79% of the hours fall inside our 90% band.
+On 8 April 2020 the actual curve often sits below the model median. Use the printed summary to see whether that matters for the buying decision.
 
-**Deploying.** Streamlit Community Cloud runs an app from a GitHub repository. You give it the repository, the branch and the path of the file, plus a `requirements.txt`. Apps may be put to sleep when nobody uses them, so the first visitor can wait. The block below is shown and not run, because it needs your account. There is a catch that the code above does not show: the app loads `eu_load` through the course tools, and that data is not redistributable. In your own repository, either fetch the file from the source when the app starts and cache it, or commit a small extract after checking the licence. Do not commit a file whose terms you have not read.
+| Default-day result | Value |
+|---|---:|
+| Operator MAE (MW) | 214 |
+| Model median MAE (MW) | 561 |
+| Hours inside model band | 79% |
+
+Compare the operator and median using the MAE column of the app's table. The inside-band column describes only our model's nominal 90% band. A single day is a demonstration of the failure mode. The backtest measures how frequent it was.
+
+### Hand off a repository someone can run
+
+A **README** is the starting document for a repository. Give it a decision, a reproducible run command, data retrieval, test instructions, measured results and known failures. For the course checkout, the local app entry point is `uv run streamlit run apps/load_app.py`. The earlier standalone directory sketch uses `app/streamlit_app.py` as an example path.
+
+::: details Going deeper
+**Deployment** means putting the app on a host that others can access. Streamlit Community Cloud needs a GitHub repository, branch, entry point and dependencies. If the host puts idle apps to sleep, expect the first load to take longer. This sample dependency listing and hosting walkthrough are shown without execution because they need an account and a repository ready for deployment.
 
 ```bash norun
 # requirements.txt for the deployed app (one line per package, versions you tested with)
@@ -391,6 +538,11 @@ pyarrow
 # On Streamlit Community Cloud: sign in with GitHub, "Create app", pick the repository,
 # branch main and the file apps/load_app.py, then Deploy. Not run here: it needs your account.
 ```
+
+Pin the versions you tested. The example relies on the course's `coursekit` loader. Include a supported retrieval path and check the licence before distributing any extract. Verify which folders and credentials the host can access.
+:::
+
+Read this standalone README sketch as prose. It is shown without execution because it documents an example repository layout.
 
 ```markdown norun
 # Day-ahead electricity load for Spain: a model that loses to the operator, and what is still worth doing
@@ -409,24 +561,36 @@ ENTSO-E load via Open Power System Data (2020-10-06 release) and ERA5 weather vi
 Not redistributed: `data/README.md` says how to fetch them.
 
 ## Method
-Gradient boosting on the ratio of load to its 7-day level, lags that exist at midnight, expanding-window
+Gradient boosting on the ratio of load to its 7-day level, target-relative lags, expanding-window
 backtest in six half-year blocks, compared with a weekly naive forecast and with the operator.
 
 ## Results
 MAE, MASE and the day-block 95% interval, in a table. One figure. The cost table with its assumptions.
 
 ## Where it fails
-The 2020 lockdown. The 90% band holds 86% of hours. Observed weather is used as if it were a forecast.
+The 2020 lockdown. The 90% band holds 86% of hours. This retrospective experiment uses observed weather and target-relative lags. Audit both at the intended issue time.
 
 ## Next
 Archived weather forecasts, regional holidays, conformal calibration of the band.
 ```
 
+A new reader should be able to identify the benchmark, fetch the data and run the tests before looking at the notebook. In your own README, also include the actual test hours, the distinction between daily and hourly weighting, and the issue-time caveats.
+
 ## Exercises
 
-Four exercises, each taken from the repository you have just built. The first extracts a function from the app, the second writes the planted-leak test in general form, the third gives a metric its interval, the fourth is a data contract.
+Import the model as functions and compare like-for-like forecasts after a refactor.
+Plant a timing mistake to check that the test detects it.
+Keep paired days together when estimating uncertainty.
+Give the app a run command, a data contract and a candid account of its limits.
 
-**Exercise 13.1.** `main` computed the UTC window of a local day inline. Write it as a function that a test can call, including the days with 23 and 25 hours.
+| If you need to check | Use |
+|---|---|
+| A local date near a clock change | Convert both local midnights to UTC |
+| Forecast inputs after issue | Overwrite future cells and compare the whole prediction window |
+| A metric with dependent hours | Paired resampling of complete dates |
+| A broken input file | Timestamp, range and gap checks before fitting |
+
+**Exercise 13.1.** Implement a reusable version of the app’s local-day conversion with a configurable time zone. Include the lower endpoint and exclude the upper endpoint. Account for clock changes by converting each midnight separately.
 
 ```python exercise=13.1
 def day_window_utc(day, tz="Europe/Madrid"):
@@ -454,7 +618,7 @@ def day_window_utc(day, tz="Europe/Madrid"):
     return to_utc(t0), to_utc(t0 + pd.Timedelta(days=1))
 ```
 
-**Exercise 13.2.** Write the planted-leak test in general form: a function that says whether a feature builder looks into the future.
+**Exercise 13.2.** Given a feature function for an indexed series, return whether its output changes anywhere in the forecast window after replacing all source values at or after the issue position. Keep the original series available for the comparison.
 
 ```python exercise=13.2
 def leaks(feature_fn, y, t, horizon=24):
@@ -483,7 +647,7 @@ def leaks(feature_fn, y, t, horizon=24):
     return bool(not np.allclose(a.to_numpy(), b.to_numpy(), equal_nan=True))
 ```
 
-**Exercise 13.3.** Write the ratio of two mean absolute errors with a block-bootstrap interval, the calculation behind the "1.85 (1.78 to 1.93)" above.
+**Exercise 13.3.** Return the ratio of two MAEs over the same hours and a percentile interval. Keep the block draws paired and use the sums of absolute errors within each block.
 
 ```python exercise=13.3
 def mae_ratio_ci(err_a, err_b, blocks, n_boot=2000, seed=0):
@@ -521,7 +685,7 @@ def mae_ratio_ci(err_a, err_b, blocks, n_boot=2000, seed=0):
     return float(a.mean() / b.mean()), float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))
 ```
 
-**Exercise 13.4.** Write a data contract for the load file: return the list of problems found.
+**Exercise 13.4.** Return one message per type of contract violation found in the supplied rows. Allow short runs of missing load as specified, and check duplicate timestamps separately from their order.
 
 ```python exercise=13.4
 def validate_load(df, max_mw=60000, max_gap_hours=12):
@@ -568,36 +732,54 @@ def validate_load(df, max_mw=60000, max_gap_hours=12):
 
 ## What a company would ask
 
-**"Can you put this where the team can use it?"** A good answer delivers a link, one command to run it locally, the README, and a list of what the app does not do. It names who maintains the data feed and what happens when the file changes format. It does not promise that the forecast is better than the one they already use.
+**Can the team run this?** Deliver the run command, README, tests and a link once it has been deployed. Specify who owns the feed, how to check its format and how operators should respond to a violated data contract.
 
-**"How do we know it is not leaking the future?"** Show the test: corrupt everything after midnight and show that the features do not move, plus the list of features with the time at which each becomes available. Then say which one is not safe (observed weather) and what it costs to fix.
+**How do we know the model can make a forecast at the deadline?** Deliver a feature availability table with actual release times, a planted-fault result at the real cutoff and a plan for getting archived weather forecasts. Include interpolation and monthly boundary behaviour in the scenarios you test.
 
-**"Can you present it to the board on Friday?"** Three minutes, one slide, one sentence of result, one number with its interval, one risk, one decision. The structure is below.
+**Can you brief the board?** Start with the purchase decision. Show a benchmark, an error interval, the cost assumptions and the observed change in the retrospective bill. Give the next operational decision and its main risk.
 
 ## Interview
 
-**What does a test for data leakage look like?**
+**What does a leakage test look like?**
 
 ::: details Answer
-Change the future and see whether the past moves. Take a feature builder, overwrite every value from time $t$ onwards with an absurd number, rebuild, and compare the features of the rows you will forecast against the original. If any differ, they used information from $t$ or later. Pair it with a test that a deliberately leaky feature does trip it, otherwise the test might be checking nothing.
+Fix the issue time and the forecast window. Change the unavailable observations and compare the feature rows for each hour you intend to forecast. Plant a deliberate look-ahead and check that this same test finds it. Repeat for the data sources and boundary cases the product uses.
 :::
 
-**Why do you report the interval of the MAE by resampling days instead of hours?**
+**Why keep entire dates when resampling errors?**
 
 ::: details Answer
-Hours inside a day are strongly correlated: here the lag-1 autocorrelation of the hourly forecast errors is 0.87. Resampling hours as if independent would claim far more information than 24,096 correlated hours hold, and the interval would be too narrow. Whole days are closer to independent, so resampling them keeps the dependence inside the blocks.
+Neighbouring hours can miss together. Drawing hours independently loses that dependence. Drawing common dates for both models preserves the within-date pattern and the comparison on the same hours.
 :::
 
-**You have to deploy a model to a team with no data engineers. What do you hand over?**
+**What would you hand to a team with no data engineers?**
 
 ::: details Answer
-A repository that installs with one command and runs with another, tests that pass, a README with the decision and the limits, a data contract that fails loudly, a log, and a note saying who updates the data and how often. Plus a way of knowing it has stopped working: a weekly error against a simple benchmark, with a threshold.
+A repository with install and run commands, verified data retrieval, tests, contract checks and an explanation of the app's decision and limits. Give the feed an owner and include a monitoring threshold and fallback for when performance slips.
 :::
 
 ## Take it further
 
-Write the one-sentence result and the three-minute talk for this project, then score it with the rubric on [the career page](career.html), out of 100, and publish only from 70. A result sentence has the form: *on this data, over this period, my model does this, compared with this simple rule, which is worth this much under these assumptions.* For this project: over 2018 to September 2020, our model's MAE is 538 MW (95% interval 515 to 561) against the operator's 291 MW, and buying the operator's forecast plus a margin from its own errors cut the cost of errors by 18% under an assumed 60/20 EUR price. The talk has five parts: the decision (30 seconds), the data and the validation (60), the result and its interval (45), where it fails (30), what you would do next (15).
+Write the portfolio headline and a three-minute talk. Use the rubric on [the career page](career.html) and publish only after scoring at least 70 out of 100.
 
-- Wilson et al. (2017), "Good enough practices in scientific computing", *PLOS Computational Biology*.
+For the headline, name the purchase decision and the operator adjustment supported by the historical results. Put test dates, metrics and penalties next to it in a small results table.
+
+| Evidence to give the audience | Value |
+|---|---|
+| Historical evaluation | January 2018 to September 2020 |
+| Mean model MAE | 538 MW, day-block 95% interval 515–561 MW |
+| Operator MAE | 291 MW |
+| Reduction in retrospective error cost from adding the past-error margin to the operator forecast | 18% |
+| Assumed unit penalties for the bill | 60 EUR/MWh short, 20 EUR/MWh long |
+
+| Three-minute talk | Seconds |
+|---|---:|
+| Decision | 30 |
+| Data and validation | 60 |
+| Result and uncertainty | 45 |
+| Failure mode | 30 |
+| Next step | 15 |
+
+- Wilson et al. (2017), “Good enough practices in scientific computing”, *PLOS Computational Biology*.
 - The pytest documentation, docs.pytest.org.
 - The Streamlit documentation on app testing, docs.streamlit.io.
