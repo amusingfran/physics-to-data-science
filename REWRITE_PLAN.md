@@ -359,7 +359,7 @@ Each path gives the dependency order with the typical error in parentheses. Star
 | chapters/20-value-at-risk.md | “monotone, translation invariant, positively homogeneous and subadditive” lists four properties without showing their implications for losses. | full | Planned |
 | chapters/21-factors.md | “Alpha is what is left” leaves the intercept and daily residual easy to confuse. | full | Planned |
 | chapters/22-honest-backtest.md | “A significant p-value says the timing is not luck.” The inference depends on the chosen shifts and search family. | full | Planned |
-| chapters/23-black-scholes.md | “Put $x = \ln S$” conflicts with the strike-scaled payoff and code, which require $x=\ln(S/K)$. | full | Planned |
+| chapters/23-black-scholes.md | “Put $x = \ln S$” conflicts with the strike-scaled payoff and code, which require $x=\ln(S/K)$. | full | Edited · pending final QA |
 
 ## Teaching plans
 
