@@ -8,13 +8,30 @@ data: [pv_monterrey, weather_monterrey]
 summary: Turn nineteen years of simulated solar output into kilowatt-hours per kilowatt-peak, a P50 and a P90 you can defend, and an honest statement of what so few yearly totals can and cannot tell you.
 ---
 
+
 ## The problem
 
-A small food factory in Monterrey wants to put solar panels on its roof and has asked a bank for a loan. The bank does not want to hear "about 1,600 kWh per kilowatt". It wants two numbers: the energy you expect in a normal year (P50) and the energy you can count on in nine years out of ten (P90), because the loan payments do not shrink when the year is cloudy.
+A food factory in Monterrey is considering rooftop solar and needs to decide how much it can borrow. Loan payments continue in cloudy years. The lender wants a typical year and a low-yield year for its planning. The factory also wants to know whether tomorrow's production is predictable and how long the investment would take to recover.
 
-You have no meter on the roof yet. You have a nineteen-year simulation of a 1 kWp array at that location, and seven years of hourly weather. This chapter turns that into units a finance person can use, gives P50 and P90 with an honest error bar, asks whether a normal curve is acceptable for nineteen yearly totals (it is not testable in any strong sense), builds a small next-day model, and ends with a payback calculation whose assumptions are on the page.
+Start with energy generated per unit of installed capacity. That ratio lets you compare roofs of different sizes. Estimating the bill saving takes another step because the value of a unit of electricity can depend on when the factory uses it. By the end you can
+
+- compute specific yield and performance ratio from hourly values,
+- estimate a low annual yield and show how uncertain it is,
+- compare next-day forecasts using only information available when they are issued,
+- calculate payback and discounted value under stated price and cost assumptions.
+
+Review [least squares](03-least-squares-nist.html), [power and refitted tests](04-goodness-of-fit-1.html), and [time-based forecast evaluation](12-forecasting-load.html).
 
 ## The data
+
+Both files have one row per hour. PVGIS simulates a 1 kWp array. **kWp**, or kilowatt-peak, measures rated power under reference sunlight of 1 kW/m² and cell temperature of 25 °C. Open-Meteo supplies hourly weather. Both use ERA5 **reanalysis**, a reconstruction of past weather that combines measurements with an atmospheric model.
+
+| Table | Time stamp in UTC | What to inspect |
+|---|---|---|
+| `pv` | Middle of the hour | Simulated power in W, sunlight on the tilted array in W/m², air temperature and wind |
+| `wx` | End of the hour for the accumulated radiation interval | Horizontal sunlight and weather near the same site |
+
+Read both tables. The `.dt` accessor exposes calendar quantities on a pandas time column. Use it to inspect the minute of the PV timestamp and count hours per year.
 
 ```python
 import numpy as np, pandas as pd
@@ -31,9 +48,15 @@ print("hours with zero power:", round(100 * (pv.power_w == 0).mean(), 1), "%")
 print(wx.shape, wx.ts.min(), "to", wx.ts.max(), "| missing:", int(wx.isna().sum().sum()))
 ```
 
+The PV simulation covers 2005–2023, while the weather file covers 2019–2025. The hourly counts include leap days. Half the PV hours have zero power, consistent with nighttime. These are simulations and weather estimates. An inverter or radiation sensor at the site would provide an independent observation.
+
 ## Watts, kilowatt-hours and kWh per kWp
 
-Power is a rate, energy is power times time. A row in this table is the mean power over one hour, so dividing by 1000 gives kWh in that hour directly. The array is 1 kWp, the power it delivers at 1000 W/m$^2$ and 25 degC cells. Everything is then "per kWp", and a 5 MWp plant is 5000 times the numbers. The yearly total in kWh/kWp is the specific yield. Dividing it by the 8766 hours of a year gives the capacity factor, the number to compare with a gas plant.
+How much energy does one row represent? In exercise 16.1 an hour averaging 1,000 W on a 2 kWp system contributes $(1000/1000)\times1/2=0.5$ kWh/kWp. Two such hours contribute 1 kWh/kWp.
+
+For each interval, the **specific yield** is $Y=(P/1000)\Delta t/S$, where $P$ is average power in W, $\Delta t$ is interval length in hours, and $S$ is rated power in kWp. Sum these row values for the year. To scale a suitable per-kWp model to the same design at 5 MWp, multiply by 5,000. **Capacity factor** divides energy by the amount that continuous rated power would deliver over the same period.
+
+Convert power to energy first. Group annual totals by UTC year. Make a separate local timestamp by subtracting six hours, a fixed standard-time clock with no daylight saving. The monthly summary here groups by local month within UTC year. Daily forecasting below uses local dates throughout.
 
 ```python
 pv["kwh"] = pv.power_w / 1000            # one-hour mean power in kW times 1 h
@@ -46,7 +69,9 @@ mon = pv.groupby(["year", pv.local.dt.month]).kwh.sum().unstack()
 print("monthly mean kWh/kWp:", mon.mean().round(0).astype(int).to_dict())
 ```
 
-Half the hours are exactly zero, as you would expect. Timestamps are UTC, so the figure shifts them by six hours to Monterrey standard time. The series carries no daylight saving, and neither does this clock.
+The mean annual yield is 1,643 kWh/kWp. Dividing by the approximate average hours in a year gives a capacity factor of 0.187, or 18.7% of continuous rated output. This puts time-averaged use of rated capacity on a common scale across plant types.
+
+Plot the power by local time for several months and the spread of monthly totals across years. The vertical bars span the 5th to 95th percentiles of each month's totals.
 
 ```python hide
 prof = pv.groupby([pv.local.dt.month, pv.local.dt.hour]).power_w.mean().unstack(0)
@@ -63,13 +88,33 @@ ax[1].set_title("Monthly energy is nearly flat across the year"); ax[1].set_ylim
 plt.show()
 ```
 
-The yearly total moves by about 3% (the extremes are 1527 in 2015 and 1775 in 2011), while single months move by far more: the spread bars show it. A month is a worse unit than a year for a bank.
+March has the tallest average daytime hump in the plot. Monthly totals have substantial year-to-year ranges even though their typical values are similar across months. Annual yields range from 1,527 kWh/kWp in 2015 to 1,775 in 2011. Use annual totals for annual loan scenarios, and keep monthly totals for seasonal cash planning.
 
-## Performance ratio and the temperature loss
+**Quick check.** Would the same watts-to-energy calculation work for data recorded every half hour?
 
-The performance ratio is energy delivered divided by the energy a perfect 1 kWp would give at the same light, $\mathrm{PR} = E / (H / 1\,\mathrm{kW/m^2})$, with $H$ the in-plane irradiation. It removes the sun and leaves the plant. Here it is 0.76, between 0.753 and 0.764 in every year. Note what this number is: PVGIS already applied a flat 14% system loss, so the best PR it could return is 0.86. The remaining gap is temperature, and a small low-light penalty that I did not separate.
+::: details Answer
+Include the half-hour duration. Dividing watts by 1,000 converts to kW. Multiplying by the duration converts kW to kWh.
+:::
 
-To measure the temperature part, regress power per unit irradiance on the cell temperature, using hours above 600 W/m$^2$ to stay clear of the low-light region. The cell temperature is not in the table. I rebuilt it from air temperature, irradiance and wind with the Faiman model, whose coefficients (26.9 and 6.2) I took from the literature and did not fit. A different module model moves the answer.
+## Performance, temperature and the weather inputs
+
+### Performance ratio and the temperature loss
+
+How much of the reference output does the simulated plant deliver at the sunlight it receives? **Irradiance** is incoming power per area. **Irradiation** integrates that rate over time. Use irradiation on the tilted panel plane for the **performance ratio**, which compares specific yield with equivalent hours of reference sunlight.
+
+$$
+\mathrm{PR}=\frac{E/S}{H/I_{\mathrm{ref}}}.
+$$
+
+Here $E$ is delivered energy, $S$ is rated capacity, $H$ is panel-plane irradiation in kWh/m², and $I_{\mathrm{ref}}=1$ kW/m². For $E=3$ kWh, $S=2$ kWp and $H=2$ kWh/m², specific yield is $3/2$ and reference sunlight gives $2/1$ equivalent hours. The ratio is $0.75$.
+
+To isolate the modelled effect of temperature, look at power divided by irradiance during bright hours. The **cell temperature** is estimated from air temperature, sunlight and wind. Use a regression, a fitted relationship with multiple inputs, to compare temperatures while holding irradiance fixed.
+
+::: details Going deeper
+The Faiman model estimates temperature as air temperature plus irradiance divided by $26.9+6.2u$, where $u$ is wind speed in m/s. These coefficients are assumed. An alternative module or mounting design can change the result. The regression uses a constant, estimated cell temperature and irradiance as its design matrix columns. It computes the coefficient standard errors from the ordinary least-squares covariance formula in [Chapter 3](03-least-squares-nist.html). Those standard errors describe scatter under the regression assumptions.
+:::
+
+Compute the ratio by year, fit on rows above 600 W/m², and divide the temperature coefficient by the fitted ratio at 25 °C and 800 W/m². This expresses the slope as a percentage of the reference ratio. The last calculation compares total output with modelled output if the cells were held at the reference temperature.
 
 ```python
 H = pv.groupby("year").irradiance.sum() / 1000          # kWh/m2 on the tilted plane
@@ -90,6 +135,12 @@ loss = 1 - pv.power_w.sum() / (pv.power_w / (1 + rel * (pv.tcell - 25))).sum()
 print(f"energy-weighted cell temperature {w_t:.1f} degC; yield lost against cells held at 25 degC: {100 * loss:.1f} %")
 ```
 
+The mean performance ratio is 0.76, ranging from 0.753 to 0.764 in the annual printout. PVGIS already includes a flat 14% system loss, so the corresponding loss-only reference is 0.86. Temperature and a low-light penalty contribute to the remaining gap.
+
+The regression estimates a decrease of 0.447% per degree, comparable to about 0.4% per degree on typical silicon-module datasheets. The printed standard error of 0.0003% per degree comes from fitting simulated responses. Field uncertainty also includes weather and module assumptions. The energy-weighted cell temperature is 41.3 °C, and the estimate of heat-related yield loss is 7.5% relative to cells held at the reference temperature.
+
+Group bright hours into temperature intervals and compare their mean power-to-irradiance ratio with the line evaluated at mean irradiance.
+
 ```python hide
 b = b.assign(tb=(b.tcell // 3) * 3 + 1.5)
 g = b.groupby("tb").apply(lambda d: pd.Series({"ratio": (d.power_w / d.irradiance).mean(), "n": len(d)}), include_groups=False)
@@ -103,11 +154,21 @@ ax.set_title("Hot hours convert less light into power"); ax.legend()
 plt.show()
 ```
 
-The loss is 0.447% of the output per degree of cell temperature, in the range of datasheets for silicon modules (a figure of about 0.4% is typical). The standard error prints as 0.0003 % because the series is itself a model output with no noise: the regression is recovering PVGIS's own formula, not discovering physics. Cells average 41.3 degC when weighted by energy, so against cells held at 25 degC the plant loses 7.5% of its yield to heat.
+The downward slope shows how simulated hot cells convert less power per unit of sunlight. The grouped means can also reflect changes in irradiance across temperature bins.
 
-## Reanalysis against reanalysis
+**Quick check.** A colleague divides the yield by horizontal irradiation. Is that the performance ratio above?
 
-The task list asks for a comparison of reanalysis radiation with satellite radiation. That is not possible here. PVGIS has no satellite database for Mexico in this service, so the only choice was PVGIS-ERA5, and the weather file is ERA5 as well. Both come from the same atmospheric model. Their agreement tells you the pipelines are consistent, not that either is right. What does the comparison show, for the five overlapping years?
+::: details Answer
+Use irradiation on the tilted plane. The horizontal denominator also folds the geometry of the array into the ratio.
+:::
+
+### Reanalysis against reanalysis
+
+What does agreement between two sources establish? PVGIS has no satellite-based series for Mexico in this service. Both files use ERA5, so this comparison checks clocks and processing. Independent validation requires a different measurement source.
+
+Match the middle-of-hour stamp to the end-of-hour stamp before joining. A PV stamp of 12:30 and a weather stamp of 13:00 describe 12:00–13:00 UTC. For local days, subtract six hours and move the end stamp back into its covered hour. For example, an interval ending at 06:00 UTC belongs to the previous local day.
+
+Try a shift in either direction and compare correlations, which measure linear co-movement. Sum each source by year and by local day. Compare paired air temperatures too.
 
 ```python
 key = pv.set_index(pv.ts + pd.Timedelta(minutes=30))        # hour ending, like Open-Meteo
@@ -124,21 +185,28 @@ dt = m.temperature_2m - m.temp_c
 print(f"temperature, Open-Meteo minus PVGIS: mean {dt.mean():.2f}, sd {dt.std():.2f} degC")
 ```
 
-The hourly correlation is 0.953 when the PVGIS stamp (:30) is moved to the end of the hour, as Open-Meteo labels it, and falls to 0.936 or 0.865 with a shift of one hour either way. So the clocks are understood. The in-plane irradiation is 12 to 15% above the horizontal one, which is what a 25 degree tilt towards the south should give. Temperatures differ by 1.9 degC on average with a spread of 1.9 degC, a gap I did not chase.
+| Check | Result |
+|---|---|
+| Hourly, −1 h test shift | 0.865 correlation |
+| Hourly, aligned | 0.953 correlation |
+| Hourly, +1 h test shift | 0.936 correlation |
+| Daily sums, 1,826 days | 0.748 correlation |
+| Tilted versus horizontal annual irradiation | About 12–15% higher on the tilted plane |
+| Open-Meteo minus PVGIS temperature | Mean 1.90 °C, standard deviation 1.89 °C |
 
-The surprise is the daily sums. Over 1826 days the correlation between the two sources is only 0.748, against 0.953 by the hour. The hourly figure is mostly the shared day and night cycle, which any two models reproduce. What a bank cares about is whether a given day was cloudy, and the two ERA5 products often disagree on that: on 7 March 2021 (UTC day), for example, PVGIS gives 3838 Wh/m$^2$ in the plane and Open-Meteo 2132 on the horizontal.
+The aligned hours agree most closely. A south-facing 25° tilt is consistent with the larger panel-plane total. Shared day and night cycles raise the hourly correlation even when cloud estimates disagree at daily scale. For the UTC day of 7 March 2021, the original comparison recorded 3,838 Wh/m² on the panel plane and 2,132 Wh/m² on the horizontal. The source and geometry both differ.
 
-To validate on site you need a pyranometer (or the inverter log, as a poor man's version) for at least one full year, ideally in the plane of the array. Compare monthly sums with this model, correct the model by the ratio, and keep the leftover scatter as an uncertainty. This is called measure-correlate-predict. One year of measurements cannot tell you the year-to-year spread, which is why the nineteen reanalysis years are still needed.
+A **pyranometer** measures incoming radiation. Use one on the panel plane for at least a full year, or use inverter energy logs as a proxy with plant losses included. **Measure–correlate–predict** uses overlapping site measurements to adjust the long weather history. For example, compare monthly totals, apply the observed-to-model ratio, and keep the residual scatter as an uncertainty. The short site record anchors the level. The longer record still supplies the variation between years.
 
-## One year, nineteen years, and the P90
+## Annual yield and the P90
 
-Yearly totals are what the loan depends on. The mean is 1643 kWh/kWp and the standard deviation 52.6 (3.2%). The P50 is the median, 1646, essentially the mean. The P90 is the level exceeded in 90% of years, so it is the 10th percentile. With a normal curve it is $\mu - 1.2816\,\sigma$, which gives 1576, 4.1% under the mean. The empirical 10th percentile of the 19 values is 1590.
+### One year, nineteen years, and the P90
 
-Two uncertainties hide in those lines. The mean has a 95% half-width of 25 kWh/kWp. The standard deviation, estimated from 19 values, has a 95% interval of 39.7 to 77.8, almost a factor of two wide. A bootstrap of the P90 gives 1551 to 1607 at 90% confidence. The P90 is known to about plus or minus 28, which is half the standard deviation. There is no trend in the series: 0.66 plus or minus 2.26 kWh/kWp per year, p = 0.77.
+Which side of the distribution matters to the lender? Imagine ten equally likely years ordered from lowest to highest yield, with the first three at 1,500, 1,550 and 1,600 kWh/kWp. A threshold between the lowest two is exceeded in nine of the ten years. The **P90** is the yield exceeded with probability 90%, so it is the lower 10th percentile. The **P50** is exceeded in half of years, so it is the median.
 
-::: note Physics bridge
-Estimating a variance from 19 samples is like estimating a temperature from the fluctuations of 19 atoms. The relative error of $s$ is about $1/\sqrt{2(n-1)}$, here 17%. A tail percentile is worse, because it multiplies that error by 1.28.
-:::
+Estimate the lower percentile from the sorted observations (**empirical percentile**) or from a fitted probability curve. For a normal curve the P90 estimate is $\hat\mu-z_{0.90}s$. Here $\hat\mu$ is the sample mean, $s$ is the sample standard deviation, and $z_{0.90}=1.2816$ is the standard normal's 90th percentile. With mean 1,600 and spread 50, subtracting $1.2816\times50$ gives about 1,536 kWh/kWp.
+
+Compute both estimates. `ddof=1` divides the variance by $n-1$ for $n$ annual totals. `isf` returns the value with the requested probability above it. To see how much the fitted P90 changes with the sample, draw rows of years with replacement and recompute the P90 on each row. This [percentile bootstrap](02-probability-by-simulation.html) treats years as interchangeable repeats.
 
 ```python
 x = annual.to_numpy(); n = len(x)
@@ -156,11 +224,39 @@ lr = stats.linregress(annual.index, x)
 print(f"trend {lr.slope:.2f} +- {lr.stderr:.2f} kWh/kWp per year, p = {lr.pvalue:.2f}")
 ```
 
-## Is a normal curve acceptable for 19 numbers?
+| Annual quantity | Result (kWh/kWp unless noted) |
+|---|---:|
+| Mean and sample median | 1,643 and 1,646 |
+| Standard deviation | 52.6, or 3.2% of the mean |
+| Normal P90 | 1,576, or 4.1% below the mean |
+| Empirical P90 | 1,590 |
+| Bootstrap 90% interval for normal-theory P90 | 1,551 to 1,607 |
+| Normal-theory 95% interval for the standard deviation | 39.7 to 77.8 |
+| 95% confidence half-width for the mean | 25 |
 
-The P90 above assumed normality. The Shapiro-Wilk test gives p = 0.67. Do not stop there, and do not run `kstest` on the fitted curve either. Estimating the mean and sd from the same 19 numbers makes the data look closer to the curve than they are. The naive KS p-value is 0.95. With the null distribution simulated while refitting on every simulated sample (see [GoF](gof.html)), KS has p = 0.74 and Anderson-Darling (A$^2$ = 0.335) p = 0.48. All tests agree: nothing against normality. The code writes the refit by hand: simulate normal samples of 19, standardise each by its own mean and sd, compute the statistic, and read the tail.
+The P90 interval spans about 56 kWh/kWp, or a half-width of about 28. It describes sampling variation of the estimated level under the analysis assumptions. It leaves out site measurement error and future changes in climate or equipment.
 
-A pass of a test with 19 points means very little. Draw samples of 19 from other shapes, with the same mean and spread, and count how often each test rejects.
+The fitted trend is 0.66 kWh/kWp per year with a standard error of 2.26 in the same units. With $p=0.77$, the data give little evidence of a linear trend and allow slopes in either direction.
+
+::: details Going deeper
+Under independent normal sampling, the relative standard error of $s$ is approximately $1/\sqrt{2(n-1)}$, about 17% for these data. The normal P90 includes this estimate multiplied by the normal cutoff as well as uncertainty in the mean. The printed intervals for the standard deviation and mean use chi-square and Student t references, respectively.
+:::
+
+**Quick check.** Which value is lower, P90 or P99?
+
+::: details Answer
+P99. A lower energy threshold is exceeded more often.
+:::
+
+### Can the normal curve support the decision?
+
+Recall [goodness of fit for a fitted distribution](05-goodness-of-fit-2.html). The KS statistic measures the largest difference between cumulative probabilities in the sample and model. Anderson–Darling gives more weight to the tails. Shapiro–Wilk measures how well ordered observations align with the pattern expected under normal sampling. Their p-values describe extremeness under the reference model, with small values raising evidence of misfit.
+
+With only 19 annual totals, refit the simulated samples just as you fit the observed values. For the KS and Anderson–Darling checks, standardise each row by its own mean and standard deviation, then sort it. The observed row uses the same procedure. `x[None, :]` makes the annual series a one-row array.
+
+::: details Going deeper
+The test functions operate on all simulated rows at once. Their normal CDF values are computed at each sorted observation. KS compares them with both sides of each empirical jump. Anderson–Darling pairs the low-tail probabilities with reversed high-tail probabilities and uses logs to emphasise extreme ranks.
+:::
 
 ```python
 def a2(zs):                           # Anderson-Darling A2 for sorted standardised values, rows
@@ -185,6 +281,17 @@ crit_a, crit_k = np.quantile(a2(sims), .95), np.quantile(ks(sims), .95)
 print(f"95% critical values at n = {n}: A2 {crit_a:.2f}, KS {crit_k:.3f}")
 ```
 
+| Test | Statistic | p-value |
+|---|---:|---:|
+| Shapiro–Wilk | See test definition | 0.67 |
+| KS with naive fixed-curve reference | 0.113 | 0.95 |
+| KS with refit | 0.113 | 0.74 |
+| Anderson–Darling with refit | 0.335 | 0.48 |
+
+The naive KS reference gives the fitted sample an advantage because it leaves the reference curve fixed. With refitting, the simulated 95th-percentile cutoffs are 0.196 for KS and 0.72 for Anderson–Darling. The observed statistics do not reach those cutoffs. To judge what that tells you, ask how often these tests can detect departures you care about.
+
+**Power** is the rejection probability for a specified alternative. Simulate samples of the observed length from several shapes, fit and test each, and count rejections. Standardising within rows makes the simulated tests about shape. The gamma and lognormal are right-skewed, with longer upper tails. The Student t example is symmetric with heavier tails, and the uniform has bounded support and constant density. Also compute the P90 of selected shapes at the same mean and spread as the observed totals.
+
 ```python
 def power(draw, B=6000, seed=2):
     s = np.random.default_rng(seed)
@@ -208,6 +315,10 @@ print("P90 position in standard deviations from the mean:", {k: round(v, 3) for 
 print("P90 with our mean and sd under each:", {k: round(mu + v * sd) for k, v in q10.items()})
 ```
 
+Read the normal row as the simulated false rejection rate, close to 5%. For the gamma with skewness 1, Shapiro–Wilk and Anderson–Darling flag only about a quarter of samples. Shapiro–Wilk flags about half of the lognormal samples, even though this alternative has skewness near 1.75. Skewness measures distribution asymmetry on a standardised scale.
+
+Plot the ordered observed values against normal quantiles in a **QQ plot** and compare test rejection rates. The shaded band covers the middle 95% of simulated values at each separate rank. It is a pointwise reference.
+
 ```python hide
 fig, ax = plt.subplots(1, 2, figsize=(10, 4))
 zz = np.sort((x - mu) / sd); th = stats.norm.ppf((np.arange(1, n + 1) - .5) / n)
@@ -228,11 +339,29 @@ ax[1].set_title("With 19 points, a wrong shape usually passes"); ax[1].legend()
 plt.show()
 ```
 
-Even a lognormal with a skewness near 1.75 is caught only about half the time, a gamma with skewness 1 about a quarter of the time. This is the low power of a small sample: not rejected is not correct. The useful question is whether the choice changes the decision. Under the three shapes the P90 comes out at 1576 (normal), 1584 (gamma) and 1591 (lognormal): a difference of under 1%, far smaller than the 28 kWh/kWp bootstrap uncertainty. So for P90 the normal assumption is acceptable, not because we proved it, but because the alternatives do not matter. For P99 the same exercise would give a wider spread and you should repeat it.
+The observed values sit inside the displayed band, and the power bars explain why that can happen under a wrong shape too.
+
+| Shape at the observed mean and spread | Lower-tail position in standard deviations | P90 (kWh/kWp) |
+|---|---:|---:|
+| Normal | −1.282 | 1,576 |
+| Gamma | −1.128 | 1,584 |
+| Lognormal | −1.004 | 1,591 |
+
+The range across these shapes is under 1% of the estimated yield, smaller than the bootstrap half-width. That comparison supports the normal curve as a working choice for this P90 among the tested shapes. A more extreme P99 requires a separate sensitivity check because the models can diverge farther in the tail.
 
 ## A next-day model, and why the weather forecast is the whole game
 
-A grid operator or a plant with storage needs tomorrow's energy. Let $k_d = E_d / E^{\mathrm{clear}}_d$ be the day's energy divided by a clear-day envelope, here the 90th percentile of that calendar day over 2005-2020 (smoothed). Fit on 2005-2020 and test on 2021-2023, 1095 days. Mean daily energy in the test is 4.58 kWh/kWp with an sd of 1.05.
+If tomorrow is usually sunnier than today because of season, how much can today's weather help? First account for the seasonal pattern. **Climatology** forecasts the historical mean for that calendar day. **Persistence** forecasts yesterday's energy. For the model, also estimate a clear-day envelope from past upper-percentile energy and divide by it to compare days across seasons.
+
+Suppose yesterday produced 3 kWh/kWp with envelope 5. Its normalised yield is $3/5=0.6$. If you predicted a normalised yield of 0.6 for tomorrow with envelope 4, the energy forecast would be $0.6\times4=2.4$ kWh/kWp.
+
+Write $k_d=E_d/E_d^{\mathrm{clear}}$, with daily energy $E_d$ and envelope $E_d^{\mathrm{clear}}$. The envelope is the smoothed historical 90th percentile for that day of year. Fit a least-squares line for $k_d$ using yesterday's $k_1$ and the mean $k_7$ of the previous seven days. Multiply by tomorrow's envelope to recover the forecast in energy units.
+
+::: details Going deeper
+Estimate the day-of-year curves from training years only. The original comparison clips day 366 to 365. This combines two December dates in leap years and shifts the matching dates after February. It also keeps partial days at the file edges. It pads each curve with days from the other end before averaging neighbouring values, so the smoothing window wraps at New Year.
+:::
+
+Aggregate by local date and build the lagged inputs. `shift(1)` moves past values to the row you are predicting. Train on 2005–2020 and evaluate on 2021–2023 with **mean absolute error** (MAE), the mean magnitude of the per-day misses. As a separate retrospective experiment, estimate error if you could use the future day's reanalysis irradiation. This uses a later training cutoff and should be read against its own climatology baseline.
 
 ```python
 pv["day"] = pv.local.dt.normalize()
@@ -269,13 +398,75 @@ print("if tomorrow's horizontal radiation were known: MAE", round(np.abs(ob.e - 
       "against climatology", round(np.abs(ob.e - ob.clim).mean(), 3), "on", len(ob), "days (2022-2023)")
 ```
 
-Mean absolute error in kWh/kWp per day: climatology (the mean of that calendar day) 0.785, persistence 0.681, and the regression $k = 0.32 + 0.46\,k_1 + 0.16\,k_7$ on yesterday and the last week 0.642. That is 13% and 18% better than climatology. Weather persistence has a modest effect: tomorrow resembles today only a little.
+| Forecast, 1,095 test days | MAE (kWh/kWp per day) | Improvement over climatology |
+|---|---:|---:|
+| Climatology | 0.785 | 0% |
+| Persistence | 0.681 | 13% |
+| Lagged regression | 0.642 | 18% |
 
-The last line asks what a perfect forecast of tomorrow's horizontal radiation would give, using the Open-Meteo values of 2022-2023 as that forecast. The mean absolute error falls to 0.634 against 0.794 for climatology. That is only 20% better, and it is not a limit of the idea: it is the disagreement from the previous section. A real forecast would be an independent product, and its skill would be tested on data it never saw. Reanalysis values are not forecasts: they contain the observations that arrived later, so using them as tomorrow's weather is a leak.
+The daily test yields have mean 4.58 and standard deviation 1.05 kWh/kWp. The fitted relationship is $k=0.32+0.46k_1+0.16k_7$. The previous day's normalised yield gets the larger coefficient.
+
+Using the later Open-Meteo reanalysis gives MAE 0.634 against 0.794 for climatology on the 2022–2023 subset, about a 20% improvement. This retrospective input differs from panel-plane irradiation and cannot establish how a genuine weather forecast would perform. Reanalysis uses later observations. Using those values at forecast time would be **leakage**, the use of information unavailable when the prediction must be made.
+
+### Would a consistent calendar change the comparison?
+
+Repeat the lagged forecast with complete local dates only. This example uses a fixed offset, so each complete date has 24 hourly readings. Map each month and day to the leap year 2000 to keep March aligned across years. Compute the lags on the complete sequence before taking the test period.
+
+```python
+def aligned_check(frame):
+    daily = frame.groupby("day").kwh.agg(["sum", "count"])
+    energy = daily.loc[daily["count"] == 24, "sum"]
+    assert energy.index.to_series().diff().dropna().eq(pd.Timedelta(days=1)).all()
+    key = pd.Series(energy.index.map(lambda d: d.replace(year=2000).dayofyear), index=energy.index)
+    train = energy.index.year <= 2020
+    profile = energy[train].groupby(key[train])
+    def curve(s):
+        values = s.reindex(range(1, 367)).interpolate().to_numpy()
+        wrapped = np.pad(values, 15, mode="wrap")
+        return key.map(pd.Series(np.convolve(wrapped, np.ones(31)/31, "valid"), index=range(1,367)))
+    envelope = curve(profile.quantile(.9))
+    ratio = energy / envelope
+    design = pd.DataFrame({"offset": 1., "lag": ratio.shift(), "week": ratio.shift().rolling(7).mean()})
+    fit = train & design.notna().all(axis=1)
+    weights = np.linalg.lstsq(design[fit], ratio[fit], rcond=None)[0]
+    predictions = pd.DataFrame({"calendar": curve(profile.mean()), "previous": energy.shift(),
+                                "lagged": envelope * (design @ weights)})
+    return (~train).sum(), predictions.sub(energy, axis=0).abs()[~train].mean().round(3)
+print(aligned_check(pv))
+```
+
+There are 1,094 complete test days. The lagged model still gives 0.642 kWh/kWp per day at this precision. Compare the three errors in kWh/kWp per day with the earlier table. Small differences can disappear at the displayed precision. Use the aligned calculation for calendar comparisons.
+
+**Quick check.** Could you issue the retrospective model's prediction tomorrow morning as written?
+
+::: details Answer
+The reanalysis for tomorrow is only available later. For a deployable model, use weather forecasts as they were issued at the decision time and evaluate on later dates.
+:::
 
 ## Payback, with the assumptions written down
 
-A payback calculation is a function of numbers that are not in the data. The code puts every one of them at the top. The assumptions (mine, replace them): installed cost USD 1000 per kWp, each kWh saves USD 0.12, degradation 0.5% per year, operation and maintenance 1% of the cost each year, discount rate 8%, 25 years.
+**Payback** is how long cumulative net savings take to cover the initial installed cost, also called capital expenditure or capex. If the upfront cost is USD 750 and the system saves USD 500 each year, there is USD 250 left after the first year. At the same rate, break-even is $1+250/500=1.5$ years.
+
+**Net present value** (NPV) counts all future net savings in today's dollars, then subtracts the initial cost. At an 8% discount rate a USD 108 payment in one year has present value $108/1.08=100$ dollars. In the model,
+
+$$
+C_t=Y_1(1-d)^{t-1}p-mK,
+\qquad
+\mathrm{NPV}=\sum_{t=1}^{T}\frac{C_t}{(1+r)^t}-K.
+$$
+
+Here $Y_1$ is first-year yield per kWp, $p$ is savings per kWh, $d$ is the annual fractional decline in yield, and $K$ is installed cost per kWp. The annual operations and maintenance cost is $mK$. The discount rate is $r$, and $T$ is the number of years evaluated.
+
+| Scenario input | Assumed value |
+|---|---:|
+| Installed cost | USD 1,000/kWp |
+| Savings rate | USD 0.12/kWh |
+| Annual yield degradation | 0.5% |
+| Annual operations and maintenance | 1% of installed cost |
+| Discount rate | 8% |
+| Horizon | 25 years |
+
+Accumulate the yearly cash flows with `np.cumsum`. In the first year where cumulative savings cover cost, divide the shortfall entering that year by its savings. Payback interpolates within that year. Next change the installed cost and the savings per kWh to see which combinations cross the owner's deadline.
 
 ```python
 def payback(capex, e1, price, degr=0.005, om=0.01, years=25, rate=0.08):
@@ -296,11 +487,36 @@ sens = pd.DataFrame({f"capex {c}": {f"price {p}": round(payback(c, mu, p)[0], 1)
 print(sens.to_string())
 ```
 
-Payback is 5.4 years at the P50 yield and 5.7 years at the P90, with an NPV of USD 914 and USD 832 per kWp. The worst year seen (1527) gives 5.8 and the best 5.0. The weather matters little here. Price and cost matter a lot: the grid of the last table runs from 3.2 to 10.3 years. Tell the owner to spend their time on the tariff and the quote, not on the nineteenth decimal of the irradiance.
+| First-year yield scenario | Payback (years) | NPV (USD/kWp) |
+|---|---:|---:|
+| Normal-model P50 (the mean) | 5.4 | 914.4 |
+| Normal-model P90 | 5.7 | 831.5 |
+| Worst year seen | 5.8 | 771.9 |
+| Best year seen | 5.0 | 1,076.0 |
+
+The P90 row starts a multi-year scenario at the low annual yield and then applies degradation. It gives a conditional payback, with no probability attached to the payback itself.
+
+The tariff and cost grid spans 3.2 to 10.3 years. At the baseline cost, changing the assumed savings rate from USD 0.12 to USD 0.08 per kWh takes payback from 5.4 to 8.4 years. This can change an under-six-year decision even with the same weather assumptions.
+
+**Quick check.** Two projects recover cost in the same year. Can one have a higher NPV?
+
+::: details Answer
+Yes. Savings after payback still contribute to NPV, and the timing of each payment affects its value.
+:::
+
+### Before you practise
+
+Convert each hour to energy and divide by rated power. Use tilted-plane irradiation for PR. Read P90 in the lower tail and report sampling uncertainty. Keep forecasts time-ordered. State cost and tariff assumptions next to payback.
+
+| If the decision is about | Use |
+|---|---|
+| A low annual yield | P90 plus an interval and a shape sensitivity check |
+| Tomorrow's schedule | Held-out forecast error with inputs available at issue time |
+| Recovering cash versus valuing the project | Payback and discounted NPV |
 
 ## Exercises
 
-Exercise 16.1. Write `annual_yield(ts, power_w, kwp=1.0)`: the yearly energy in kWh per kWp, as a pandas Series indexed by calendar year, from hourly mean power in W.
+Exercise 16.1. Write `annual_yield(ts, power_w, kwp=1.0)`: the yearly energy in kWh per kWp, as a pandas Series indexed by calendar year, from hourly mean power in W. Use the calendar year of each supplied timestamp and include every hour in the group.
 
 ```python exercise=16.1
 def annual_yield(ts, power_w, kwp=1.0):
@@ -323,7 +539,7 @@ def annual_yield(ts, power_w, kwp=1.0):
     return s.groupby(s.index.year).sum()
 ```
 
-Exercise 16.2. Write `p_level(totals, p)`: the yield exceeded with probability `p` (so `p = 0.9` is the P90), using a normal curve with the sample sd (ddof 1).
+Exercise 16.2. Write `p_level(totals, p)`: the yield exceeded with probability `p` (so `p = 0.9` is the P90), using a normal curve with the sample standard deviation (\`ddof=1\`). Start by converting exceedance probability to cumulative probability.
 
 ```python exercise=16.2
 def p_level(totals, p):
@@ -388,7 +604,7 @@ def temp_coefficient(tcell, ratio):
     return 100 * slope / (icpt + 25 * slope)
 ```
 
-Exercise 16.5. Write `payback_years(capex, annual_kwh, price, degr=0.005)`: years until cumulative savings cover the capex, with linear interpolation inside the year. Ignore maintenance and discounting. Return `inf` if it never happens in 40 years.
+Exercise 16.5. Write `payback_years(capex, annual_kwh, price, degr=0.005)`: years until cumulative savings cover the capex, with linear interpolation inside the year. For this exercise set maintenance and discounting aside. Compute cumulative savings, then interpolate within the first year that covers the cost. Return `inf` if it never happens in 40 years.
 
 ```python exercise=16.5
 def payback_years(capex, annual_kwh, price, degr=0.005):
@@ -419,7 +635,7 @@ def payback_years(capex, annual_kwh, price, degr=0.005):
 
 ## What a company would ask
 
-**"Give us the P50 and P90 for our 800 kWp roof."** A good answer multiplies the per-kWp numbers by 800, states the data source and the period, adds the losses the simulation does not contain (soiling, inverter and grid downtime, any shading) as explicit percentages, and gives the P90 with its interval. It says the interval comes from 19 years of a model and not from measurements.
+**"Give us the P50 and P90 for our 800 kWp roof."** Scale comparable per-kWp estimates by 800. State the source, period and assumptions about soiling (dirt on panels), shading and inverter or grid downtime. Give a P90 interval based on the 19 simulated years and specify which site losses it leaves outside.
 
 **"Can we trust ERA5 radiation?"** A good answer says that it is a model of the atmosphere, that its error on cloudy days is largest, and that two ERA5-based products disagreed on daily sums here. It proposes a year of on-site data and a correction factor, and says what that factor would change.
 
@@ -433,16 +649,16 @@ def payback_years(capex, annual_kwh, price, degr=0.005):
 P50 is the yield exceeded in half of the years, P90 the yield exceeded in nine years of ten, so it is the 10th percentile of yearly energy. A bank sizes debt on P90 because it must be repaid in the bad years too.
 :::
 
-**A test says the yearly totals are normal, p = 0.7. Is the normal P90 right?**
+**A normality test gives p = 0.7 for yearly totals. What does that tell you about P90?**
 
 ::: details Answer
-No conclusion follows from that p-value. With 19 points a skewed alternative passes the test more than half the time. What can be said is that the plausible alternatives move the P90 by under 1%, so the choice does not matter for P90.
+The p-value gives little evidence against the fitted normal model. With 19 points even a skewed alternative can often pass. Here the tested shapes move the P90 by under 1%, so report the normal P90 with the sensitivity comparison and its uncertainty.
 :::
 
 **Why do you refit the parameters inside the bootstrap when testing for normality?**
 
 ::: details Answer
-The fitted mean and sd were chosen to follow this sample, so the sample looks closer to the curve than a fresh one would. The null distribution must include that effect, and the only way to include it is to fit again on every simulated sample.
+The fitted mean and sd were chosen to follow this sample, so the sample looks closer to the curve than a fresh one would. The null distribution must include that effect, so the parametric bootstrap repeats the fit on every simulated sample.
 :::
 
 ## Take it further
