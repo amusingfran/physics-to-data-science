@@ -10,15 +10,27 @@ summary: Build a credit scoring model you can defend, check that its probabiliti
 
 ## The problem
 
-A bank issues credit cards and has to decide, client by client, who keeps a line open for the next year. Approve too many and the defaults eat the interest. Approve too few and revenue walks away. The credit committee wants three things: a probability of default for each client, an approval rule it can defend to a regulator, and a number in money.
+A Taiwanese card issuer is reviewing existing credit lines. Keeping a line open earns interest and fees when a client pays, but can cost money when a client defaults. Here **default** means the payment failure recorded for the following month. The committee wants to know whose line to renew, how much the rule might earn and how it would detect problems after launch.
 
-This is portfolio project 1. It asks for a model, but most of the work is deciding what to trust. Does the model rank clients well? Are its probabilities true? What do they buy, under assumptions nobody has given you? Does it treat men and women alike? Will it still work next year?
+By the end you can
+
+- audit input codes and prevent a client's outcome from leaking into their score,
+- measure how well a model ranks clients and check its probability of default (PD), the estimated chance of default over a stated horizon,
+- choose a renewal rule under explicit cost and revenue assumptions,
+- explain an additive scorecard and compare outcomes by group,
+- detect a change in the score distribution before new default outcomes arrive.
+
+Use the [two-sample KS statistic](05-goodness-of-fit-2.html) for ranking, [classification and calibration](07-magic-signal-background.html) for probability forecasts and [decision sensitivity](10-experiments.html) to see how assumptions change a recommendation. This chapter is portfolio project 1.
 
 ## The data
 
-A row is one credit card client of a Taiwanese issuer, with 30,000 clients and 25 columns. The file comes from Yeh and Lien (2009). It has the credit limit, sex, education, marital status, age, six months of repayment status (`pay_1` is September, the most recent), six bills, six payments, and `default`: whether the client missed the payment the next month. Amounts are in New Taiwan dollars (NT\$). The default rate is 22.12%, with no missing values and no duplicated rows.
+The horizon here is the following month. First ask who ranks higher. Then check calibration, meaning whether a group assigned a given probability actually defaults that often. Only then turn the probability into a decision. If success earns 1 and failure costs 4, a default probability of 0.2 breaks even because $0.8(1)-0.2(4)=0$.
 
-Two limits to state at once. There is **no date column**, so a time split is impossible: I split at random, and the test result is what you would get if next year looked exactly like this year. And these are existing clients with six months of behaviour, not applicants. The model is a behavioural score for renewing lines, not an application scorecard.
+One row represents one existing credit card client in the data from Yeh and Lien (2009). The credit limit is the amount the issuer lets a client borrow. The file contains age, sex, education, marital status and six months each of repayment status, bills and payments. Amounts are in New Taiwan dollars (NT\$).
+
+Read `pay_1` as September's repayment status, the most recent in the file. The outcome `default` is binary: 1 for a missed payment the next month and 0 otherwise. These histories support a **behavioural score**, a score for clients who already have accounts. New applicants may have different histories and risks.
+
+Load the table and audit the outcome. `.shape` gives the number of rows and columns. The mean of the binary label is the default rate. `.isna()` marks missing cells and `.duplicated()` marks repeated rows.
 
 ```python
 import numpy as np, pandas as pd
@@ -31,13 +43,17 @@ print(d.shape, "default rate %.4f" % d.default.mean(), " duplicated rows:", int(
 print(d[["limit_bal", "age", "bill_amt1", "pay_amt1"]].describe().round(0).to_string())
 ```
 
+The table contains 30,000 rows and 25 columns. The observed next-month default rate is 22.12%. The audit finds zero missing cells and zero duplicate rows. In the summary from `.describe()`, look at the minimum bill: a negative recorded value deserves an explanation even when every cell is filled.
+
+The file has no dates you can use to place clients on a timeline. A random split measures performance on other clients drawn from this file's population. Testing next year's renewals would require dated records and a test period after the training period.
+
 ## Look before you model: codes, order, leakage
 
-**Undocumented codes.** The documentation lists education 1 to 4 and marital status 1 to 3, and repayment status -1 (paid duly) and 1 to 9. The file also contains education 0, 5 and 6, marital status 0, and repayment status -2 and 0. Codes 4, 5 and 6 of education have default rates of 5.7%, 6.4% and 15.7% on 123, 280 and 51 clients, against 19% to 25% for the documented levels, so they are not noise to merge blindly. The surprise is `pay_1`: clients coded -1 (paid duly) default more (16.8%) than those coded 0, who pay at least the minimum and revolve (12.8%). A model that treats the column as a number cannot represent this, which is why I give the three codes separate indicators. Also 1,930 clients have a negative bill in some month (credit balances), which I leave as they are.
+### What does a category code mean?
 
-**Row order carries information.** I cut the row order into tenths. The default rate goes from 19.1% to 25.8%, and a chi-square test against independence gives $p=5\times10^{-8}$. The file was not shuffled. Never use `id` as a feature. It also means that a split by row order would be a biased split, which is why I split at random.
+A number in a category column may be a label. A one-unit change then has no consistent meaning. Before combining categories, check how many clients are in each and how often each defaults.
 
-**Leakage.** Three kinds. Time leakage (using information from after the decision) cannot be checked without dates; `pay_1` is September's status and the default is October's payment, which is plausible at scoring time but is the first thing to confirm with the data owner. Row-order leakage is the `id` above. Preprocessing leakage is the one you build by accident, and I show it: target-encode the many-valued pair (limit, age), 1,854 distinct cells for 18,000 training rows, using the labels of the rows you train on. The naive encoding gives an AUC of 0.733 on its own training rows and 0.578 on validation. Encoding out of fold gives 0.574 on the training rows, honest and matching 0.578. The gap is pure memorisation.
+Use `.groupby(col)` to collect rows with the same code, then `.agg()` to count outcomes and take their mean within each group. The second part uses `pd.cut` to make ten consecutive ID ranges and `pd.crosstab` to count outcomes in each range. A chi-square test of independence, like the count tests in [Chapter 4](04-goodness-of-fit-1.html), checks whether the rates vary more than expected if default and ID range were unrelated.
 
 ```python
 for col in ["education", "marriage", "pay_1"]:
@@ -48,6 +64,31 @@ t = pd.crosstab(bins, d.default)
 print("default rate by tenth of the row order:", (t[1] / t.sum(axis=1)).round(3).tolist())
 print("chi-square test of 'default is independent of row order': p = %.1e" % stats.chi2_contingency(t)[1])
 ```
+
+| Field | Codes listed in the documentation | Additional codes in the file |
+|---|---|---|
+| Education | 1–4 | 0, 5, 6 |
+| Marital status | 1–3 | 0 |
+| Repayment status | −1 (paid duly), 1–9 (months late) | −2, 0 |
+
+| Education code | Clients | Default rate |
+|---|---:|---:|
+| 1 | 10,585 | 19.2% |
+| 2 | 14,030 | 23.7% |
+| 3 | 4,917 | 25.2% |
+| 4 | 123 | 5.7% |
+| 5 | 280 | 6.4% |
+| 6 | 51 | 15.7% |
+
+The smaller groups have different observed rates. Small counts also make those rates uncertain. Keep the distinction in the audit and confirm the meanings with the data owner before deciding which codes to pool.
+
+For `pay_1`, the paid-duly group (−1) defaults at 16.8%, versus 12.8% for code 0. Code 0 is interpreted as **revolving**, carrying an unpaid balance while keeping up with the required payment. A single linear coefficient for the raw code would force each one-unit increase to move the score in the same direction. Separate **indicators**, columns that equal one when a condition holds and zero otherwise, allow the codes to behave differently.
+
+Some 1,930 clients have a negative bill in at least one month. A negative bill can represent a credit balance. Keep the recorded values in the audit and specify how you handle them when estimating money at risk.
+
+The default rates across ID ranges run from 19.1% to 25.8%. The p-value is $5.1\times10^{-8}$. The order carries outcome information, but the file gives no basis for treating it as a timeline or as information available to a lender. Exclude `id` from the inputs.
+
+Plot the category rates beside the group sizes, which the code writes above each bar.
 
 ```python hide
 fig, ax = plt.subplots(1, 2, figsize=(9.5, 3.6))
@@ -65,6 +106,18 @@ ax[1].set(xlabel="education code (0, 4, 5, 6 are not in the documentation)", yla
 ax[1].xaxis.label.set_size(8)
 plt.show()
 ```
+
+Read the counts before comparing the heights. The late-payment bars often sit much higher, but some represent very few clients. In the education panel, the grey bars mark codes outside the three common levels. Code 4 is listed in the documentation.
+
+### Can a client's own outcome enter their score?
+
+**Leakage** occurs when a model or its evaluation uses information that would be unavailable at the decision. Time leakage includes using a bill posted after the decision. The stated month order makes September status plausible as an input, but check when it became available. Row-order leakage would let an arbitrary ID stand in for information about the way the file was assembled.
+
+You can also create leakage during preprocessing, the steps that convert raw columns into model inputs. **Target encoding** replaces a category with a summary of outcomes in labelled rows. Suppose three clients with one limit-and-age pair have labels $1,0,0$. Encoding all three with $1/3$ lets the first client's default affect its own input. Hold that client out and the other two give $0/2=0$. A category with a single row exposes its entire label if that row is included in the average.
+
+Reserve a **training set** to fit parameters, a **validation set** to choose models and rules, and a **test set** to report the chosen procedure. `stratify` preserves about the same fraction of defaults in each split. Then compare two encodings of the limit-and-age pair, which `.astype(str)` and string addition turn into a shared label.
+
+`KFold` rotates which subset of training rows is held out. `.iloc` selects positions in the current training array, while `.map()` looks up the mean by pair. An **out-of-fold** value uses the fit from the other folds, meaning the other subsets of that training split. Read the AUC here as a ranking score that grows when defaulters appear above non-defaulters. You'll calculate it by hand in the next section.
 
 ```python
 from sklearn.model_selection import train_test_split
@@ -91,13 +144,44 @@ print("naive encoding : AUC on its own training rows %.3f, on validation %.3f" %
 print("out-of-fold encoding: AUC on its own training rows %.3f (honest), on validation %.3f" % (roc_auc_score(y_tr, oof), roc_auc_score(y_va, va_enc)))
 ```
 
+| Split | Share | Clients |
+|---|---:|---:|
+| Training | 60% | 18,000 |
+| Validation | 20% | 6,000 |
+| Test | 20% | 6,000 |
+
+There are 1,854 distinct pairs in training. Splitting the data first keeps validation outcomes out of the lookup. Both validation evaluations use the same mapping learned from the full training set.
+
+| Encoding | Training AUC | Validation AUC |
+|---|---:|---:|
+| Include each training row in its own category mean | 0.733 | 0.578 |
+| Hold its fold out of the category mean | 0.574 | 0.578 |
+
+The apparent advantage of the first method disappears on unseen clients. Watch the fallback in `.fillna(y_tr.mean())`. For an unseen pair in a held-out training fold, that fallback still includes the held-out labels. To make the demonstration fully out of fold, calculate the fallback from the same other folds as the category means. For validation, the full training mean is appropriate.
+
+**Quick check.** A pair occurs once in all of training. What can you use for that row's out-of-fold encoding?
+
+::: details Answer
+Use the default rate in the other folds. Those folds have no record of the pair, so there is no held-out category mean to look up.
+:::
+
 ## Two models and how well they rank
 
-I split 60/20/20 (18,000 train, 6,000 validation, 6,000 test), stratified. Everything chosen (models, calibrators, cutoffs) is chosen on train and validation, and the test set is used once to report. The baseline is a logistic regression on engineered features: log limit, months late, the three `pay_1` codes, utilisation (bill over limit), repayment ratio, and education and marital flags. The challenger is gradient boosting (`HistGradientBoostingClassifier`) on the raw columns. Neither sees sex or `id`.
+### Which client should appear higher on the review list?
 
-Five-fold cross-validation on the training data gives an AUC of 0.764 for the logistic model and 0.780 for boosting. On validation it is 0.766 and 0.778. On the test set, AUC is 0.771 (95% bootstrap interval 0.755 to 0.786) and 0.785 (0.769 to 0.796). Boosting is better by about 0.014, in the same direction in all three samples, and it is not a large gain.
+Imagine the defaulters score $0.9,0.4$ and the clients who pay score $0.6,0.2$. Compare each defaulter with each client who pays. The first wins both comparisons and the second wins one. The **area under the receiver operating characteristic curve**, or **AUC**, is $3/4=0.75$ here. It measures the chance that a random defaulter ranks above a random non-defaulter, counting a tie as half a win. Recall the [ROC curve](07-magic-signal-background.html): every cutoff gives a share of defaulters flagged and a share of non-defaulters flagged. AUC is the area under that curve.
 
-**Two KS.** Credit people report the KS statistic: the largest gap between the cumulative share of defaulters and of good clients going down the score. It is exactly the two-sample KS statistic of the chapters on goodness of fit, applied to the scores of the two groups, and my function agrees with `ks_2samp` to three decimals: 0.419 for logistic, 0.449 for boosting. In credit, 0.3 to 0.5 is read as "good". The p-value of the same test is $10^{-163}$ and $10^{-188}$, and it is useless: with 1,327 defaulters and 4,673 others it rejects anything. With the labels shuffled 1,000 times, KS has a mean of 0.027 and a largest value of 0.066. Report KS as an effect size with an interval, never as a test. Also note that the test assumes independent scores, and scores from a model fitted on the same data are not.
+### Fit a baseline and a challenger
+
+Start with **logistic regression**, which adds weighted inputs and turns the sum into a number between zero and one. The sum is the log of the odds of default, where odds are the default probability divided by the probability of paying. Give the regression useful inputs such as the log of the credit limit, months late, recent status indicators, age, education and marital indicators.
+
+**Utilisation** is the billed balance divided by the credit limit. A bill of 30 against a limit of 100 gives $30/100=0.30$. The **repayment ratio** compares payments with the corresponding earlier bills. A payment of 15 on a bill of 30 gives $15/30=0.50$.
+
+Try **gradient boosting** as the challenger. It builds small decision trees in sequence, each cutting input values into ranges and adding a correction to improve the current predictions. Histogram boosting first groups numeric input values into ranges to find splits efficiently. It uses the raw columns and stops adding trees when performance on an internal split stops improving. Both main models exclude sex and `id`.
+
+Read the next block in two passes. `feats` makes named columns using one row per client. Then `make_pipeline` puts the scaler and regression in one object so every fit learns the input means and standard deviations from the data available to that fit. Scaling puts inputs on comparable numerical scales.
+
+`cross_val_score` fits on each set of training folds and scores on its held-out fold. Then fit on the full training set and score validation rows. `.loc` selects by original row label. The second column of `.predict_proba()`, selected by `[:, 1]`, gives the probability assigned to class 1 for every row.
 
 ```python
 from sklearn.pipeline import make_pipeline
@@ -136,6 +220,25 @@ print("validation AUC:          logistic %.3f           boosting %.3f   (boostin
       roc_auc_score(y[idx_va], p_va["logistic"]), roc_auc_score(y[idx_va], p_va["boosting"]), hgb.n_iter_))
 ```
 
+| Model | Mean training cross-validation AUC | Standard deviation across folds | Validation AUC |
+|---|---:|---:|---:|
+| Logistic regression | 0.764 | 0.007 | 0.766 |
+| Boosting | 0.780 | 0.009 | 0.778 |
+
+Boosting ranks better on validation. The spread across folds describes how the results varied across these splits. The boosting fit used 88 trees.
+
+::: details Going deeper
+`.clip()` caps extreme values. The late-month features replace negative codes with zero while the recent-status indicators retain their identity. For repayment ratios, the denominator is floored to keep division by zero from creating infinities. Those choices are part of the feature definition and should be carried over to any future data.
+:::
+
+### How far apart are the score distributions?
+
+Keep the same four scores and scan from highest risk down. At the first score, you have flagged half the defaulters and none of the clients who pay. At the second score you have flagged half of each group. The largest absolute gap is $1/2-0=0.5$ in this example.
+
+That gap is the **credit KS** (Kolmogorov–Smirnov) statistic. At each cutoff, divide the number flagged in each outcome group by the total number in that group, then take the maximum absolute difference. This is the [two-sample KS statistic](05-goodness-of-fit-2.html) when equal scores enter together.
+
+Compute both statistics on the reserved test set, which has 1,327 defaulters and 4,673 non-defaulters. `np.argsort(-score)` gives positions in descending order, and `np.cumsum` counts how many members of each class you have seen at every step. For the AUC interval the code takes a **bootstrap**, repeatedly resampling client rows with replacement and recalculating AUC from the fixed predictions. It also shuffles outcomes to see the KS gaps produced when outcomes have no connection to the ranking.
+
 ```python
 yt = y[idx_te].to_numpy()
 p_te = {"logistic": lr.predict_proba(F.loc[idx_te])[:, 1], "boosting": hgb.predict_proba(d.loc[idx_te, RAW])[:, 1]}
@@ -154,6 +257,25 @@ for name, p in p_te.items():
 null = np.array([ks_credit(p_te["boosting"], rng.permutation(yt)) for _ in range(1000)])
 print("KS with the labels shuffled: mean %.3f, 99th percentile %.3f, largest of 1000 %.3f" % (null.mean(), np.quantile(null, .99), null.max()))
 ```
+
+| Model | Test AUC | 95% bootstrap interval | Credit KS | Two-sample KS p-value |
+|---|---:|---:|---:|---:|
+| Logistic regression | 0.771 | 0.755–0.786 | 0.419 | $1.4\times10^{-163}$ |
+| Boosting | 0.785 | 0.769–0.796 | 0.449 | $1.3\times10^{-188}$ |
+
+The test AUC difference is 0.014, in the same direction as the validation difference. The interval for each model reflects sampling uncertainty on this test population with the fitted model held fixed.
+
+Over 1,000 label shuffles, most KS values are close to zero. Compare the shuffled reference with the observed boosting gap above.
+
+| Shuffled-label KS summary | Value |
+|---|---:|
+| Mean | 0.027 |
+| 99th percentile | 0.049 |
+| Maximum | 0.066 |
+
+The KS p-value addresses the hypothesis of identical score distributions. A large sample can produce a tiny p-value for a small difference, so give the gap as an **effect size**, a measure of separation, and add an interval if you need its precision. A KS of 0.3 to 0.5 is a credit practice rule of thumb and its value depends on the decision.
+
+Draw the ROC curves and the two cumulative score distributions. A cumulative share at a score counts clients up to that score within the outcome group. The right panel uses the low-score end, which gives the same absolute gap when you compare complementary shares at a common boundary.
 
 ```python hide
 from sklearn.metrics import roc_curve
@@ -176,13 +298,41 @@ ax[1].legend(loc="lower right")
 plt.show()
 ```
 
+The left panel shows the trade-off as you move the risk cutoff. In the right panel, the vertical line shows the largest separation at one score. That score need not maximise profit, since the plot ignores the money gained or lost per client.
+
+::: details Going deeper
+The short implementation and the solution to exercise 11.1 step through rows one by one. If equal scores contain both outcomes, a cutoff cannot split the tied rows. In production, measure the gap only after the complete block of tied scores. Also, the standard two-sample test assumes independent observations within and between samples. Scores fitted on those same rows can violate that assumption.
+:::
+
+**Quick check.** If every predicted probability doubles while all values stay below one, what happens to AUC?
+
+::: details Answer
+It stays the same because all pairwise orders and ties stay the same. Any decision that uses the probability itself can change.
+:::
+
 ## Do the probabilities mean what they say?
 
-Ranking is not calibration. A lender prices and provisions with the probabilities, so they must be true: among clients scored 30%, about 30% should default. This is the goodness-of-fit question of this chapter. The tools are the reliability curve, the Hosmer-Lemeshow (HL) test and the Brier score.
+### How many defaults should these probabilities predict?
 
-HL sorts clients by predicted risk, makes $g$ equal groups, and compares observed and expected defaults with $\sum (O-E)^2/(n\bar p(1-\bar p))$. The null distribution is $\chi^2$ with $g$ degrees of freedom on data the model has not seen, and $g-2$ on the data it was fitted to. I check by simulation, drawing outcomes from the boosting model's own test probabilities 4,000 times. The mean statistic is 9.96, and the test at 5% rejects 4.7% of the time with 10 degrees of freedom, but 11.0% with 8: using the training rule on fresh data would reject a correct model one time in nine.
+Suppose three clients have probabilities $0.2,0.3,0.5$. Together they predict $0.2+0.3+0.5=1$ default. If one defaults, observed and predicted counts agree in this small group. **Calibration** means that among clients assigned a similar probability, the fraction defaulting should be close to that probability over repeated samples. Lenders use this property to estimate prices and **provisions**, amounts they set aside for losses.
 
-On the test set the results are in the table. Raw boosting is well calibrated (HL $p=0.206$, mean predicted 0.2210 against 0.2212 observed). The logistic model is rejected ($p=0.0005$) although it is close: its Brier skill is 0.207 against 0.229. With 6,000 clients, HL sees small departures. Isotonic regression fitted on the validation set made things worse (HL 26.9, $p=0.003$): it is a step function with many parameters, and 6,000 clients are not enough. Platt scaling (a logistic regression on the logit of the score, 2 parameters) keeps HL at $p=0.230$. I use Platt-scaled boosting as the PD from here on. To see what a bad calibration looks like, the "balanced" class weights, a common fix for imbalance, leave AUC almost unchanged (0.772) but the mean predicted probability becomes 0.435 and HL is 1,448: every probability is nonsense, and the Brier skill is negative (-0.061). Choose weights for ranking if you like, but never read the output as a probability. Finally HL depends on the grouping: for the boosting model with 5, 10, 20 and 50 groups the p-values are 0.358, 0.206, 0.397 and 0.275. Pick $g$ before you look.
+A **reliability curve** groups clients with similar predictions and plots the observed rate against the mean prediction. Read points above the diagonal as underprediction and points below it as overprediction. A single average across the full population can hide opposite errors in different groups.
+
+The **Hosmer–Lemeshow (HL) statistic** combines the gaps across groups and gives more weight to discrepancies where the counts are expected to vary less.
+
+$$H=\sum_{j=1}^{g}\frac{(O_j-E_j)^2}{n_j\bar p_j(1-\bar p_j)}.$$
+
+Here $g$ is the number of groups, $n_j$ is the number of clients in group $j$, $O_j$ counts their defaults, $E_j$ adds their predicted probabilities and $\bar p_j=E_j/n_j$. With probabilities from the example and two defaults, this group contributes $(2-1)^2/[3(1/3)(2/3)]=1.5$. The denominator uses a common probability within the group. With independent outcomes and fixed but varying probabilities, the exact variance is the sum of each client's $p(1-p)$.
+
+The code compares $H$ with an approximate chi-square reference with $g$ **degrees of freedom**, the number of independent count discrepancies in this approximation, for fixed predictions on fresh data ([Chapter 4](04-goodness-of-fit-1.html)). The conventional $g-2$ reference pertains to a same-data logistic fit under its own assumptions. Neither choice is universal. The simulation below checks the reference for this grouping and these fixed probabilities by drawing independent binary outcomes.
+
+### Fit the probability corrections on validation
+
+A **calibrator** maps a raw score to a revised probability. **Isotonic regression** learns a nondecreasing step function. **Platt scaling** here fits a logistic model on the **logit** of the raw probability. For probability $p$, the logit is $\log[p/(1-p)]$. Platt scaling learns a shift and a slope on that scale. The validation predictions come from a model fitted without the validation outcomes. Use those predictions and outcomes to fit both mappings, then apply the mappings to the test predictions. The money example uses the Platt mapping as its specified policy. The test metrics are a comparison and provide no independent evidence for selecting a new mapping on the same test rows.
+
+Three columns measure the size of probability errors. The **Brier score** averages $(p-y)^2$, where $p$ is the predicted default probability and $y$ is the observed binary outcome. Predictions $0.25,0.50$ with outcomes $0,1$ give $(0.25^2+0.50^2)/2=0.15625$. **Brier skill** is one minus the model Brier score divided by the reference Brier score. Here the reference is a constant probability equal to the test default rate. Positive skill means smaller squared error than that reference. **Log loss** averages the negative log of the probability given to the outcome that occurred, so confident wrong predictions carry a large penalty.
+
+Follow the block in order. `np.array_split` divides sorted positions into nearly equal groups and `stats.chi2.sf` gives the upper-tail probability. After the simulation, `.reshape(-1, 1)` makes the logit array a table with one column for the calibrator. The last fit illustrates **balanced class weights**, which give more weight to the rarer class during training. Check its mean PD as well as its AUC.
 
 ```python
 from sklearn.isotonic import IsotonicRegression
@@ -224,6 +374,27 @@ print(cal.round(4).to_string())
 print("HL p-value of the boosting model by number of groups:", {g: round(float(hosmer_lemeshow(pb_, yt, g)[1]), 3) for g in (5, 10, 20, 50)})
 ```
 
+| Reference for the simulated HL statistic | Rejected at nominal 5% |
+|---|---:|
+| 10 degrees of freedom | 4.7% |
+| 8 degrees of freedom | 11.0% |
+
+Across 4,000 simulated test sets, the mean statistic was 9.96. For this simulation, using the smaller degrees of freedom would flag well-calibrated predictions much too often.
+
+| Test predictions | AUC | Brier skill | Mean PD | HL statistic | HL p-value |
+|---|---:|---:|---:|---:|---:|
+| Logistic regression | 0.7710 | 0.2066 | 0.2189 | 31.3818 | 0.0005 |
+| Raw boosting | 0.7847 | 0.2289 | 0.2210 | 13.3287 | 0.2059 |
+| Boosting + isotonic | 0.7830 | 0.2241 | 0.2251 | 26.8720 | 0.0027 |
+| Boosting + Platt | 0.7847 | 0.2291 | 0.2249 | 12.8835 | 0.2303 |
+| Logistic, balanced weights | 0.7719 | −0.0610 | 0.4354 | 1448.4789 | Rounds to 0.0000 |
+
+On this test set the observed rate is 0.2212. Raw boosting matches that average closely, and its HL result provides little evidence of grouped discrepancies. Ordinary logistic regression has positive Brier skill even though HL flags discrepancies. A test of fit and a comparison of average squared errors answer different questions.
+
+The flexible isotonic mapping moves the test results in the wrong direction here. Its steps can pick up noise in validation. Platt scaling changes the probabilities with essentially the same Brier skill and preserves the AUC here. The weighted logistic fit also leaves ranking almost unchanged, but its mean probability is far too high for this population. Check or recalibrate weighted predictions before using them as PDs.
+
+Use `calibration_curve` to find groups with roughly equal counts and plot each group's two rates. The plot shows raw boosting, isotonic boosting and the weighted fit. Use the table for the other two.
+
 ```python hide
 from sklearn.calibration import calibration_curve
 fig, ax = plt.subplots(figsize=(6.2, 4.6))
@@ -238,15 +409,48 @@ ax.legend(loc="upper left")
 plt.show()
 ```
 
+Trace the weighted model's points below the diagonal. The group sits below because its observed default rate falls short of its predicted rate. Raw boosting follows the diagonal more closely.
+
+::: details Going deeper
+Changing the grouping changes the discrepancies the HL test can see. Fix the number of groups before the formal check. The following sensitivity comparison uses raw boosting.
+
+| Groups | HL p-value |
+|---:|---:|
+| 5 | 0.358 |
+| 10 | 0.206 |
+| 20 | 0.397 |
+| 50 | 0.275 |
+:::
+
+**Quick check.** Can the mean PD match the observed rate if low-risk clients are overpredicted?
+
+::: details Answer
+Yes. Underprediction elsewhere can cancel that error. Examine the reliability curve and the groups where the lender has the most money at risk.
+:::
+
 ## From probability to money
 
-Lenders think in expected loss, $\mathrm{EL}=\mathrm{PD}\times\mathrm{LGD}\times\mathrm{EAD}$: probability of default, loss given default (the share of the exposure not recovered) and exposure at default. The file has PD only. LGD and the revenue are not in the data, so I declare them in the table above, together with a credit-conversion factor for the unused limit. They are invented, and the next two figures show what happens when you move them.
+### How much can you lose on one line?
 
-For a check in money, I sum the expected loss by decile of PD on the test set. The expected total is 50,159 NT\$ thousand and the realised one 48,796, a ratio of 1.03 on an exposure of 587,736. The top decile (mean PD 0.707) predicts 14,824 and realises 14,903. Calibration in probability turned into calibration in money.
+Think of a client with a limit of 100 and a recent bill of 50, in the same units. They have 50 left to draw. If you assume they draw 40% of that unused credit at default, 20 more is at risk. Their **exposure at default** (EAD) is $50+20=70$. The assumed fraction of unused credit drawn is the **credit conversion factor** (CCF).
 
-**The cutoff.** Approving a client who pays earns the yield on their average balance, and approving one who defaults loses LGD times the exposure. I scan cutoffs on the validation set and take the profit-maximising one: approve if PD $<0.125$, which approves 40.6% of validation clients. On the test set, in NT\$ thousand per 1000 clients: approving everyone loses 3,926, the cutoff earns 724 (39.1% approved, default rate among approved 7.6%), and a client-by-client rule (approve if expected profit is positive, which uses each client's own exposure) earns 1,208. An oracle that knew the outcomes would earn 4,207, an upper bound. The cutoff that would have been best on the test set is 0.130, earning 749: choosing on validation cost little here.
+**Loss given default** (LGD) is the share of the exposure you would fail to recover if the client defaulted. With LGD of 45%, the loss at default would be $0.45\times70=31.5$. If the client's PD is 10%, that gives an **expected loss** of $0.10\times31.5=3.15$. Expected loss averages the loss across outcomes, weighting by their probabilities.
 
-**Sensitivity.** The grid has the cutoff chosen on validation for each pair of LGD and yield, and the test profit it earns. Cutoffs run from 0.04 to 0.29. At a 4% yield nothing pays (profit near 0, approve almost nobody). At LGD 85% and yield 12% the best cutoff still loses 131: the right decision is to approve nobody. The cell with LGD 45% and yield 8% loses 9 on test although validation chose the cutoff, which is the noise of a decision based on 6,000 clients. The decision "approve about two clients in five" is robust only within a band of the two assumptions. Outside it, the model is not the problem. The price is.
+$$\mathrm{EL}=\mathrm{PD}\times\mathrm{LGD}\times\mathrm{EAD}.$$
+
+The file gives outcomes and past balances. The model estimates PD. The exercise assumes the CCF, LGD and **net yield**, the annual interest and fees after funding and servicing costs as a fraction of average balance.
+
+| Scenario input | Base value | How to read it |
+|---|---|---|
+| LGD | 45% | Assumed unrecovered share |
+| CCF | 40% | Assumed draw on unused credit |
+| Net yield | 12% per year | Assumed revenue on a paying client's average balance |
+| Horizons | One year of revenue, next-month default | Later defaults are omitted |
+| Dates | Unavailable | No test on a later cohort is possible |
+
+Because the two horizons differ, interpret the profit below as a scenario calculation. An annual renewal decision would need default and revenue estimates over compatible horizons. `money` floors negative bills at zero for this scenario. It also floors unused credit at zero so a client already over limit receives no additional draw. It averages the recorded bills after flooring each one at zero.
+
+Compute expected loss with the validation-fitted Platt PD and compare it with the loss obtained by replacing PD with the observed zero-or-one label. `pd.qcut` forms **deciles**, groups of roughly one tenth of clients ordered by PD. The printed loss columns use NT\$ thousands.
 
 ```python
 assump = pd.DataFrame({
@@ -274,6 +478,36 @@ print(tab.round(3).to_string())
 print("test portfolio: expected loss %.0f NT$ k, realised %.0f NT$ k (ratio %.2f); EAD %.0f NT$ k" % (el_pred.sum() / 1e3, el_real.sum() / 1e3, el_pred.sum() / el_real.sum(), ead_te.sum() / 1e3))
 ```
 
+| Scope | Assumed EAD (NT\$ thousands) | Expected loss (NT\$ thousands) | Outcome-based loss (NT\$ thousands) |
+|---|---:|---:|---:|
+| All test clients | 587,736 | 50,159 | 48,796 |
+| Highest PD decile | | 14,824 | 14,903 |
+
+The portfolio ratio of expected to outcome-based loss is 1.03. The top decile has a mean PD of 0.707. The close loss totals show agreement under the assumed exposure and recovery formula. The column labelled “realised loss” in the output uses observed defaults and assumed loss amounts. Actual draws at default and recoveries are unavailable.
+
+### Where should you draw the line?
+
+Set a **cutoff** $c$ and approve a renewal only when PD is below $c$. In exercise 11.4 you will see four clients, ordered by PD. An approved payer earns one unit and an approved defaulter costs one unit. A declined client contributes zero.
+
+| Client PD | Outcome $y$ | Contribution if approved |
+|---:|---:|---:|
+| 0.10 | 0 | +1 |
+| 0.20 | 0 | +1 |
+| 0.30 | 1 | −1 |
+| 0.40 | 1 | −1 |
+
+| Trial cutoff | Approved clients | Profit |
+|---:|---|---:|
+| 0.05 | None | 0 |
+| 0.15 | First | 1 |
+| 0.25 | First two | 2 |
+| 0.35 | First three | 1 |
+| 0.45 | All | 0 |
+
+For each approved client the contribution is $(1-y)R-y\,\mathrm{LGD}\,\mathrm{EAD}$, with $R$ the assumed net revenue from a payer and $y$ the observed outcome. To choose a rule for a new client using their own amounts, replace $y$ with their PD. Approve when the resulting expected profit is positive. At the same PD, clients can have different balances and limits, which can change this decision.
+
+Scan candidate cutoffs on validation. The Boolean array `pd_ < c` acts as an approval mask: multiplying by it sets declined clients' contributions to zero. `.argmax()` returns the position of the first largest profit. Apply the saved cutoff to test clients and compare it with the no-approval and all-approval benchmarks. The **oracle** knows the outcomes in advance and is a benchmark you cannot implement.
+
 ```python
 def profit(approve, yy, ead, rev, lgd):
     """Realised profit: revenue from approved clients who pay, loss on approved clients who default."""
@@ -298,6 +532,22 @@ print("cutoff that would have been best on the test set: %.3f (profit %.0f vs %.
       cuts[pr_te.argmax()], 1000 * pr_te.max() / n_te / 1e3, 1000 * profit(pd_te < c_star, yt, ead_te, rev_te, .45) / n_te / 1e3))
 ```
 
+Validation chooses PD below 0.125 and approves 40.6% there.
+
+| Policy on test clients | Approved | Default rate among approved | Scenario profit (NT\$ thousands per 1,000 clients) |
+|---|---:|---:|---:|
+| Approve all | 100.0% | 22.1% | −3,926 |
+| Approve none | 0.0% | Undefined | 0 |
+| Validation cutoff | 39.1% | 7.6% | 724 |
+| Per-client expected profit | 32.6% | 10.4% | 1,208 |
+| Oracle | 77.9% | 0.0% | 4,207 |
+
+The per-client rule earns more in this scenario even with a higher default rate among approvals. The money per client matters alongside the count of defaults. For comparison, the best cutoff in hindsight on these test rows would be 0.130 with profit 749 in the same units. That hindsight result uses test labels and cannot serve as a fresh performance estimate for a selected rule.
+
+### Would the decision change if the assumptions changed?
+
+Repeat the validation cutoff search at each pair of LGD and yield values. This is a **sensitivity analysis**, a check of how much the decision depends on inputs you had to assume. Read the second table at the same row and column as the first. It reports test profit for that cell's validation cutoff.
+
 ```python
 lgds, ylds = [.25, .45, .65, .85], [.04, .08, .12, .16, .20]
 cut_grid = np.zeros((len(lgds), len(ylds))); gain = np.zeros_like(cut_grid)
@@ -312,6 +562,17 @@ print(pd.DataFrame(cut_grid, index=[f"LGD {x:.0%}" for x in lgds], columns=[f"{x
 print("test profit with that cutoff, NT$ k per 1000 clients:")
 print(pd.DataFrame(gain, index=[f"LGD {x:.0%}" for x in lgds], columns=[f"{x:.0%}" for x in ylds]).round(0).to_string())
 ```
+
+Across the grid the displayed cutoffs range from 0.04 to 0.29. At the lowest yield the profits are close to the approve-none benchmark. The base scenario cutoff rounds to 0.12 in this grid and is printed to three decimals in the policy output.
+
+| LGD | Yield | Test scenario profit per 1,000 (NT\$ thousands) |
+|---:|---:|---:|
+| 45% | 8% | −9 |
+| 85% | 12% | −131 |
+
+These are test losses for the selected cutoffs. Compare with approving none under each assumption. A cutoff that performed best on validation can still lose on a fresh sample. Use independent evidence about recovery and revenue before generalising the base scenario's approval rate.
+
+Plot profit against cutoff on the left and the validation choices by LGD and yield on the right.
 
 ```python hide
 fig, ax = plt.subplots(1, 2, figsize=(10, 3.8))
@@ -332,13 +593,27 @@ fig.colorbar(im, ax=ax[1], label="cutoff on default probability")
 plt.show()
 ```
 
+Read the test curve at the dashed line picked on validation. Then follow the grid along a row to see what happens as revenue rises. The cutoff responds to the price of taking risk even though the PD model stays fixed.
+
+**Quick check.** Two clients have identical PD and revenue. One has much higher EAD. Which is harder to approve under the per-client rule?
+
+::: details Answer
+The client with higher exposure. With the same LGD and PD, they have higher expected loss and lower expected profit.
+:::
+
 ## Scorecard, fairness and drift
 
-**Scorecard.** Regulators and credit officers like additive points. I bin six characteristics (last month's status, months late, utilisation, repayment ratio, limit, age; no sex, marital status or education), fit a logistic regression on the bins and convert coefficients to points, scaled so that 600 points mean 50 good clients per bad one and 20 points double the odds. It has 23 bins and a test AUC of 0.777, against 0.785 for boosting and 0.771 for the logistic model: the simplest model gives up 0.008. Scores run from 440 to 581. The table holds one surprise, from the data: "revolving" earns 18 points and "paid or unused" 0. Reason codes list, for a declined client, the characteristics where they lose the most points against the best bin. They are not causal and can sound odd: the second client is told that low utilisation counts against them, because in this file it goes with clients who have paid in full or hardly use the card. A real scorecard constrains such bins to be monotone, or merges them.
+### How do you explain a points score?
 
-**Fairness by sex.** The models never saw sex, but that proves nothing, so I measure outcomes on the test set. Women default less (21.5% against 23.1%) and their mean PD is lower (0.220 against 0.232). The approval rates are the same, 39.1% and 39.0%, and the difference of 0.001 has a bootstrap interval of -0.022 to 0.027. Defaulters declined: 86.3% and 87.2%. Good clients declined: 53.9% and 53.2%. AUC is 0.784 and 0.785, and the model is calibrated within each group (HL $p=0.558$ and 0.458; ratio of observed to predicted differs by -0.017, interval -0.099 to 0.064). Letting boosting use sex changes the test AUC from 0.7847 to 0.7844: nothing to gain. What this shows is limited. It shows no large gap in approval, error rates or calibration on this file. It does not show that the data are free of proxies, that past lending was fair (we only see clients who were accepted), or that the rule meets a legal standard, which differs by country. Where base rates differ, equal approval, equal error rates and calibration cannot in general all hold together. Here the base rates are close, which is why all three nearly do.
+A **scorecard** gives a client base points plus points for each characteristic. Group each characteristic into **bins**, ranges or categories that share a points value. For example, if the base is 500 and three active bins contribute $18,-24,14$, the total is $500+18-24+14=508$. A higher score indicates lower risk.
 
-**Drift.** The population stability index compares the distribution of the score now with the one at training, with bin edges from the reference quantiles: PSI $=\sum (a_i-e_i)\ln(a_i/e_i)$. The usual reading is below 0.1 stable, 0.1 to 0.25 watch, above 0.25 act. First the noise floor: resampling the test scores against train gives a mean of 0.0028 and a 95th percentile of 0.0048 (theory for ten bins: 0.0020), so anything under 0.01 is nothing. Train against test is 0.0013. A shifted population shows differently: clients under 30 give 0.028 (1,885 clients), and clients with a limit of NT\$ 50,000 or less give 0.432 (1,482 clients), the alarm level. A new customer mix would be noticed. PSI does not say whether the score is still right, only that its inputs changed, so monitor calibration once outcomes arrive.
+To translate probability into points, use repayment odds: $(1-p)/p$ for default probability $p$. Odds of 50 good clients per bad client mean $p=1/(50+1)$. The scale assigns 600 points to those odds. **Points to double the odds** (PDO) is the increase in score when repayment odds double. With PDO of 20, 100-to-1 is worth 620 and 25-to-1 is worth 580.
+
+$$S=S_0+\mathrm{PDO}\log_2\left(\frac{(1-p)/p}{o_0}\right).$$
+
+Here $S$ is the score, $S_0$ is the score at the chosen base odds $o_0$, and $\log_2$ counts doublings relative to those base odds. At half the base odds the logarithm is −1, so you subtract one PDO.
+
+Build bins for the latest repayment status, months late, utilisation, repayment ratio, limit and age. `pd.cut` assigns ranges from fixed edges. `pd.get_dummies` creates one indicator for each bin and the code drops one **reference bin** per characteristic so the other coefficients measure differences from it. Fit on the training rows, convert coefficients to points and add the selected bins for each test client. Use the negative score for AUC, since AUC here expects a larger number for greater default risk.
 
 ```python
 # A scorecard: bins, a logistic regression on the bins, coefficients turned into points. No sex, marital status or education.
@@ -378,6 +653,24 @@ print("base points %.0f; test AUC of the scorecard %.3f (boosting %.3f, logistic
       base_pts, roc_auc_score(yt, -s_te), roc_auc_score(yt, p_te["boosting"]), roc_auc_score(yt, p_te["logistic"]), s_te.min(), s_te.max()))
 ```
 
+The scorecard uses 23 bins, and scores range from 440 to 581. The latest-status bin for revolving earns 18 points while paid or unused earns zero relative to the fitting reference.
+
+| Model | Test AUC |
+|---|---:|
+| Scorecard | 0.777 |
+| Boosting | 0.785 |
+| Logistic model from the ranking section | 0.771 |
+
+::: details Going deeper
+If the fitted log odds of default are $z=\log[p/(1-p)]$, the log odds of repayment are $-z$. To get the points, multiply each logistic coefficient by $-\mathrm{PDO}/\log 2$. Apply the same factor to the intercept, the log odds when all reference bins are active, then add the offset $S_0-(\mathrm{PDO}/\log 2)\log o_0$. That is why the fitted base points printed by the code differ from the scale anchor.
+
+Read exact bin membership from the edges in `pd.cut`. By default each interval includes its right edge. The displayed utilisation label “<10%” therefore includes an exact value of 10%.
+:::
+
+A **reason code** identifies a characteristic with a large points shortfall relative to the highest-scoring bin for that characteristic. For example, the latest status shortfall for paid or unused is $18-0=18$. The baseline for the reason calculation is the best-scoring bin. The baseline for fitting is whichever bin you omitted.
+
+Select a seeded random sample of declined clients with PD under the cap in the code. For each one, compare their bins with the best bins and print the largest shortfalls. The printed PD is from calibrated boosting. The points and reasons come from the separate scorecard.
+
 ```python
 # Reason codes: for the declined clients with the highest PD, which characteristics cost them the most points?
 best_in = tabp.groupby("characteristic").points.max()
@@ -390,6 +683,16 @@ for r in worst:
     top = sorted(short.items(), key=lambda kv: -kv[1])[:3]
     print("client PD %.2f, score %.0f, declined. Reasons: %s" % (pd_te[r], s_te[r], "; ".join(f"{ch} = {row[ch]} (-{v:.0f} pts)" for ch, v in top)))
 ```
+
+For the second client, low utilisation costs 14 points compared with the best utilisation bin. In this file low utilisation can include clients who have paid in full or who use the card very little. The result describes a fitted association. Changing a balance need not change a client's actual risk or explain their boosting-based decline. For a live points policy, you might merge unstable bins or enforce **monotonicity**, meaning the points can only move in one direction as the characteristic increases, where the business has reason to expect such a relationship.
+
+### Do groups experience the same decisions?
+
+Excluding sex from the main model still leaves the possibility of **proxies**, other inputs associated with sex. Start by asking what outcome you want to compare. Approval rates use all clients in a group. The share of defaulters declined uses only eventual defaulters, and the share of non-defaulters declined uses only clients who paid. Calibration compares observed default rates with PDs.
+
+For example, suppose you decline two eventual defaulters and one of three clients who pay. The decline rate among defaulters is $2/2=100\%$, and the decline rate among clients who pay is $1/3$. The overall approval rate is $2/5$. Keep those denominators separate when you interpret the output.
+
+In the next block, `m` selects a group, `&` combines conditions row by row and `~ap` selects declines. The bootstrap samples test clients with replacement and recomputes the difference between groups. The last fit uses sex only for a separate diagnostic comparison, outside the renewal rule.
 
 ```python
 # Fairness check by sex on the test set. The models never saw sex.
@@ -415,6 +718,25 @@ hg_sex = HistGradientBoostingClassifier(learning_rate=.05, max_iter=400, early_s
 print("test AUC if the boosting model were allowed to use sex: %.4f (without: %.4f)" % (roc_auc_score(yt, hg_sex.predict_proba(d.loc[idx_te, RAW + ["sex"]])[:, 1]), roc_auc_score(yt, p_te["boosting"])))
 ```
 
+| Test metric | Men | Women |
+|---|---:|---:|
+| Observed default rate | 23.1% | 21.5% |
+| Mean PD | 23.2% | 22.0% |
+| Approved | 39.0% | 39.1% |
+| Defaulters declined | 87.2% | 86.3% |
+| Non-defaulters declined | 53.2% | 53.9% |
+| AUC | 0.785 | 0.784 |
+| HL p-value | 0.458 | 0.558 |
+
+| Difference (women minus men) | Estimate | 95% bootstrap interval |
+|---|---:|---:|
+| Approval rate | 0.001 | −0.022 to 0.027 |
+| Ratio of observed to predicted defaults | −0.017 | −0.099 to 0.064 |
+
+The measured gaps are small here, with uncertainty in both directions. Adding sex in the diagnostic fit changes AUC from 0.7847 to 0.7844. That comparison tells you about ranking on this file.
+
+Draw the reliability curve separately for each group and compare approval and decline rates on the bar chart.
+
 ```python hide
 fig, ax = plt.subplots(1, 2, figsize=(9.5, 3.7))
 for s_, nm, col in [(1, "men", C.blue), (2, "women", C.orange)]:
@@ -434,6 +756,20 @@ ax[1].set(xticks=x, xticklabels=["approved", "defaulters\ndeclined", "good clien
 ax[1].legend(loc="upper right")
 plt.show()
 ```
+
+Read the three kinds of bars using the denominators above. The reliability curves and HL results give limited evidence about calibration on this file. The sample covers only clients the issuer had already accepted. The audit leaves open whether proxies matter in future decisions, how prior lending selected these clients, and whether a policy satisfies the relevant jurisdiction's legal requirements.
+
+When groups have different default rates, equal approval and equal error rates can conflict. If two groups share the same decline rates within each outcome class, the group with more defaulters gets more weight on the defaulter decline rate. Its overall approval rate will then differ unless the two class-specific decline rates are equal. Group calibration is a separate requirement. Here the underlying default rates are close.
+
+### What can you monitor before new outcomes arrive?
+
+**Drift** is a change in the distribution of inputs or scores across populations or time. The **population stability index** (PSI) measures drift by comparing the shares of clients in fixed bins. Use **quantiles**, cut points based on the ordered values of a reference population, to set the bin edges. Count both populations with the same edges so a change can show up in the bin shares.
+
+Suppose the reference has shares $0.5,0.5$ and a new sample has shares $0.75,0.25$. The first bin gains $0.25$ and the second loses $0.25$. Multiplying each change by the log of the share ratio gives $0.25\ln(1.5)-0.25\ln(0.5)=0.25\ln(3)$, about 0.275. A gain has a positive log ratio and a loss a negative one, so both add to the index.
+
+$$\mathrm{PSI}=\sum_i(a_i-e_i)\ln(a_i/e_i).$$
+
+Here $e_i$ is the reference share and $a_i$ the comparison share in bin $i$. Identical shares give zero. The code drops repeated quantile edges with `np.unique`, extends the outer edges to infinity and floors shares at $10^{-4}$ so that the log is finite even for empty bins. It compares train and test scores, then treats selected subsets as examples of a changed client mix. The bootstrap resamples test clients against the fixed training reference.
 
 ```python
 def psi(expected, actual, bins=10):
@@ -456,9 +792,50 @@ print("PSI of the score, train vs test clients with limit <= 50k: %.4f (%d clien
 print("PSI by input, train vs test:", {c: round(psi(F.loc[idx_tr, c].to_numpy(float), F.loc[idx_te, c].to_numpy(float)), 4) for c in ["log_limit", "age", "util_mean", "payratio_mean"]})
 ```
 
+| Comparison against training scores | Clients in comparison | PSI |
+|---|---:|---:|
+| Entire test set | 6,000 | 0.0013 |
+| Test clients younger than 30 | 1,885 | 0.0276 |
+| Test clients with limits up to NT\$ 50,000 | 1,482 | 0.4320 |
+
+The low-limit subset stands out. Common credit-monitoring rules of thumb treat PSI below 0.1 as stable, 0.1 to 0.25 as worth watching, and above 0.25 as a signal to investigate. Treat those cutoffs as operational conventions and interpret them alongside the sample size and the population being compared.
+
+::: details Going deeper
+| Same-population yardstick against train | PSI |
+|---|---:|
+| Mean across test resamples | 0.0028 |
+| 95th percentile across test resamples | 0.0048 |
+| Approximate theoretical mean for ten bins | 0.0020 |
+
+The resampling comparison is conditional on the realised test sample, so its variation builds on the train-to-test difference already present. The theoretical yardstick is $(k-1)(1/n_1+1/n_2)$, where $k$ is the number of bins and $n_1,n_2$ are the sample sizes. It comes from a small-difference approximation for bin shares under a common distribution. It gives a scale for sampling noise here, rather than a universal alert level.
+:::
+
+**Quick check.** The PSI is close to zero and you have no new default outcomes. Can you verify that predicted probabilities still match observed default rates?
+
+::: details Answer
+You can verify similar score shares in the chosen bins. Wait for outcomes to check calibration and the error rates of the policy. Risk can change at the same score.
+:::
+
+Audit codes and fit preprocessing on the data available to each fit.  
+Check ranking and probability calibration on unseen clients.  
+State the exposure, loss, revenue and horizon assumptions before choosing a rule.  
+Use points to explain the scorecard, and audit the actual policy's group outcomes.  
+Monitor score drift now and compare PD with defaults once outcomes arrive.
+
+| If you need to know | Use |
+|---|---|
+| Whether a score separates defaulters from clients who pay | AUC and credit KS |
+| Whether predicted probabilities agree with outcomes | Reliability curve, HL and Brier score |
+| Which policy earns more under stated assumptions | Validation profit and a sensitivity grid |
+| Whether the new score distribution has shifted | PSI with fixed reference bins |
+
 ## Exercises
 
-**11.1 The credit KS.** Write `ks_stat(score, y)`: the largest gap between the cumulative share of defaulters (`y == 1`) and of good clients when clients are sorted from the highest score (riskiest) down.
+**11.1 The credit KS.** Implement `ks_stat(score, y)` for descending risk scores. Return the maximum absolute gap between cumulative shares of defaulters and clients who pay. The checks use untied scores.
+
+::: details Hint
+Use the sort positions to reorder the outcomes. Compute two cumulative counts, then divide each by its own class total.
+:::
 
 ```python exercise=11.1
 def ks_stat(score, y):
@@ -484,7 +861,13 @@ def ks_stat(score, y):
     return float(np.max(np.abs(np.cumsum(y) / y.sum() - np.cumsum(1 - y) / (1 - y).sum())))
 ```
 
-**11.2 Hosmer-Lemeshow.** Write `hl_test(p, y, g=10)` returning `(statistic, p_value)`: sort by predicted probability, split into `g` groups with `np.array_split`, sum $(O-E)^2/(n\bar{p}(1-\bar{p}))$ over groups, and use $\chi^2$ with `g` degrees of freedom (fresh data).
+Check that a perfect ranking gives a gap of one. The short solution can count inside ties. See the tied-score note above before using it with rounded scores.
+
+**11.2 Hosmer–Lemeshow.** Implement `hl_test(p, y, g=10)` returning `(statistic, p_value)`. Sort positions by probability and use `np.array_split` to make nearly equal groups. Compute the contribution for each group and use the chi-square reference with $g$ degrees of freedom for this fresh-data exercise. Assume each group has a mean strictly between zero and one.
+
+::: details Hint
+The sum of probabilities is the expected count and the sum of labels is the observed count. Use the chi-square survival function for the upper tail.
+:::
 
 ```python exercise=11.2
 def hl_test(p, y, g=10):
@@ -516,7 +899,13 @@ def hl_test(p, y, g=10):
     return float(stat), float(stats.chi2.sf(stat, g))
 ```
 
-**11.3 Population stability index.** Write `psi_value(expected, actual, bins=10)`: edges are the quantiles of `expected` (outer edges at $\pm\infty$), shares are clipped below at 1e-4, and PSI $=\sum (a_i - e_i)\ln(a_i/e_i)$.
+The check compares data generated from the stated probabilities with data generated from higher probabilities. Look for much stronger evidence of poor fit in the second case.
+
+**11.3 Population stability index.** Implement `psi_value(expected, actual, bins=10)`. Use quantile edges from the reference sample and extend the outer edges to $\pm\infty$. For this exercise, use the requested quantile grid directly, as checked on continuous samples. Floor each share at $10^{-4}$ before calculating the index.
+
+::: details Hint
+Call `np.histogram` for both samples with the same edges. Divide counts by the corresponding sample size before applying the floor.
+:::
 
 ```python exercise=11.3
 def psi_value(expected, actual, bins=10):
@@ -545,7 +934,13 @@ def psi_value(expected, actual, bins=10):
     return float(np.sum((a - e) * np.log(a / e)))
 ```
 
-**11.4 The profit-optimal cutoff.** Write `best_cutoff(pd_, y, ead, rev, lgd, grid)`: approve a client if `pd_ < c`; realised profit is revenue `rev` for approved clients who pay and minus `lgd * ead` for approved clients who default. Return the `c` in `grid` with the highest profit (the first one if tied).
+Compare identical, independent same-distribution and shifted samples. The same-distribution samples can give a small positive value because their bin counts vary.
+
+**11.4 The profit-optimal cutoff.** Implement `best_cutoff(pd_, y, ead, rev, lgd, grid)`. Use the strict rule `pd_ < c`. Sum the revenue for approved clients who pay and subtract the loss for approved defaulters. Return the first cutoff that attains the largest profit.
+
+::: details Hint
+Work through the four clients in the cutoff example. The mask should include only the first two at $c=0.25$.
+:::
 
 ```python exercise=11.4
 def best_cutoff(pd_, y, ead, rev, lgd, grid):
@@ -568,7 +963,13 @@ def best_cutoff(pd_, y, ead, rev, lgd, grid):
     return grid[int(np.argmax(pr))]
 ```
 
-**11.5 Points to double the odds.** Write `scorecard_points(pd_, base_score=600, base_odds=50, pdo=20)`: the score of a client with default probability `pd_`, where `base_odds` good clients per bad client is worth `base_score` points and every `pdo` points double the odds.
+The checks also cover portfolios where everyone pays or everyone defaults. Verify that the code reaches the appropriate extreme in each case.
+
+**11.5 Points to double the odds.** Implement `scorecard_points(pd_, base_score=600, base_odds=50, pdo=20)` for a scalar or an array of probabilities strictly between zero and one. Convert to repayment odds and apply the scale from the scorecard section.
+
+::: details Hint
+Divide repayment odds by the base odds before taking the base-two logarithm. This makes the score at the base odds equal to the base points.
+:::
 
 ```python exercise=11.5
 def scorecard_points(pd_, base_score=600, base_odds=50, pdo=20):
@@ -592,50 +993,52 @@ def scorecard_points(pd_, base_score=600, base_odds=50, pdo=20):
     return base_score - factor * np.log(base_odds) + factor * np.log((1 - pd_) / pd_)
 ```
 
+The checks compare the base odds with doubled and halved odds. Confirm that safer clients receive higher points.
 
 ## What a company would ask
 
-**"Can you give us the probability of default for each client?"** A good answer delivers calibrated probabilities with the reliability curve and an HL test on held-out data, not only an AUC, and says that the portfolio default rate in the file may not be the bank's.
+**“Can you give us a PD for each existing client?”** Deliver a probability with a named horizon, the reliability curve and the HL check from held-out clients. Show the portfolio's default rate alongside the predictions. The issuer's current population may have a different rate.
 
-**"What cutoff should we use?"** A good answer gives the cutoff with the assumptions table (LGD, yield, exposure), a sensitivity grid showing where the decision flips, and the profit on untouched data against the alternatives (approve all, approve none).
+**“Which credit lines should we renew?”** Give the cutoff selected on validation, scenario profit on test and comparisons with approving all or none. Supply the LGD, yield and exposure assumptions and the grid that shows when the decision changes.
 
-**"Is the model fair?"** A good answer states which definition was measured (approval, error rates, calibration by group), gives intervals, says what the check cannot show, and names what is excluded from the inputs and why.
+**“Does the policy affect groups differently?”** Show which inputs the model uses, which it excludes and why. Compare approval, error rates and calibration with intervals, and state which clients are represented in the audit.
 
 ## Interview
 
 **Your model has AUC 0.78. What else do you need before it goes live?**
 
 ::: details Answer
-Calibration (the probabilities are used for pricing and provisions), a cutoff or policy tied to money with its assumptions, a validation on data from a later period (impossible here, and a reason for caution), fairness and stability checks, and a monitoring plan. AUC says only how well clients are ordered.
+Check calibration because pricing and provisions use the probabilities. Specify the decision rule and assumptions about loss and revenue. Test later clients when dated data become available and set up group comparisons, score drift checks and outcome-based monitoring.
 :::
 
 **What is the difference between the KS used in credit and the KS test?**
 
 ::: details Answer
-The statistic is the same: the maximum gap between the cumulative distributions of scores of defaulters and non-defaulters. Credit practice reads it as an effect size (0.3 to 0.5 is good). The test turns it into a p-value, which with thousands of clients is always tiny and says nothing about usefulness. Here it was 0.449 with a p-value of $10^{-188}$ and a shuffled-label maximum of 0.066.
+Start from the same maximum gap between the cumulative score distributions of defaulters and non-defaulters. In credit the gap describes ranking separation. The test p-value measures the evidence against identical distributions under its assumptions. In the boosting example the gap was 0.449 and the p-value was $1.3\times10^{-188}$. The shuffled-label results provide a scale for gaps under random ordering.
 :::
 
 **Why can a model with a better AUC be a worse model?**
 
 ::: details Answer
-AUC only uses the order. Balanced class weights left AUC at 0.772 but pushed the mean predicted probability to 0.435 against 0.221 observed, so any provision, price or expected loss computed from it is wrong. Also a model can rank well and be miscalibrated in one region, such as the high-risk tail, where the money is.
+Ordering may improve while probabilities get worse. In the weighted logistic example AUC stays close to the original, but the mean prediction is 0.4354 against 0.2212 observed. A price or loss estimate that uses those probabilities can be badly biased. Also inspect the highest-risk groups, where a probability error can matter even when the overall average looks close.
 :::
 
 ## Take it further
 
-**Extension.** The loss is not the same for every client. Replace the constant LGD by a model of the loss given default if you can find data, or draw LGD from a distribution (for example a beta with mean 0.45) and show how the profit interval widens. Then compare the per-client rule with the single cutoff over the sensitivity grid.
+**Extension.** Test a varying LGD. If you can find loss amounts and exposures at default, use them to estimate the unrecovered share. For a scenario exercise, draw LGD from a beta distribution, a distribution on the interval from zero to one, with a mean of 0.45. Compare the resulting profit interval with the constant-LGD case. Then compare the per-client rule with the single cutoff over the sensitivity grid.
 
-**References.**
+**References**
+
 - I-Cheng Yeh and Che-hui Lien, "The comparisons of data mining techniques for the predictive accuracy of probability of default of credit card clients", *Expert Systems with Applications* 36 (2009). The source of the data.
 - Naeem Siddiqi, *Credit Risk Scorecards* (Wiley, 2006). Binning, points and reason codes.
 - Glenn Brier, "Verification of forecasts expressed in terms of probability", *Monthly Weather Review* 78 (1950).
 
 ### Your project
 
-This chapter is project 1. Publish it as a public repository that a recruiter can read in five minutes.
+This is portfolio project 1. Prepare a public repository that a recruiter can read in five minutes.
 
-1. **Question and decision.** One sentence: who keeps a credit line, and what profit does the rule earn on untouched data, under which assumptions.
-2. **Structure.** `README.md`, `data/` (the file is licensed for sharing; or a script that downloads it), `notebooks/` or `src/` with functions, `tests/` with at least one test, `requirements` or `pyproject.toml`.
-3. **README.** The result in the first three lines (AUC with interval, calibration, profit per 1000 clients on test), the assumptions table, the sensitivity grid, the figures, and a section called "What this does not show" (no dates, behavioural clients, invented LGD and yield, fairness limits).
-4. **Rules.** Fix random seeds. Choose models, calibrators and cutoffs on validation and report the test set once. Never use `id` or sex as features. Say how you would monitor it.
-5. **Extend it** with your own choice: monotone constraints for the scorecard, a different loss model, or a bootstrap interval on the profit. Write what you tried and what did not work.
+1. **Decision.** Write one sentence that says who keeps a credit line, what the rule earns on the untouched test set, and under which assumptions.
+2. **Structure.** Include `README.md`, `data/` with the shareable source file or a download script, `notebooks/` or `src/` with your functions, `tests/` with at least one test, and `requirements` or `pyproject.toml`.
+3. **README.** Put the AUC with its interval, the calibration result and the test profit per 1,000 clients in the first three lines. Include the assumptions table, sensitivity grid and figures. Add a section called “What this does not show” covering missing dates, existing clients, assumed LGD and yield, and fairness limits.
+4. **Evaluation.** Fix the random seeds. Use training and validation to choose models, calibrators and cutoffs, then report the test set once. Exclude `id` and sex from the policy's features. Specify what to monitor before defaults arrive and what to check after.
+5. **Extension.** Choose monotonic scorecard constraints, a different loss model or a bootstrap interval for profit. Write what you tried and where it failed.
