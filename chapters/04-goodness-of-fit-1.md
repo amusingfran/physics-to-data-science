@@ -404,8 +404,8 @@ def ar1(rho, reps, n=14):
 
 R = 2000
 scen = {"errors right": rng.normal(size=(R, 14)),
-        "errors 1.5x too small": 1.5 * rng.normal(size=(R, 14)),
-        "errors 0.6x too big": 0.6 * rng.normal(size=(R, 14)),
+        "actual / quoted = 1.5": 1.5 * rng.normal(size=(R, 14)),
+        "actual / quoted = 0.6": 0.6 * rng.normal(size=(R, 14)),
         "correlated, rho = +0.8": ar1(.8, R),
         "correlated, rho = -0.5": ar1(-.5, R)}
 pv, rows = {}, []
@@ -684,6 +684,8 @@ Now ask how often the textbook cutoff would flag a true model at the fitted para
 | Pearson | 5% | 7.6% |
 | Deviance | 5% | 1.2% |
 
+These simulated rejection rates apply at the fitted Poisson means. Changing the generating parameters can change both rates.
+
 Plot the fitted spectrum and compare the simulated distributions with the dashed textbook curve. The dotted lines mark the observed scores.
 
 ```python hide
@@ -817,7 +819,7 @@ Choose a score before examining the result. Reproduce the fit and the noise assu
 
 ## Exercises
 
-Five exercises. Each stub fails its check; each solution passes.
+Use the checks below each exercise to see the expected return type and precision. Assume positive uncertainties and expected counts, both signs present for runs, and positive degrees of freedom after merging. If any condition fails in a real analysis, stop and review the test before computing a probability.
 
 **4.1** Write `chi2_test(y, yfit, sigma, n_par)` returning the chi-square, the degrees of freedom and the upper-tail p-value.
 
@@ -975,6 +977,8 @@ def dispersion_test(x):
 ```
 
 ## What a company would ask
+
+For each request, list the evidence you would need before signing off. The requests deliberately omit information.
 
 **“The sensor vendor reports reduced chi-square 1.05. Can we sign off?”**
 
