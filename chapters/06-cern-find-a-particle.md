@@ -10,13 +10,26 @@ summary: Recompute invariant masses, fit a peak on a background with a binned Po
 
 ## The problem
 
-A colleague at a payments company sends a plot of transactions per minute with a small bump at 3 a.m. and asks: "Is that a fraud ring, or noise?" It is the particle physicist's problem: a smooth background you do not fully know, a possible excess on top, and a cost if you are wrong either way. You must also say how many places you looked.
+A payments analyst spots a bump in the number of transactions per minute. Should the team investigate? If the analyst searched the whole night and reported the biggest bump, the chance of seeing an excess somewhere is part of the decision. A **local p-value** asks how often noise would produce a bump at least this large at one preselected minute. A **global p-value** asks how often the largest bump in a whole simulated night would reach that size. Every simulation has to repeat the search.
 
-This chapter uses the cleanest data for it: 100,000 CMS collisions with two muons. The signals are known particles, so you can check yourself. You will recompute a mass, fit peaks with a Poisson likelihood, test the fits, compare with tabulated masses, and compute the significance of a bump you did not know where to find.
+You can practice this reasoning on CMS collisions, where known particles give you peaks to check your work against.
+
+By the end you can
+
+- check the mass column against the measured momenta and energies,
+- fit the expected signal and background counts in each mass bin,
+- diagnose a bad fit and test whether a mass offset survives changes in the analysis,
+- report how surprising the strongest bump is across a search.
+
+Use [arrays](01-python-for-julia-users.html), [Poisson sampling and likelihood](02-probability-by-simulation.html), [fit curvature](03-least-squares-nist.html), [count diagnostics](04-goodness-of-fit-1.html) and [likelihood ratios](05-goodness-of-fit-2.html).
 
 ## The data
 
-Each row is one collision with two muons: energy, momentum components, transverse momentum, pseudorapidity, azimuth and charge for each muon, plus the pair's invariant mass `m`. The data are CMS open data from 2011, in the copy kept by the CMS education team. Muon 1 is always a "global" muon (type G); muon 2 is global or tracker-only (T). The columns carry no uncertainties, so everything in this chapter is Poisson counting.
+Each row is one selected 2011 CMS collision with two muons. The CMS education team distributes this copy of the open data. Each muon has energy, momentum components, transverse momentum `pt`, pseudorapidity `eta` (an angular coordinate relative to the beam), azimuth and charge. The column `m` is pair mass in GeV.
+
+Muon 1 is always global, reconstructed using the tracker and muon system. Muon 2 can also be tracker-only. The table gives no row-level uncertainties. The fits below model variation in event counts and account for detector smearing through the peak shape.
+
+Load the sample. `value_counts()` counts rows by category and `describe()` summarises ranges, with `50%` giving the median.
 
 ```python
 import numpy as np, pandas as pd
@@ -28,18 +41,26 @@ print(d.type2.value_counts().to_dict(), "| q1*q2 values:", (d.q1 * d.q2).unique(
 print(d[["e1", "pt1", "eta1", "e2", "pt2", "m"]].describe().round(2).loc[["min", "50%", "max"]])
 ```
 
-The file is clean: no missing values, and every pair has opposite charges. The mass spans 0.30 to 299 GeV, a factor of 1000. Energies reach 8.7 TeV for a single muon.
+The file contains 100,000 events and no missing values. Every charge product is negative, so these are opposite-charge pairs. The mass range reaches from 0.30 to 299.20 GeV.
 
 ## Mass from energy and momentum
 
-For two particles, $m^2 = (E_1+E_2)^2 - |\vec p_1 + \vec p_2|^2$ in units where $c = 1$. You know this from atomic physics as the invariant of a four-vector. Recompute it and compare with the column.
+Could you reconstruct the mass from the exported columns? Add the two four-momenta before taking the invariant. In units with $c=1$, two muons with energies 2 and 2 and opposite $x$ momenta 1 and $-1$ give $m=\sqrt{4^2-0^2}=4$ in those same units.
+
+$$m^2=(E_1+E_2)^2-|\vec p_1+\vec p_2|^2.$$
+
+Here $E_j$ and $\vec p_j$ are the energy and three-momentum of muon $j$. Define the calculation first. `np.maximum(m2, 0)` clips each value before the square root. Clipping keeps the calculation real and can conceal a negative mass squared, so inspect discrepancies against the stored mass.
 
 ```python
 def invariant_mass(e1, px1, py1, pz1, e2, px2, py2, pz2):
     """Invariant mass in GeV of a pair, in natural units (c = 1)."""
     m2 = (e1 + e2) ** 2 - (px1 + px2) ** 2 - (py1 + py2) ** 2 - (pz1 + pz2) ** 2
     return np.sqrt(np.maximum(m2, 0))
+```
 
+The function now accepts scalars or whole arrays. Pass one array per input column. The `*` expands the list of arrays into separate arguments, in the order of `cols`. Then compare absolute and relative differences, and use `pd.cut` to group the relative differences into mass intervals.
+
+```python
 cols = ["e1", "px1", "py1", "pz1", "e2", "px2", "py2", "pz2"]
 m_calc = invariant_mass(*[d[c].to_numpy() for c in cols])
 diff = np.abs(m_calc - d.m.to_numpy())
@@ -53,13 +74,21 @@ mu_mass = np.sqrt(np.maximum(d.e2 ** 2 - d.px2 ** 2 - d.py2 ** 2 - d.pz2 ** 2, 0
 print("sqrt(E^2 - p^2) of the second muon: median %.4f GeV (muon mass 0.1057)" % mu_mass.median())
 ```
 
-The recomputed mass agrees with the given one to 8e-5 GeV in the median, and to 0.013 GeV for 99.9% of events. The worst event is off by 0.83 GeV. The disagreement is a rounding effect that depends on the mass: the relative difference is 2.6e-3 below 1 GeV and 1e-6 above 30 GeV. At low mass, $m^2$ is a small difference of large squares, so four-decimal inputs lose digits. Only one event above 20 GeV differs by more than 0.1%. The energies are consistent with the muon mass: $\sqrt{E^2-p^2}$ has a median of 0.1057 GeV. I did not trace the single 0.83 GeV event further; it is a high-energy muon paired with a low-mass partner, where the cancellation is worst.
+| Check | Result |
+|---|---:|
+| Median absolute gap | $7.6\times10^{-5}$ GeV |
+| 99.9th percentile of the absolute gap | 0.013 GeV |
+| Largest absolute gap | 0.83 GeV |
+| Relative gap above 0.1% | 5,294 events |
+| Of those, above 20 GeV | 1 event |
+| Median relative gap at or below 1 GeV | $2.6\times10^{-3}$ |
+| Median relative gap above 30 GeV | $10^{-6}$ |
 
-::: note Physics bridge
-This is a propagation-of-error problem you know from spectroscopy: a small quantity computed as a difference of large ones. The fix is not statistics, it is knowing which rows to distrust. Use the given `m` and keep the recomputation as a check.
-:::
+The second muon's median reconstructed mass is 0.1057 GeV, consistent with the muon mass. For the worst pair, the second muon carries high energy. Subtracting nearly equal squares amplifies input rounding at low pair mass. This is consistent with the pattern, and the exact cause of the worst row remains unverified. Use the stored `m` for the fits.
 
-Now the whole spectrum. A log-log plot with bins of constant relative width is the natural view when the range is three decades.
+Where are the peaks? Use a histogram, which counts events between successive edges. If two bins each contain 6 events and their widths are 1 and 2 GeV, their heights per unit mass are 6 and 3 events per GeV. Divide each count by its own width to compare them.
+
+Plot the event density on logarithmic axes. `np.geomspace` creates edges with a constant ratio, giving wider bins at higher mass. `np.diff` subtracts successive edges.
 
 ```python hide
 fig, ax = plt.subplots()
@@ -76,13 +105,25 @@ ax.set_title("Three decades of mass, and known particles stand out")
 plt.show()
 ```
 
-The continuum falls by four orders of magnitude, and on it sit the rho/omega region near 0.8 GeV, the phi at 1.02, the J/psi at 3.1, the psi(2S) at 3.7, the Upsilon family near 9.5 and the Z at 91. The shelf between 2 and 8 GeV and the turn-on below it most likely come from the muon selection and trigger thresholds rather than from physics. I did not verify that. It is a reminder that "background" includes your detector.
+Look for rho/omega, phi, J/psi, psi(2S), the Upsilon family and Z in order of increasing mass. The smooth contribution beneath them is the continuum. It falls by roughly four orders of magnitude in the plot. The shelf and rise at low mass may reflect the detector trigger, which selects events for recording, or other muon selection rules. This plot alone cannot identify their cause.
+
+**Quick check.** If you compare counts directly, which of two equally dense bins tends to look larger?
+
+::: details Answer
+The wider bin has more events. Divide by the width when displaying events per unit mass. Keep the counts when fitting a Poisson model.
+:::
 
 ## A peak on a falling background
 
-In a narrow window the background is smooth, and a smooth function is well described by $\exp(b_0 + b_1 (m - c))$. The signal is a peak whose width is the detector resolution, not the natural width of the J/psi (93 keV, far below anything the detector sees). So the model for the expected count in bin $i$ is $\mu_i = N\,\mathrm{P}_i(m_0,\sigma) + B_i$, where $\mathrm{P}_i$ is the Gaussian probability inside the bin.
+How many of the events near J/psi belong to the peak? Give each bin an expected signal count and an expected background count. The **yield** is the expected number of signal events for the whole peak. The **resolution** is the spread added by measurement. For J/psi that spread dominates its intrinsic, or natural, width of 93 keV.
 
-You fit it with the binned Poisson likelihood, $-\ln L = \sum_i (\mu_i - n_i \ln \mu_i)$. Do not use least squares with $\sqrt{n}$ errors: it is biased when counts are low, and it gives zero weight to empty bins. Errors come from the curvature of $-\ln L$ at the minimum, as in chapter 3 but with Poisson instead of Gaussian noise. The block below defines everything once. It is long, but each function is a few lines.
+For a hand example, give the signal a yield of 20 and put one quarter of its probability in one bin. That bin expects $20/4=5$ signal events. Add 3 expected background events to get 8 in total.
+
+$$\mu_i=N\,P_i(m_0,\sigma)+B_i.$$
+
+Here $\mu_i$ is the expected count in bin $i$, $N$ is the yield, $P_i$ is the Gaussian probability between the bin edges, $m_0$ is its centre and $\sigma$ its standard deviation. Approximate $B_i$ by the bin width times the background density $\exp(b_0+b_1(m_i-c))$ at the midpoint $m_i$. The coefficients $b_0,b_1$ set the level and slope on a log scale, and $c$ is a fixed reference mass.
+
+Define `counts` to return edges and counts, then `gauss_bins` to subtract the cumulative Gaussian probabilities at each pair of edges. `bkg` returns a matching array of expected background counts. `voigt_bins` prepares for the Z fit, where the measured profile combines the natural line shape with Gaussian smearing.
 
 ```python
 from scipy import optimize, stats, special
@@ -102,6 +143,19 @@ def voigt_bins(e, mu, s, g, sub=5):                      # Gaussian resolution x
 def bkg(e, c, b):                                        # exp of a polynomial in (m - c), integrated as width * value at the centre
     x = (e[1:] + e[:-1]) / 2 - c
     return np.diff(e) * np.exp(np.polyval(np.asarray(b)[::-1], x))
+```
+
+Each array of bin totals has one fewer element than its edge array. A unit-yield signal gives probabilities, so multiplying by the yield gives events per bin.
+
+Which fit makes those counts plausible? The **binned Poisson likelihood** multiplies the Poisson probabilities for the independent bin counts at their model means. Minimising its negative logarithm picks the best fit. Dropping terms constant in the parameters gives
+
+$$-\log L=\sum_i(\mu_i-n_i\log\mu_i),$$
+
+where $n_i$ is the observed count. Even when $n_i=0$, the term $\mu_i$ penalises a large prediction. Least squares with observed $\sqrt{n_i}$ error bars gives zero estimated variance in an empty bin and can bias sparse-count fits.
+
+Define the negative log-likelihood and the numerical minimiser. The curvature helper estimates the Hessian, the matrix of second derivatives, and inverts it to approximate parameter covariance as in [Chapter 3](03-least-squares-nist.html). The last helper computes the Poisson deviance, the fit discrepancy used in the next section.
+
+```python
 
 def nll(t, f, e, n):                                     # Poisson negative log-likelihood, constants dropped
     u = np.clip(f(t, e), 1e-12, None)
@@ -126,6 +180,10 @@ def hessian_err(f, t, e, n):
 def deviance(n, u):                                      # 2 * sum( n ln(n/u) - (n - u) ), with 0 ln 0 = 0
     return 2 * np.sum(np.where(n > 0, n * np.log(np.where(n > 0, n, 1) / u), 0) - (n - u))
 ```
+
+These helpers return either a scalar score or a fit result. The statistical standard error comes from the covariance diagonal. It describes repeated-sample variation under the fitted model.
+
+Should the peak have one width? Compare one Gaussian with two sharing a centre. The second model lets a narrow core and a wider component share the yield. Define both models and the routine that fits a selected window. Exponentiating a log-width or log-yield keeps the corresponding quantity positive.
 
 ```python
 def make_model(shape, c, deg=1):
@@ -157,6 +215,13 @@ def run(shape, lo, hi, w, deg=1, c=None, start=None):
     return dict(shape=shape, e=e, n=n, u=u, f=f, t=r.x, nll=r.fun, dev=deviance(n, u), dof=len(n) - k,
                 mu=r.x[1], mu_err=hessian_err(f, r.x, e, n)[1], N=np.exp(r.x[0]))
 
+```
+
+`run` returns a dictionary, so you can retrieve the fitted mass and count predictions by key. When fitting two Gaussians it starts from the simpler fit. This warm start helps the optimiser find a better minimum.
+
+Now fit both shapes over the same window. The Particle Data Group (PDG) masses provide reference values for later comparison.
+
+```python
 PDG = {"J/psi": 3.0969, "Upsilon(1S)": 9.4603, "Z": 91.19}
 j1 = run("1G", 2.6, 3.6, 0.02, c=3.1)
 j2 = run("2G", 2.6, 3.6, 0.02, c=3.1)
@@ -168,11 +233,24 @@ print("2G: core sigma %.1f MeV (%.0f%% of the peak), wide sigma %.1f MeV" % (1e3
 print("PDG %.4f: fitted mass is off by %+.1f MeV (%+.2f%%)" % (PDG["J/psi"], 1e3 * (j2["mu"] - PDG["J/psi"]), 100 * (j2["mu"] / PDG["J/psi"] - 1)))
 ```
 
-Two fits of the same window (2.6 to 3.6 GeV, 20 MeV bins). A single Gaussian gives a mass of 3.0927 GeV, a yield of 6650 events and a deviance of 156.1 for 45 degrees of freedom. A core plus a wider Gaussian with the same mean gives the same mass (3.0927 GeV) and a deviance of 51.9 for 43. The core has $\sigma$ = 23.8 MeV and carries 60% of the peak; the second Gaussian has $\sigma$ = 48.4 MeV. The yield rises to 6824 because the wide component captures events the single Gaussian called background.
+| J/psi fit, 2.6–3.6 GeV in 20 MeV bins | Mass (GeV) | Yield (events) | Deviance / degrees of freedom |
+|---|---:|---:|---:|
+| One Gaussian | 3.0927 | 6,650 | 156.1 / 45 |
+| Two Gaussians | 3.0927 | 6,824 | 51.9 / 43 |
+
+The wider component assigns more events to the peak. The fitted core standard deviation is 23.8 MeV and the wide standard deviation is 48.4 MeV. The core carries 60% of the signal. Use the next section to decide whether the lower deviance is enough.
 
 ## Pulls, deviance and a null you can trust
 
-The pull of a bin is $(n_i - \mu_i)/\sqrt{\mu_i}$. If the model is right, pulls are roughly standard normal and show no pattern. The deviance, $D = 2\sum_i [n_i \ln(n_i/\mu_i) - (n_i-\mu_i)]$, is the likelihood ratio against the saturated model that has one free parameter per bin. For large counts it follows $\chi^2$ with (bins minus fitted parameters) degrees of freedom. For small counts that is only approximate, so check it.
+Where does the model miss? A **pull**, as in [Chapter 4](04-goodness-of-fit-1.html), divides the residual by its modelled noise scale. For Poisson counts it is $(n_i-\mu_i)/\sqrt{\mu_i}$. A bin with 8 observed and 4 expected has pull $(8-4)/2=2$. Look for runs of positive or negative pulls across neighbouring bins, especially when expected counts are large enough for the pulls to be roughly normal.
+
+To summarise the disagreement, compare with a **saturated model**, which fits every bin separately at its observed count. The **Poisson deviance** is twice the improvement in log-likelihood from that flexibility.
+
+$$D=2\sum_i[n_i\log(n_i/\mu_i)-(n_i-\mu_i)].$$
+
+For the first bin of exercise 6.2, take $n_i=0$ and $\mu_i=1$. The logarithm term tends to zero, leaving $2[0-(0-1)]=2$. With large expected counts and a regular fit, deviance is approximately chi-square. The degrees of freedom, the number of independent directions left after fitting, are the number of bins minus the number of fitted parameters here.
+
+Plot the fitted counts above their pulls. The displayed count error bars represent $\sqrt{n_i}$ for visual orientation. The pulls use the fitted Poisson noise scale.
 
 ```python hide
 fig, (a, b) = plt.subplots(2, 1, sharex=True, figsize=(7.2, 5.2), gridspec_kw=dict(height_ratios=[3, 1.4]))
@@ -188,6 +266,10 @@ b.axhline(0, color=C.muted, lw=1); b.axhspan(-2, 2, color=C.grid, alpha=.5)
 b.set_ylabel("pull"); b.set_xlabel("dimuon invariant mass m (GeV)")
 plt.show()
 ```
+
+Follow the orange pulls from the centre into the shoulders. Positive pulls at the top mean the model predicts too few counts there. The weaker pattern for the two-component fit is consistent with resolution tails, for example if momentum precision varies across events.
+
+Would noise produce the observed deviance? Use the **parametric bootstrap** from [Chapter 4](04-goodness-of-fit-1.html). Each **toy** is an entire simulated histogram analysed like the data. Draw the bin counts at the fitted means and refit each toy before calculating deviance.
 
 ```python
 rng = np.random.default_rng(6)
@@ -205,13 +287,22 @@ for name, r, td in (("1G", j1, td1), ("2G", j2, td2)):
 print("largest |pull|, 1G: %.1f, 2G: %.1f" % tuple(np.abs((r["n"] - r["u"]) / np.sqrt(r["u"])).max() for r in (j1, j2)))
 ```
 
-The pulls of the single Gaussian have the shape of a failed fit: the top of the peak is under-predicted, the shoulders alternate in sign, and the largest pull is 4.8. The two-Gaussian pulls stay within 2.4. This says the resolution function has tails, because the momentum error varies from event to event.
+| Model | Toy mean | Toy SD (chi-square SD) | Toy tail fraction | Chi-square p-value | Largest absolute pull |
+|---|---:|---:|---:|---:|---:|
+| One Gaussian | 44.5 | 9.6 (9.5) | 0 of 200 | $3.51\times10^{-14}$ | 4.8 |
+| Two Gaussians | 42.7 | 8.9 (9.3) | 0.145 | 0.165 | 2.4 |
 
-To trust the deviance as a statistic, simulate. Each toy is drawn from the fitted model, **refitted**, and its deviance recorded. For the single Gaussian the toys give a mean of 44.5 (dof 45) and a standard deviation of 9.6 (the $\chi^2$ value is 9.5); no toy comes close to 156. For two Gaussians the toys give a mean of 42.7 (dof 43), a standard deviation of 8.9, and 14.5% of toys lie above the data's 51.9. So the two-Gaussian fit is acceptable (p = 0.145 by toys, 0.165 by $\chi^2$), and the $\chi^2$ approximation is fine here because the bins near the peak hold hundreds of counts. With 200 toys the toy p-value has an uncertainty of about 0.025.
+The one-Gaussian discrepancy is larger than all the simulated ones. A zero count of exceedances leaves the tail probability unresolved at this simulation size. For the two-Gaussian fit, the data are compatible with the simulated reference, and chi-square gives a similar decision. The Monte Carlo standard error of 0.145 is about 0.025, from $\sqrt{0.145(1-0.145)/200}$.
+
+**Quick check.** Why refit each toy?
+
+::: details Answer
+Fitting absorbs some variation. The observed deviance benefited from fitting, so give each simulated data set the same opportunity.
+:::
 
 ## Is the mass right?
 
-The fit gives a statistical error of well under a MeV. The PDG value is outside it by many times that. Before blaming the detector, check that the result does not depend on the choices you made: window, bin width, background shape.
+What would change if you used narrower bins or a different window? Keep the two-Gaussian shape and repeat the fit. Vary the window, the bin width and the background degree, the highest power in its log-density polynomial.
 
 ```python
 rows = []
@@ -222,13 +313,25 @@ for lo, hi, w, deg in [(2.6, 3.6, .02, 1), (2.7, 3.5, .02, 1), (2.8, 3.4, .02, 1
 print(pd.DataFrame(rows).to_string(index=False))
 ```
 
-The mass moves by at most 0.3 MeV across seven variants, from 3.0927 to 3.0930 GeV, and the shift from the PDG value stays between -3.9 and -4.2 MeV. The statistical error is 0.4 to 0.5 MeV, so the fitted mass is about ten standard errors below 3.0969 GeV, and no analysis choice moves it. That is a calibration offset (momentum scale and alignment of the 2011 data as released), not a measurement of the J/psi mass. A real analysis would calibrate on this very peak.
+Look down `shift_MeV` first. Across the seven variants the offsets from the PDG reference range from $-4.2$ to $-3.9$ MeV. The standard errors span 0.43 to 0.46 MeV. A shift that large relative to those standard errors warrants checking the calibration, the mapping from detector readings to physical momenta. Stability across these choices does not isolate the cause. An analysis intended to measure masses would calibrate and quantify systematic uncertainties using known peaks.
 
-Two cautions from the table. The 40 MeV-bin fit has a deviance of 34 for 18 degrees of freedom (p about 0.01), the 10 MeV fit 110 for 93: the goodness-of-fit verdict depends on the binning, so choose it before you look. And my first version of the 40 MeV fit started from a generic guess and landed in a local minimum with a deviance of 104. The mass was the same, the deviance was not. Start the harder model from the solution of the simpler one, as `run` now does, and compare deviances before trusting a fit.
+Compare `dev_over_dof` separately. The 40 MeV bins give 34/18 and the 10 MeV bins give 110/93. The goodness-of-fit decision can change with binning even when the fitted mass barely moves. Choose a default binning before reviewing the results.
+
+::: details Going deeper
+A local minimum can fit the centre while fitting the rest poorly. Compare objective values across starts. The current helper starts the harder fit from the simpler one.
+:::
+
+**Quick check.** Does a small statistical error make the PDG offset a precise estimate of a detector fault?
+
+::: details Answer
+It tells you that sampling variation under the fit is too small to explain the shift comfortably. Finding the cause requires a separate calibration and a study of model and detector uncertainties.
+:::
 
 ## The Upsilon family and the Z
 
-The same machinery works at 9.5 GeV and 91 GeV. At the Upsilon there are three states close together, so the model has three Gaussians. Their widths scale with the mass (the resolution is a fixed fraction of it), and each has its own mass and yield. The background needs a quadratic in the exponent because the continuum there is not a straight line on a log scale.
+When should you change the shape? Near Upsilon, three states contribute overlapping peaks. Give each an ordered centre and its own yield. Tie their standard deviations to a common fraction of the mass, and allow a curved log-background through a quadratic term. Near Z, the natural width is comparable to the resolution. A **Voigt profile** is the convolution of the intrinsic Breit–Wigner line shape and the Gaussian measurement error.
+
+Fit the Upsilon states from several starting values and keep the fit with the lowest objective. The mass errors propagate the fit covariance through the ordered-centre calculation.
 
 ```python
 def ups_masses(t):                                       # ordered by construction: 1S < 2S < 3S
@@ -254,12 +357,32 @@ for name, mm, ee, pp, yy in zip(["1S", "2S", "3S"], mu_u, err_u, pdg_u, np.exp(t
     print("Upsilon(%s): mass %.4f +- %.4f GeV, PDG %.4f, shift %+.1f MeV (%+.2f%%), yield %.0f" % (name, mm, ee, pp, 1e3 * (mm - pp), 100 * (mm / pp - 1), yy))
 print("1S resolution: %.0f MeV; deviance %.1f for %d dof, p = %.3f" % (1e3 * np.exp(tu[0]), deviance(nu, uu), len(nu) - len(tu), stats.chi2.sf(deviance(nu, uu), len(nu) - len(tu))))
 
+```
+
+| State | Mass (GeV) | Standard error (GeV) | Yield | Shift from PDG |
+|---|---:|---:|---:|---:|
+| 1S | 9.4434 | 0.0032 | 2,095 | $-16.9$ MeV ($-0.18\%$) |
+| 2S | 10.0097 | 0.0096 | 656 | $-13.6$ MeV ($-0.14\%$) |
+| 3S | 10.3334 | 0.0127 | 497 | $-21.8$ MeV ($-0.21\%$) |
+
+The 1S resolution is 88 MeV. Deviance is 64.4 for 50 degrees of freedom, giving the approximate chi-square p-value of 0.083. The fractional shifts are of a similar order to the J/psi shift of $-0.13\%$.
+
+Compare the Z Gaussian with a Voigt of fixed natural width. Use the same window and binning in both fits.
+
+```python
 zg = run("1G", 70, 115, 1.0, c=90); zv = run("V", 70, 115, 1.0, c=90)
 for r, name in ((zg, "Gaussian"), (zv, "Voigt (natural width 2.495 GeV)")):
     print("Z, %s: mass %.3f +- %.3f GeV, shift %+.2f GeV (%+.2f%%), deviance %.0f for %d dof" % (
         name, r["mu"], r["mu_err"], r["mu"] - PDG["Z"], 100 * (r["mu"] / PDG["Z"] - 1), r["dev"], r["dof"]))
 print("Z Gaussian resolution in the Voigt fit: %.2f GeV" % np.exp(zv["t"][2]))
 ```
+
+| Z model | Mass (GeV) | Standard error (GeV) | Deviance / degrees of freedom | Shift from PDG |
+|---|---:|---:|---:|---:|
+| Gaussian | 90.752 | 0.042 | 324 / 40 | $-0.44$ GeV ($-0.48\%$) |
+| Voigt | 90.760 | 0.039 | 109 / 40 | $-0.43$ GeV ($-0.47\%$) |
+
+The Voigt fit uses a 2.495 GeV natural width and estimates a 1.33 GeV Gaussian resolution. Plot both Z fits alongside the Upsilon fit. The dotted markers are reference masses.
 
 ```python hide
 fig, (a, b) = plt.subplots(1, 2, figsize=(7.6, 3.6))
@@ -279,17 +402,19 @@ fig.suptitle("Fitted masses sit below the PDG lines (dotted)", x=0.01, ha="left"
 plt.show()
 ```
 
-The Upsilon fit gives 1S, 2S and 3S masses of 9.4434 +- 0.0032, 10.0097 +- 0.0096 and 10.3334 +- 0.0127 GeV, with yields of 2095, 656 and 497 events and a 1S resolution of 88 MeV. The deviance is 64.4 for 50 degrees of freedom (p = 0.083), acceptable. The shifts from PDG are -16.9, -13.6 and -21.8 MeV, or -0.18%, -0.14% and -0.21%, similar to the -0.13% of the J/psi.
+The Voigt helps considerably. Its deviance still gives an approximate chi-square tail probability near $3\times10^{-8}$. Radiation can move reconstructed masses into a low-mass tail and measurement errors can depart from Gaussian. These are explanations to test. An asymmetric tail can also pull a fitted centre down. The larger fractional Z shift makes a single common scale correction doubtful.
 
-The Z is different. A Gaussian puts it at 90.752 +- 0.042 GeV (deviance 324 for 40 dof). The Z has a natural width of 2.495 GeV, comparable to the resolution, so the line shape is a Breit-Wigner convolved with a Gaussian, a Voigt profile. With the width fixed at the PDG value, the deviance drops to 109 for 40, the mass is 90.760 +- 0.039 GeV, and the Gaussian resolution is 1.33 GeV. That is a large improvement and still a rejection: p is about 3e-8. Something is left, probably radiative tails to low mass and non-Gaussian resolution. The mass shift is -0.43 GeV, or -0.47%: larger in relative terms than at the J/psi and Upsilon, so it is not one fractional scale factor. The mean of a distribution with a low-mass tail also sits below the peak, which would push in the same direction. I did not test that.
+**Quick check.** Does a large decrease in deviance make the Z model adequate?
 
-::: note When the first model fails
-Three different fixes appeared: add a Gaussian (J/psi, resolution tails), tie widths to the mass (Upsilon), use the physics line shape (Z). Choose the fix from the residuals and from what you know, not by adding components until the p-value looks good.
+::: details Answer
+The decrease ranks the two models. To check adequacy, compare the remaining discrepancy with what that model predicts under repetition.
 :::
 
 ## How significant is a bump, and where did you look?
 
-For a known particle the question is easy. You expect a peak at 3.097 GeV, you see one, and the likelihood ratio between "background only" and "background plus peak" is enormous.
+How much does a peak improve the fit? Compare the best background-only fit with the best background-plus-peak fit to the same counts. Use $q=2(\ell_1-\ell_0)$, where $\ell_1$ and $\ell_0$ are their maximised log-likelihoods. For example, with negative log-likelihoods of 8 without the peak and 6 with it, $q=2(8-6)=4$.
+
+Compute this gain for the known J/psi region, using the fitted two-Gaussian peak from above. The centre was fitted within the window.
 
 ```python
 eb, nb_ = counts(2.6, 3.6, 0.02)
@@ -298,7 +423,13 @@ q_jpsi = 2 * (r0.fun - j2["nll"])
 print("J/psi: q = 2 (NLL_background_only - NLL_with_peak) = %.0f, sqrt(q) = %.0f" % (q_jpsi, np.sqrt(q_jpsi)))
 ```
 
-At this size the null distribution does not matter. It matters when the bump is small and you did not know where to look. Two things break the textbook result $q \sim \chi^2_1$. The yield $N \ge 0$ sits on the boundary of its range under the null, so $q = 0$ half the time and the other half follows $\chi^2_1$: a mixture $\tfrac12\chi^2_0 + \tfrac12\chi^2_1$. And if the position $M_0$ is also free, it has no meaning under the null (a peak of zero height is nowhere in particular), so Wilks' theorem does not apply at all. Both can be tested by simulation on a window where there is no particle.
+The score is 18,313 and its square root is 135. This is a large likelihood gain. An exact tail probability would require calibration for that fit.
+
+What does background alone produce at a **fixed** trial mass? An upward fluctuation can give a positive yield. A downward one tends to put the yield at zero, the boundary of the allowed range. Under regular large-sample conditions the fixed-position null distribution is $\tfrac12\chi^2_0+\tfrac12\chi^2_1$, where $\chi^2_0$ is a point mass at zero. The **local p-value** for $q>0$ is half the ordinary chi-square upper-tail probability. At $q=0$, every null score is at least as extreme and the p-value is one.
+
+When you scan peaks of unknown position, position is undefined at zero yield, so the regular conditions for Wilks' theorem from [Chapter 5](05-goodness-of-fit-2.html) fail. The **look-elsewhere effect** is the extra chance for noise to produce a large score somewhere in the search. For example, if one scan gives scores $1,4,2$ at three locations, record 4 as its search score. Do the same in every null toy.
+
+Set up the 40–75 GeV window and fit an exponential of a quadratic to the counts. `X` has one row per mass bin and stores the constant, linear and quadratic terms. `bg_fit` updates the background parameters using the likelihood slope and curvature (Newton updates).
 
 ```python
 lo, hi, w = 40, 75, 0.5                                  # between the Upsilon and the Z: smooth and falling
@@ -314,7 +445,11 @@ def bg_fit(n, beta=None, iters=10):
         mu = w * np.exp(X @ beta)
         beta += np.linalg.solve(X.T @ (mu[:, None] * X), X.T @ (n - mu))
     return beta
+```
 
+The fitted background coefficients predict a mean count in each bin. Set up one Gaussian template per trial position. Then define `scan` to fit a nonnegative signal and refit the background at each position. It uses Fisher scoring, an iterative update based on the expected likelihood curvature. You can read `T` as a table with trial positions down the rows and bins across the columns.
+
+```python
 M0 = np.arange(44, 71.01, 0.5)                           # trial positions
 T = np.array([gauss_bins(e0, mu, 0.012 * mu) for mu in M0])   # unit-yield Gaussian, resolution 1.2% of the mass
 
@@ -337,6 +472,11 @@ def scan(n, beta, iters=15):
     a0 = w * np.exp(X @ beta)
     return 2 * (n * np.log(mu / a0) - (mu - a0)).sum(1), th[:, 0]
 
+```
+
+The scan returns one $q$ and one yield per trial. Run it on the observed counts and compare the background optimiser against SciPy's general-purpose fit.
+
+```python
 beta0 = bg_fit(n0)
 ref = optimize.minimize(lambda b_: np.sum(w * np.exp(X @ b_) - n0 * (X @ b_)), beta0 * 0.9, method="BFGS").x
 print("background fit: Newton vs scipy differ by %.1e; deviance %.1f for %d dof" % (
@@ -346,7 +486,13 @@ j = int(np.argmax(q0))
 print("data: largest q = %.2f at M0 = %.1f GeV, fitted yield %.0f events" % (q0[j], M0[j], N0[j]))
 ```
 
-The scan refits the background together with the signal at every position, all positions at once. Check it against a slow, general-purpose optimiser on toy data.
+The background deviance is 52.0 for 67 degrees of freedom. The fitted background coefficients agree to $3.3\times10^{-8}$. The observed scan picks the following candidate.
+
+| Position | Yield | Largest $q$ |
+|---:|---:|---:|
+| 51.0 GeV | 21 events | 2.09 |
+
+Before simulating many scans, compare the fast routine with the slower Nelder–Mead optimiser at the winning position of each validation toy.
 
 ```python
 def exact_q(n, k):
@@ -366,7 +512,9 @@ gaps = np.array(gaps)
 print("40 toys, at the best position: scan vs Nelder-Mead differ by at most %.3f (mean %.4f)" % (np.abs(gaps[:, 0] - gaps[:, 1]).max(), (gaps[:, 0] - gaps[:, 1]).mean()))
 ```
 
-Now the toys. Each one is a data set drawn from the background-only fit, refitted and scanned. We record the statistic at one fixed position (the 57 GeV bin) and the largest value over all positions.
+Across 40 validation toys the differences round to zero at three decimal places. This checks the implementation at those winning positions. A fixed number of iterations does not certify convergence. Before quoting a discovery, compare a longer run with these scores, check the background fit and independent optimiser for convergence, and repeat the comparison at zero signal and at interior solutions. Record failures and investigate them before trusting the simulated tail.
+
+Now simulate background counts, refit the background and scan each toy. Save both the score at the fixed 57 GeV trial and the maximum anywhere. The two arrays answer different questions.
 
 ```python
 n_toys = 3000
@@ -381,11 +529,11 @@ for thr in (1.0, 2.71, 3.84, 6.63):
         thr, (q_fixed > thr).mean(), 0.5 * stats.chi2.sf(thr, 1), stats.chi2.sf(thr, 1)))
 ```
 
-The J/psi has $q$ = 18313, so $\sqrt q$ = 135. The J/psi is a known particle, and the result does not need a calibrated null.
+The fixed score lands at zero in 0.511 of the toys, close to the predicted half. For positive thresholds the simulated tails are close to the half-chi-square column. The ordinary chi-square tail would double the local probability given by the mixture.
 
-On the window with no particle, the background fit is good (deviance 52.0 for 67 dof, and my Newton routine agrees with scipy to 3e-8). The scan of 55 trial positions on the real data finds a best bump of $q$ = 2.09 at 51.0 GeV with a fitted yield of 21 events. The vectorised scan matches a slow Nelder-Mead fit to three decimals on 40 toys, which is the reason to trust it for 3000.
+For the winner, use the **global p-value**, the null probability that the maximum score in the whole search reaches the observed maximum. With $B$ toys and $a$ maxima at least as large as the observation, use $(1+a)/(1+B)$. For toy maxima $2,3,5$ and an observed maximum of 4, the estimate is $(1+1)/(1+3)=1/2$. The plus one gives a finite minimum probability even when no toy reaches the threshold.
 
-The fixed-position numbers agree with the half-and-half mixture, not with $\chi^2_1$: the naive p-values would be twice too large (conservative) at a position chosen in advance. Now the largest value over all positions, which is what you quote if you scan and report the best bump.
+Use `q_max` for the global tail and the fixed-position mixture for the local tail at the winner. The **trials factor** is their ratio at the observed score.
 
 ```python
 q_obs = q0.max()
@@ -397,9 +545,21 @@ print("data: q = %.2f, local p = %.3f, global p = %.3f (trials factor %.1f)" % (
 print("median of the best q in background-only toys: %.2f; 95th percentile %.2f" % (np.median(q_max), np.quantile(q_max, .95)))
 ```
 
-The numbers: for the data, local p = 0.074 but global p = 0.913, a trials factor of 12.3. In background-only toys the best bump has a median $q$ of 3.98 and a 95th percentile of 9.01, and 15.5% of toys have a best bump with $q > 6.63$, which at a fixed position would happen 0.5% of the time. With 3000 toys, a global p of 0.913 has an uncertainty of about 0.005, and a global p near 0.02 about 13% of itself.
+| Observed bump | Result |
+|---|---:|
+| Local p-value | 0.074 |
+| Global p-value | 0.913 |
+| Trials factor | 12.3 |
+| Median null maximum $q$ | 3.98 |
+| 95th percentile of null maxima | 9.01 |
 
-The same machinery on a real excess. Take the same window and add 45 events of a fictitious particle at 61.3 GeV with the detector resolution. Then ask what the scan says.
+Background alone often produces a winner this strong somewhere. Neighbouring trial positions overlap, so the 55 trials behave differently from 55 independent tests. At $q=6.63$ about 0.5% of the fixed-position trials exceed the threshold, while 15.5% of whole toy searches do.
+
+::: details Going deeper
+For a tail fraction $p$ estimated from $B$ independent toys the standard error is roughly $\sqrt{p(1-p)/B}$. With 3,000 toys it is about 0.005 at $p=0.913$. At $p=0.02$ it is about 13% of the tail fraction itself. These errors describe simulation precision conditional on the assumed background.
+:::
+
+What happens when a peak is present? **Inject** a signal by adding simulated masses to the observed histogram. Rescan with the same settings and convert each p-value to the normal score with the same upper-tail probability. `stats.norm.isf` does that conversion.
 
 ```python
 inj = rng.normal(61.3, 0.012 * 61.3, 45)
@@ -409,7 +569,17 @@ pl = 0.5 * stats.chi2.sf(qi[k], 1); pg = (1 + (q_max >= qi[k]).sum()) / (1 + n_t
 print("injected 45 events at 61.3 GeV: best bump at %.1f GeV, yield %.0f, q = %.1f" % (M0[k], Ni[k], qi[k]))
 print("local p = %.1e (%.1f sigma), global p = %.1e (%.1f sigma)" % (pl, stats.norm.isf(pl), pg, stats.norm.isf(pg)))
 ```
-The scan finds the injected particle at 61.5 GeV with a yield of 39 events (45 were added), $q$ = 10.6. The local p-value is 5.6e-4 (3.3 sigma). The global p-value is 2.1e-2 (2.0 sigma). The look-elsewhere effect took more than a sigma away. That is why particle physics asks for 5 sigma local, and why you should state how many positions, windows and cuts you tried before you found a bump, whether in a collider or in a fraud monitor.
+
+| Added signal | Recovered position | Fitted yield | Largest $q$ |
+|---|---:|---:|---:|
+| 45 events at 61.3 GeV | 61.5 GeV | 39 events | 10.6 |
+
+| Tail | p-value | Normal score |
+|---|---:|---:|
+| Local | $5.6\times10^{-4}$ | $3.3\sigma$ |
+| Global | $2.1\times10^{-2}$ | $2.0\sigma$ |
+
+Plot the searches and the two reference tails together.
 
 ```python hide
 fig, (a, b) = plt.subplots(1, 2, figsize=(7.6, 3.6))
@@ -426,13 +596,31 @@ b.set_title("Looking everywhere costs", fontsize=11); b.legend(fontsize=8)
 plt.show()
 ```
 
-::: note Limits
-The scan uses a fixed resolution of 1.2% of the mass and a fixed Gaussian shape; a free width would add another dimension to the look-elsewhere effect. The toys assume the fitted background is the truth. The injected signal is a test of the method, not a discovery.
+At a given $q$, compare the simulated fixed-position and maximum tails in the right panel. Discovery claims need a stringent threshold, commonly quoted as five sigma in particle physics, and an explicit account of searches over positions, windows and selections. This injection tests the method. The null calibration is conditional on the fitted background and the scan's assumed Gaussian signal with resolution 1.2% of the trial mass. Freeing the width would also need to be reflected in each toy search.
+
+**Quick check.** A colleague saves just the fixed-position score from each toy but reports the biggest bump in the data. What should they save?
+
+::: details Answer
+Save the maximum from every toy after repeating the same search. Use that reference for the winning bump.
 :::
+
+How sensitive is a planned count experiment? The **Asimov significance** approximates the median discovery significance by evaluating the likelihood ratio on the expected counts instead of one random sample. For known background mean $b>0$ and expected signal count $s$, set the representative count to $s+b$. For $s=10$ and $b=100$, the count is 110, compared against a background expectation of 100.
+
+$$Z=\sqrt{2[(s+b)\log(1+s/b)-s]}.$$
+
+This is the square root of the one-bin likelihood gain evaluated at the expected count. For the example it is $\sqrt{2[110\log(1.1)-10]}$. When $s\ll b$ it approaches $s/\sqrt b$. Estimating the background adds uncertainty and this calculation does not include a search over positions.
+
+| If you need to | Use |
+|---|---|
+| Verify a mass column | Reconstruct from the four-momenta and inspect differences by mass |
+| Locate a poor fit | Plot pulls and compare deviance with refitted toys |
+| Judge the winning bump | Calibrate the maximum over the full search |
+
+Check the inputs, fit counts with bin-integrated expectations and separate goodness of fit from mass accuracy. Match the null simulation to the decision rule.
 
 ## Exercises
 
-Five short exercises on the building blocks. Each is tested against hand-computed values.
+**6.1** Write `invariant_mass` for the pair. Return one mass per pair when the energy and momentum inputs are arrays. Start by adding like components.
 
 ```python exercise=6.1
 def invariant_mass(e1, px1, py1, pz1, e2, px2, py2, pz2):
@@ -457,6 +645,8 @@ def invariant_mass(e1, px1, py1, pz1, e2, px2, py2, pz2):
     return np.sqrt(np.maximum(m2, 0))
 ```
 
+**6.2** Write `poisson_deviance(n, mu)` for arrays of observed counts and positive expected counts. Handle an empty bin before taking its logarithm.
+
 ```python exercise=6.2
 def poisson_deviance(n, mu):
     """2 * sum( n ln(n/mu) - (n - mu) ) over bins, with the term for n = 0 equal to 2 mu."""
@@ -480,7 +670,7 @@ def poisson_deviance(n, mu):
     return 2 * np.sum(np.where(n > 0, n * np.log(safe / mu), 0) - (n - mu))
 ```
 
-The one-sided local p-value for a peak yield that cannot be negative. Under the null, $q$ is zero half the time and $\chi^2_1$ otherwise, so $p = \tfrac12 \mathrm{sf}_{\chi^2_1}(q)$ for $q > 0$ and $p = 1$ for $q = 0$.
+**6.3** Write `local_p(q)` using the one-sided fixed-mass reference. Handle the point mass at zero separately. For positive $q$, `stats.chi2.sf(q, 1)` gives the upper tail before halving.
 
 ```python exercise=6.3
 def local_p(q):
@@ -502,7 +692,7 @@ def local_p(q):
     return 1.0 if q <= 0 else 0.5 * stats.chi2.sf(q, 1)
 ```
 
-You scanned many positions in simulated background-only data and kept the best $q$ of each toy. The global p-value is the share of toys at least as extreme as the data. Use the "plus one" rule so it is never zero.
+**6.4** Write `global_p(q_obs, q_toys)`. Each entry in `q_toys` is the maximum of a whole scan. Include ties and use the plus-one estimate.
 
 ```python exercise=6.4
 def global_p(q_obs, q_toys):
@@ -525,7 +715,7 @@ def global_p(q_obs, q_toys):
     return (1 + np.sum(q_toys >= q_obs)) / (1 + len(q_toys))
 ```
 
-A quick estimate before any fit: with $s$ expected signal and $b$ background events in a window, the median significance is $Z = \sqrt{2\left[(s+b)\ln(1+s/b) - s\right]}$ (Cowan et al., the Asimov formula). For $s \ll b$ it tends to $s/\sqrt{b}$.
+**6.5** Write `asimov_z(s, b)` for a known background mean. Check that the result increases with the expected signal at fixed background.
 
 ```python exercise=6.5
 def asimov_z(s, b):
@@ -548,34 +738,34 @@ def asimov_z(s, b):
 
 ## What a company would ask
 
-- **"Is this spike in failed logins an attack?"** A good answer states the background model and its goodness of fit, the local p-value, the number of time windows and user groups examined, and the global p-value from toys. It says what the alert threshold is in global terms, not local.
-- **"Our monitoring flags a dozen anomalies a week. Which are real?"** Deliver the expected number of false alarms per week for the threshold chosen, from background-only simulation, so the team can compare it with what they see. Report the expected significance of a signal of the size they care about (the Asimov formula) before collecting data.
-- **"Can you fit a seasonal curve plus a bump to our daily sales?"** Fit with a count likelihood, show pulls, say when the first model fails and what fixed it, and give the parameter errors from the likelihood, not from a plot.
+- **“Should we investigate the spike in failed logins?”** Report the fit of the baseline, the strongest excess and its global p-value. List the time windows and user groups covered by the scan and define the alarm threshold on that scale.
+- **“How many weekly alerts should we expect on a quiet system?”** Replay the full rule on background-only simulations, estimate the frequency of false flags and show the sensitivity to an excess of the size the team cares about.
+- **“Can you fit a seasonal baseline plus a bump to daily sales?”** State the observation unit, model the counts, show where the pulls reveal structure and give uncertainties from the fit.
 
 ## Interview
 
-**Why is the deviance not simply chi-square with n minus p degrees of freedom?**
+**When would you simulate the deviance reference?**
 
 ::: details Answer
-It is only asymptotically. The approximation needs large expected counts in every bin. With low counts the deviance is discrete and skewed, so you simulate from the fitted model, refit each toy, and read the p-value from the toys. In this chapter the J/psi window has hundreds of events per bin near the peak and the toys agreed with $\chi^2$ (mean 42.7 against 43 degrees of freedom).
+Small expected counts and nonregular fits can make chi-square unreliable. Simulate from the fitted count model, repeat the fit and compare the observed deviance with the refitted values.
 :::
 
-**You scanned 55 positions and the best has a local p of 0.07. What do you report?**
+**You searched 55 positions and the best local p-value is about 0.07. What do you report?**
 
 ::: details Answer
-The global p-value: the probability that background alone gives a best bump at least that large anywhere in the scan. Here the data gave a global p of 0.913, because the best bump of the toys has a median $q$ of 3.98, more than the data's 2.09. Quote the local value only if you say how many places you looked.
+Report the global p-value from the same search under background alone. Here it is 0.913. The local value describes the tail for that position treated as fixed.
 :::
 
-**The fitted J/psi mass is 4 MeV below the tabulated value with a 0.4 MeV error. Is the J/psi lighter in this data?**
+**The fitted J/psi mass is several MeV below the tabulated value. What would you check?**
 
 ::: details Answer
-No. The shift is stable across window, binning and background choices, so it is not a fit artefact, and the same sign appears at the Upsilon and Z. The statistical error does not include a systematic uncertainty on the momentum scale. The offset is a calibration effect, and a measurement would calibrate on known resonances first.
+Check whether the offset survives binning, window and shape changes. Then study the momentum scale and model biases using known resonances. The reported statistical error concerns repeated samples under the fit.
 :::
 
 ## Take it further
 
-Free the resolution in the look-elsewhere scan, so that each trial has a position and a width, and see how the global p-value of the injected signal changes. Then repeat the scan on the 0.3 to 2 GeV region where the rho, omega and phi lie, and ask what the null even means there.
+Free the resolution in the look-elsewhere scan so each trial varies both the position and width. Repeat the expanded search in every toy and compare the global p-value for the injection. Try the search between 0.3 and 2 GeV and decide how known low-mass resonances should enter the null.
 
-- Glen Cowan, Kyle Cranmer, Eilam Gross, Ofer Vitells, "Asymptotic formulae for likelihood-based tests of new physics", Eur. Phys. J. C 71 (2011) 1554.
-- Eilam Gross and Ofer Vitells, "Trial factors for the look elsewhere effect in high energy physics", Eur. Phys. J. C 70 (2010) 525.
+- Glen Cowan, Kyle Cranmer, Eilam Gross, Ofer Vitells, “Asymptotic formulae for likelihood-based tests of new physics”, Eur. Phys. J. C 71 (2011) 1554.
+- Eilam Gross and Ofer Vitells, “Trial factors for the look elsewhere effect in high energy physics”, Eur. Phys. J. C 70 (2010) 525.
 - Particle Data Group, Review of Particle Physics, pdg.lbl.gov (masses used here).

@@ -125,7 +125,7 @@ Keep fixed sections, first imports, execution order, seeds, data, results and al
 
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
-| 06-cern-find-a-particle.md | “The block below defines everything once.” Nine helpers bury the contribution of one bin. | full | Planned |
+| 06-cern-find-a-particle.md | “The block below defines everything once.” Nine helpers bury the contribution of one bin. | full | Edited · pending final QA |
 | 07-magic-signal-background.md | “Its gradient is” appears after the entire training loop. | full | Edited · pending final QA |
 | 08-sql-1-chinook.md | “The invoice header says one total, the invoice lines say another” implies disagreement before the join introduces it. | partial | Edited · pending final QA |
 | 09-sql-2-messy-retail.md | “First, flag every line with a window function” assumes syntax taught later. | full | Edited · pending final QA |
@@ -704,3 +704,19 @@ First chapter identifies the initial teaching location for the indicated meaning
 |07|Class prevalence|Fraction of the population belonging to the positive class. Specify whether it describes the sample or deployment.|
 |09|Eligible cohort|Group whose follow-up window falls inside the observation period. State whether the last month is complete.|
 |12|Forecast origin|Time at which you issue the prediction. Inputs must already be available at that instant.|
+
+## Editorial glossary updates for 06 and 14–23
+
+|First application in this group|Term|Interpretation to carry forward|
+|---|---|---|
+|06|Global p-value|Tail probability for the maximum over the repeated search under the null.|
+|14|Capped mean wait|Average of the alarm time or the simulation limit, whichever arrives first.|
+|15|Sensitivity estimate|How much the mapped area moves under specified processing choices. It has no automatic coverage guarantee.|
+|16|Calendar alignment|Compare like local dates using a shared month and day, with complete observation windows.|
+|17|Return level|Level exceeded with a stated annual probability under the specified model.|
+|18|Idempotence|Repeating a successful operation leaves the intended final state unchanged.|
+|19|Volatility clustering|Large absolute returns tend to occur near other large absolute returns.|
+|20|Exceedance|A realised loss strictly beyond a specified risk threshold.|
+|21|Factor exposure|Slope measuring how the fitted return changes with a given factor, holding the other regressors fixed.|
+|22|Walk-forward evaluation|Choose a rule with past data and evaluate it on the following period, then move the cutoff forward.|
+|23|Antithetic pair|Two simulated payoffs made with opposite shocks. Treat the pair mean as one sampling unit.|
