@@ -10,21 +10,45 @@ summary: Answer business questions from a relational database with SELECT, joins
 
 ## The problem
 
-Chinook is a small online music store. Its owner has a database of eleven tables and three questions before the next round of licence renewals. Which countries pay the bills? Which genres earn the money? How much of the catalogue has never sold a single track? Each answer is a number that someone will act on: where to advertise, which labels to keep paying, what to drop.
+Before renewing its music licences, the Chinook shop has to decide where to advertise and which parts of the catalogue to keep. Which billing countries bring in the most sales? Which genres earn that money? Which tracks have no recorded sale? A query can give a plausible answer even after counting the same purchase several times.
 
-The numbers must also agree with the till. The invoice header says one total, the invoice lines say another, and a join written carelessly can make revenue nine times too large without raising an error. In this chapter you will write SQL for these questions, compare each result with pandas, and reconcile every total before you trust it.
+By the end you can
+
+- say what each row represents and choose the fields that link tables,
+- filter both individual purchases and groups of purchases,
+- bring sale and catalogue information together and reconcile the totals,
+- find catalogue items without sales and handle missing values safely.
+
+You will use [DataFrames and dictionaries](01-python-for-julia-users.html). You can start here without knowing SQL.
 
 ## The data
 
-Chinook ships as one SQLite file with eleven tables: `Artist`, `Album`, `Track`, `Genre`, `MediaType`, `Playlist`, `PlaylistTrack`, `Customer`, `Employee`, `Invoice` and `InvoiceLine`. A row of `InvoiceLine` is one track bought on one invoice, a row of `Invoice` is one purchase with its total, and the other tables describe tracks, people and playlists. The tables link through numeric keys such as `TrackId` and `CustomerId`.
+Use the notebook setup cell to locate the database file. Python includes the SQLite reader. The later exercises use a common table expression (CTE), a temporary name for the result of a query inside a larger statement.
 
-DuckDB can attach a SQLite file directly, but that needs a download of an extension, so the course takes a shorter route. One helper reads each table into a DataFrame, and `sql()` then lets you query the DataFrames by name:
+Chinook comes as a SQLite file. SQLite stores and reads tables in a local database file. A **relational database** stores related facts in separate tables and links them by **keys**, fields that identify rows or match them across tables. For example, `InvoiceId` identifies an invoice header and appears on each of its purchase lines.
+
+The **grain** tells you what one row represents. In `Invoice` it is one purchase with its total. In `InvoiceLine` it is one purchase line for a track, with a unit price and quantity. In `PlaylistTrack` it is one track's membership in a playlist.
+
+| Related tables | What they describe |
+|---|---|
+| `Artist`, `Album`, `Track`, `Genre`, `MediaType` | The catalogue |
+| `Playlist`, `PlaylistTrack` | Playlists and their membership |
+| `Customer`, `Employee` | People |
+| `Invoice`, `InvoiceLine` | Purchases and their lines |
+
+Import the course helpers. Here `path` locates the file, `sql` runs queries in DuckDB, and `style` prepares the plotting interface. This setup produces no table.
 
 ```python
 import numpy as np, pandas as pd
 from coursekit import load, path, sql, C, style
 plt = style()
 ```
+
+Read the SQLite tables into a dictionary of DataFrames. DuckDB can attach SQLite with an extension. The helper below takes a local route through pandas and converts date text to date and time values.
+
+::: details Going deeper
+The loader asks SQLite's catalogue, `sqlite_master`, for table names. It reads each named table with `pd.read_sql`, closes the connection, and parses the date columns with `pd.to_datetime`.
+:::
 
 ```python
 import sqlite3
@@ -44,13 +68,17 @@ CH = chinook()
 print({name: len(t) for name, t in CH.items()})
 ```
 
-The `**CH` in every query expands the dictionary into keyword arguments, so `Customer`, `Invoice` and the rest are visible as tables. SQLite stores dates as text; the helper converts them so that date functions work. A first look at one table:
+The printed dictionary gives row counts. The count for `InvoiceLine` is larger than the count for `Invoice`, as you would expect when one purchase can have several lines.
+
+What does a customer row look like? `FROM` names the input table, `SELECT *` requests all its columns, and `LIMIT` caps the number of rows returned. Without `ORDER BY`, the preview has no guaranteed order. Python's `**CH` passes each dictionary entry as a named argument, so DuckDB can resolve `Customer` and the other tables.
 
 ```python
 sql("SELECT * FROM Customer LIMIT 3", **CH)
 ```
 
-The helper below, folded away, compares two result tables for the exercises: it ignores column and row order unless a task asks for an ORDER BY, and it tolerates floating-point noise.
+Read across a row to see which fields belong to the customer. A blank or `NaN` in the display can represent SQL `NULL`, the marker for missing or unknown information.
+
+The folded setup defines `run`, which reports a short query error, and `same_table`, which compares your answer with an expected table. It allows small rounding differences from floating-point arithmetic. These definitions produce no visible output.
 
 ```python hide
 def run(q, **tables):
@@ -92,7 +120,7 @@ def same_table(got, want, ordered=False, rtol=1e-6, atol=1e-6):
     return True
 ```
 
-Before any analysis, count what is there. These two queries give the size of the sales data and its known gaps.
+What total should later queries recover? Here **revenue** means sales value summed over the stated transactions and period. An **aggregate** reduces a group of rows to one value. Without a grouping clause, these aggregates use the full input. `COUNT(*)` counts rows, `COUNT(DISTINCT CustomerId)` counts different known buyers, and `SUM` adds the invoice totals. `MIN` and `MAX` find the earliest and latest dates. `AS` gives an output column a name, called an alias.
 
 ```python
 sql("""
@@ -101,6 +129,10 @@ SELECT COUNT(*) AS invoices, COUNT(DISTINCT CustomerId) AS customers,
 FROM Invoice
 """, **CH)
 ```
+
+The file records 412 invoices from 59 buyers. The dates run from 2021-01-01 to 2025-12-22. Use \$2,328.60 as the control total for full-store revenue. This sample shifts Chinook's original 2009–2013 dates to 2021–2025.
+
+Now check coverage. `COUNT(column)` counts filled values, so subtract it from `COUNT(*)` to get the missing count. A **subquery** is a query nested inside a query. Each parenthesised count below returns a single value, so it is a **scalar subquery**.
 
 ```python
 sql("""
@@ -112,13 +144,22 @@ FROM Track
 """, **CH)
 ```
 
-The store has 412 invoices from 59 customers, between 2021-01-01 and 2025-12-22, adding up to 2328.60 dollars. That figure is the one every later total must hit. The dirt is mild and typical. The composer is missing for 977 of 3503 tracks, only 10 of 59 customers have a company, and `State` is filled for 30 customers because most countries have no states. Every invoice line has quantity 1, so a line is one unit. This version of the file also has its dates shifted to 2021-2025; the original Chinook dates are from 2009 to 2013, so do not compare with older tutorials.
+| Coverage check | Result |
+|---|---:|
+| Tracks without a composer | 3,503 − 2,526 = 977 |
+| Customers with a company | 10 of 59 |
+| Customers with a state | 30 |
+| Distinct line quantities | 1 |
+
+The quantity is one unit on every line in this file. Keep the quantity in the revenue calculation so the method also works on sales of multiple units.
 
 ## From SELECT to HAVING
 
-A query is written in one order and evaluated in another. You write `SELECT ... FROM ... WHERE ... GROUP BY ... HAVING ... ORDER BY ... LIMIT`. The engine evaluates `FROM` (and joins) first, then `WHERE` on single rows, then `GROUP BY`, then `HAVING` on the groups, then `SELECT`, `ORDER BY` and `LIMIT`. This explains three common errors: `WHERE` cannot use an aggregate because no groups exist yet, `HAVING` is where you filter on aggregates, and a column alias from `SELECT` can be used in `ORDER BY` but not in `WHERE`.
+### Which billing countries bring in the most revenue?
 
-Revenue by billing country is the first question, and pandas gives the same table with `groupby`:
+Put invoices with the same billing country in one group and add their totals. For invoice amounts of \$2 and \$5 billed to one country and \$3 billed to another, the first group has revenue \$2 + \$5 = \$7. The second has \$3. Each output row now describes a country. Use `Invoice.BillingCountry` to answer this question. `Customer.Country` describes the customer's address on file.
+
+Use `GROUP BY` to choose the field defining the groups. `ORDER BY revenue DESC` sorts largest first, then `LIMIT` takes the leading rows.
 
 ```python
 sql("""
@@ -130,6 +171,10 @@ LIMIT 6
 """, **CH)
 ```
 
+Look at the first row. The USA leads with \$523.06 across 91 invoices. The remaining rows show Canada, France, Brazil, Germany and the United Kingdom in revenue order.
+
+Recreate the same result in pandas. As in [Chapter 1](01-python-for-julia-users.html), `groupby` forms groups. In `.agg`, each pair gives the source column and the operation. Here `size` counts rows and `sum` adds money.
+
 ```python
 inv = CH["Invoice"]
 by_country = (inv.groupby("BillingCountry")
@@ -138,7 +183,15 @@ by_country = (inv.groupby("BillingCountry")
 by_country
 ```
 
-The two tables agree: the USA brings 523.06 dollars from 91 invoices, followed by Canada (303.96), France (195.10), Brazil (190.10), Germany (156.48) and the United Kingdom (112.86). The USA has 22% of the revenue (figure below). Now the same question for 2024 and later, keeping only countries with at least 8 invoices. `WHERE` removes the old invoices before grouping, `HAVING` removes the small countries after:
+Compare country order, invoice counts and revenue with SQL. The values agree, although pandas displays the group label as a row index.
+
+### Which countries qualify in a recent period?
+
+Imagine four invoices. Country A has two recent invoices and one old invoice. Country B has one recent invoice. Remove the old invoice first, then apply a minimum of two invoices per country. A passes and B drops out.
+
+Read a query in logical order. `FROM` supplies the rows. `WHERE` keeps qualifying rows before `GROUP BY` forms groups. `HAVING` filters those groups after you can compute their aggregates. `SELECT` shapes the output, `ORDER BY` sorts it, and `LIMIT` takes a prefix of that order.
+
+In the store data, keep invoices on or after the start of 2024, then require at least eight in a billing country. `DATE '2024-01-01'` is a date literal, a date written directly in the query.
 
 ```python
 sql("""
@@ -151,11 +204,19 @@ ORDER BY revenue DESC
 """, **CH)
 ```
 
-Germany, fifth in the full period, drops out because it has fewer than 8 invoices in 2024-2025.
+Germany was fifth across the full file. It drops out because its recent invoice count is below the cutoff.
 
-::: note Dialects
-`LIMIT 6` is DuckDB, PostgreSQL and BigQuery; SQL Server writes `SELECT TOP 6`. `DATE '2024-01-01'` works in all three. Counting with a condition is `COUNT(*) FILTER (WHERE ...)` in DuckDB and PostgreSQL and `COUNTIF(...)` in BigQuery.
+**Quick check.** Where would you put the rule “total revenue of at least \$100”?
+
+::: details Answer
+Use `HAVING SUM(Total) >= 100`. The total exists only after the invoices have been grouped.
 :::
+
+::: details Going deeper
+DuckDB, PostgreSQL and BigQuery support `LIMIT` and typed `DATE` literals. SQL Server uses `TOP` for this kind of limit. `ORDER BY` can refer to a `SELECT` alias. DuckDB also supports some alias references in `WHERE`. For portable filtering, use input columns there. A conditional count uses `COUNT(*) FILTER (WHERE ...)` in DuckDB and PostgreSQL and `COUNTIF(...)` in BigQuery.
+:::
+
+Plot the leading billing countries and divide the largest total by all invoice revenue.
 
 ```python hide
 top = sql("""
@@ -169,9 +230,17 @@ ax.set_title(f"The USA brings {top['revenue'].iloc[0] / inv['Total'].sum():.0%} 
 plt.show()
 ```
 
+The USA accounts for 22% of the total. The bar measures recorded sales value, so it does not show the gain an advertising campaign would produce.
+
 ## Joins, and the fan-out trap
 
-To get revenue by genre you must walk from the sale to the genre: `InvoiceLine` to `Track` to `Genre`. Every `JOIN ... ON` glues rows whose keys match. An inner join keeps only matches, a `LEFT JOIN` keeps every row of the left table and fills NULL where nothing matches. `USING (col)` is a shorthand when both tables name the key the same way.
+### How does a line acquire a genre?
+
+An invoice line has a track key. The track has a genre key. A **join** pairs rows across tables using a matching rule. `JOIN ... ON` here is an **inner join**, so only pairs that satisfy the key comparison survive. Short table aliases such as `il` let you identify the source of a column as `il.TrackId`.
+
+Suppose one line buys two units at \$3 each and a second buys one at \$4. If both tracks are Rock, their contribution is $2\times3+1\times4=10$ dollars. In general, genre revenue is $\sum_i p_i q_i$, where $i$ indexes lines for that genre, $p_i$ is the unit price and $q_i$ the quantity. Each line should find one track and each track one genre.
+
+Follow the keys and group by genre name. `COUNT(DISTINCT t.TrackId)` counts different tracks sold, even if one title sold repeatedly.
 
 ```python
 sql("""
@@ -185,7 +254,13 @@ LIMIT 5
 """, **CH)
 ```
 
-Rock earns 826.65 dollars from 745 different tracks, Latin 382.14, Metal 261.36, Alternative and Punk 241.56, and TV Shows 93.53 from only 43 tracks. A table like this is only useful if it adds up. Three independent totals should be equal: the sum of the invoice headers, the sum of the invoice lines and the sum over genres.
+Rock leads with \$826.65 across 745 distinct tracks sold. TV Shows also appears among the leaders. The catalogue includes video.
+
+### Can you recover the till total three ways?
+
+**Reconciliation** means comparing independently computed totals for the same scope and investigating any difference. Here the three paths are invoice headers, invoice lines, and genre totals from those lines. `USING (TrackId)` is shorthand for equating the same-named key in the two input tables.
+
+The next cell computes all genre totals and compares the three paths. `np.isclose` allows for floating-point rounding. An `assert` stops execution if the condition fails.
 
 ```python
 by_genre = sql("""
@@ -199,7 +274,13 @@ print(f"invoice headers {total_header:.2f} | invoice lines {total_lines:.2f} | s
 assert np.isclose(total_header, total_lines) and np.isclose(total_header, by_genre["revenue"].sum())
 ```
 
-All three are 2328.60, and the assertion would stop the chapter if they were not. Now the failure that this check exists to catch. An invoice header has one `Total`, and an invoice has several lines. Joining the two repeats the header total once per line, so summing it counts each invoice as many times as it has lines. This is the fan-out:
+All three paths give \$2,328.60. Agreement supports the totals. A dropped row and an extra row with equal value could still cancel, so also check row counts and key coverage.
+
+### How can a successful query invent revenue?
+
+Take one \$10 invoice with \$6 and \$4 lines. After joining the header to the lines, both result rows carry the same \$10 header. Adding that repeated column gives \$10 + \$10 = \$20. Adding the line amounts gives \$6 + \$4 = \$10. **Fan-out** repeats an input row when it has multiple matches.
+
+Run the faulty calculation on purpose. Count the output rows alongside the sum of the repeated header values.
 
 ```python
 sql("""
@@ -209,7 +290,11 @@ JOIN InvoiceLine il ON il.InvoiceId = i.InvoiceId
 """, **CH)
 ```
 
-The query returns 20848.62 dollars on 2240 rows: almost nine times the true 2328.60, with no error and a plausible-looking number. The rule is to ask what one row of the joined result is. After this join it is one invoice line, so only line-level amounts can be summed. A second example hides in a join that looks harmless. A track can be on several playlists, so joining lines to `PlaylistTrack` multiplies them:
+The joined result has 2,240 rows at line grain.
+
+The faulty sum is \$20,848.62, almost nine times the control total. SQL evaluated the request as written.
+
+A line can also find several playlist memberships for its track. Join the lines to those memberships and test whether line grain still holds.
 
 ```python
 sql("""
@@ -219,9 +304,13 @@ JOIN PlaylistTrack pt ON pt.TrackId = il.TrackId
 """, **CH)
 ```
 
-The 2240 lines became 5572 rows and revenue became 5738.28. Revenue per playlist is a fair question, but then the same sale is counted in every playlist that holds the track, and the playlist totals will not add up to 2328.60. Two habits prevent most fan-out. Aggregate to the grain you need before joining, and compare the total after every join with the total before.
+The result expands to 5,572 rows and the sum becomes \$5,738.28. With full credit to every matching playlist, the same sale can contribute to several playlists. The playlist sums answer a different question from total store sales.
 
-Reconciling header and lines is itself a query. It lists the invoices whose header differs from the sum of their lines by more than half a cent:
+Before each join, identify which keys can repeat on each side. If you need to compare amounts at invoice grain, first sum the lines per invoice. Compare row counts and comparable totals before and after the join.
+
+### Can discrepancies hide in an overall total?
+
+Yes. One invoice can be too high by the same amount that another is too low. Compare header and line totals within each invoice. `ABS` takes the absolute difference, and `HAVING` keeps discrepancies greater than half a cent.
 
 ```python
 sql("""
@@ -232,7 +321,13 @@ HAVING ABS(i.Total - SUM(il.UnitPrice * il.Quantity)) > 0.005
 """, **CH)
 ```
 
-The result has no rows, so all 412 invoices are consistent. Now the owner's third question, the tracks that were never bought. This is an anti-join: a `LEFT JOIN` followed by a filter for the rows where the right side is NULL.
+The result has no rows. No matched invoice exceeds the tolerance. This inner join would miss a header without any lines, so check key coverage separately if the source can contain orphan records.
+
+### Which tracks have no sale?
+
+A `LEFT JOIN` keeps each left row. When no right row matches, the right columns are filled with `NULL`. For tracks 21 and 22 and a sale of track 21 on line 7, the result contains pairs (21, 7) and (22, NULL). An **anti-join** keeps just the left rows with no match. Test a right-side field such as `InvoiceLineId` that is always filled on a real match.
+
+Run the anti-join and count the surviving tracks. `IS NULL` tests for a missing value.
 
 ```python
 sql("""
@@ -243,13 +338,27 @@ WHERE il.InvoiceLineId IS NULL
 """, **CH)
 ```
 
+There are 1,519 such tracks. Reproduce that count in pandas with `merge(how="left")` and `isna()`. Take care when the keys themselves can be missing, since the tools handle those keys differently.
+
 ```python
 tr, il = CH["Track"], CH["InvoiceLine"]
 merged = tr.merge(il[["TrackId", "InvoiceLineId"]], on="TrackId", how="left")
 print("pandas never sold:", int(merged["InvoiceLineId"].isna().sum()), "| tracks:", len(tr))
 ```
 
-1519 of 3503 tracks, 43% of the catalogue, never appeared on an invoice. pandas gets the same count with `merge(how="left")` and `isna()`. Be aware of two differences when you move between the tools. A pandas merge matches NaN keys to NaN keys, while SQL never joins NULL to NULL. A pandas `groupby` drops NaN keys by default, while SQL `GROUP BY` keeps NULL as its own group; the next section shows the consequence.
+pandas gives the same count. Dividing 1,519 by the 3,503 catalogue tracks gives about 43%. “Never sold” refers to the invoices in this file.
+
+::: details Going deeper
+pandas may match missing merge keys to each other. An ordinary SQL equality join does not match two NULL keys. For grouping, pandas drops missing group labels by default, while SQL retains a NULL group.
+:::
+
+**Quick check.** One track on an album has never sold, and another track has a sale. Should the album appear in a list of albums with zero sales?
+
+::: details Answer
+No. At album grain any sale anywhere on the album counts as a match. Find the album keys represented in sales, then look for catalogue albums absent from that set.
+:::
+
+Plot the leading genres using the reconciled full genre table. Read the title as Rock's share of all sales.
 
 ```python hide
 g = by_genre.sort_values("revenue", ascending=False).head(10)
@@ -260,9 +369,15 @@ ax.set_title(f"Rock alone brings {g['revenue'].iloc[0] / total_lines:.0%} of rev
 plt.show()
 ```
 
+Rock makes up about 35.5% of recorded revenue, from \$826.65 divided by the store total. The plot describes sales value by genre and leaves licence costs out.
+
 ## NULLs, CASE and dates
 
-NULL means unknown, not zero and not an empty string. Any comparison with NULL is itself unknown, and `WHERE` keeps only rows where the condition is true. So `Company = NULL` never matches anything, even for customers with no company. The test is `IS NULL`:
+### How do you test for a missing value?
+
+Suppose the company entries in three rows are `'A'`, `''` and `NULL`. Only the third satisfies `IS NULL`. An empty string is a known value. Equality against NULL yields unknown, and `WHERE` accepts only true conditions.
+
+Compare the tests in one query. `FILTER (WHERE ...)` restricts the rows used by the attached count.
 
 ```python
 sql("""
@@ -274,7 +389,9 @@ FROM Customer
 """, **CH)
 ```
 
-Zero rows match `= NULL`, and 49 match `IS NULL`. A worse version of the same problem is `NOT IN`. We want the employees who manage nobody, so we ask for the employees whose id is not in the list of `ReportsTo` values. The general manager has `ReportsTo = NULL`, and the list therefore contains an unknown, so `NOT IN` cannot say that anything is outside it:
+Equality to NULL selects zero customers. `IS NULL` finds 49 with no recorded company.
+
+What about employees who manage nobody? If the reporting list is `2, 4, NULL`, asking whether employee 3 is outside it requires checking that 3 differs from every entry. The comparison with NULL is unknown. Try the `NOT IN` version on the employee table, where the general manager has no `ReportsTo` value.
 
 ```python
 sql("""
@@ -283,7 +400,7 @@ WHERE EmployeeId NOT IN (SELECT ReportsTo FROM Employee)
 """, **CH)
 ```
 
-The result is empty, silently. `NOT EXISTS` asks the question correctly and finds five employees, numbers 3, 4, 5, 7 and 8:
+The result is empty. Instead use `NOT EXISTS` to ask whether the inner query finds any matching report for the current employee. The inner query refers to `e.EmployeeId` from the outer query. That reference makes it a **correlated subquery**. `SELECT 1` supplies a placeholder, since the test cares only whether a row exists.
 
 ```python
 sql("""
@@ -293,16 +410,22 @@ ORDER BY EmployeeId
 """, **CH)
 ```
 
-Aggregates also skip NULL: `COUNT(Composer)` counts the 2526 filled values while `COUNT(*)` counts all 3503 rows, and `AVG` divides by the filled values only. `GROUP BY` goes the other way and keeps NULL as a group. In pandas, `groupby("State")` loses the customers without a state, and SQL keeps them as one group:
+Five employees have no recorded direct reports. Use the IDs in the result to see who they are.
+
+Grouping has its own missing-value rule. SQL puts missing state values together, then `COUNT(*)` counts all rows in that group. `AVG(column)` instead averages only filled values, as `COUNT(column)` counts only filled values. Compare the SQL state counts with pandas grouping.
 
 ```python
 print("pandas groupby('State') sees", int(CH["Customer"].groupby("State").size().sum()), "of", len(CH["Customer"]), "customers")
 sql("SELECT State, COUNT(*) AS customers FROM Customer GROUP BY State ORDER BY customers DESC, State LIMIT 3", **CH)
 ```
 
-pandas sees 30 of 59 customers, and the largest SQL group is the 29 with a NULL state.
+pandas counts 30 of the 59 customers under its default grouping rules. The largest SQL group consists of the 29 customers whose state is missing. Here `dropna=False` would keep that group in pandas.
 
-`CASE` is the if-else of SQL, and it turns a number into classes. Here the tracks are binned by length, and the query also shows how many in each class have a composer.
+### What happens at a class boundary?
+
+`CASE` returns the result for its first true `WHEN`, using `ELSE` if none is true. Think of it as `if` and `elif` in Python. Test durations of 2, 3, 6 and 10 minutes against cutoffs of 3, 6 and 10 minutes. Equality fails a strict “less than” test, so a track of exactly 3 minutes enters the second class.
+
+Apply the rules in milliseconds. The scalar subquery supplies the full catalogue count. Multiplying each class count by 100 and dividing by the catalogue count gives its percentage. The label `over 10 min` includes the boundary of exactly 10 minutes.
 
 ```python
 sql("""
@@ -320,7 +443,11 @@ ORDER BY MIN(Milliseconds)
 """, **CH)
 ```
 
-The last class is odd: 260 tracks longer than 10 minutes cost 1.80 dollars on average instead of 0.99, and only 41 of them have a composer. Which genres are they?
+The longest class averages \$1.80, compared with \$0.99 in the other classes.
+
+That class also has low composer coverage. Only 41 of its 260 tracks have a composer recorded.
+
+Check the genre composition of that class to see what the duration is picking up.
 
 ```python
 sql("""
@@ -331,9 +458,13 @@ GROUP BY g.Name ORDER BY long_tracks DESC LIMIT 4
 """, **CH)
 ```
 
-Mostly video: TV Shows (93 tracks), Drama (62) and Sci Fi and Fantasy (26), with 38 long Rock songs in between. The surprise is that the `Track` table mixes music and video, so any per-track or per-minute statistic over the whole table mixes both.
+The leading rows contain TV Shows, Drama and Sci Fi & Fantasy, alongside Rock. A statistic per track or per minute over the full catalogue mixes music and video.
 
-Dates in SQL are real values. `year()` extracts the year and `date_trunc('month', ...)` rounds a timestamp down to the first of its month, which is the usual way to build a monthly table:
+### How do you compare months?
+
+`year()` extracts a calendar year. `date_trunc('month', ...)` maps every timestamp in the same month to its first day. For example, April 2 and April 28 both become April 1, while May 1 becomes May 1. Group on the full truncated date to keep April of different years separate.
+
+Start with a yearly table and use the first and last observations to see how far each year is covered.
 
 ```python
 sql("""
@@ -343,7 +474,9 @@ FROM Invoice GROUP BY 1 ORDER BY 1
 """, **CH)
 ```
 
-The store has exactly 83 invoices in each of 2021 to 2024, and 80 in 2025, which ends on 22 December. Real shops are not that regular, so this file looks like generated sample data, and the lesson is about method, not about the music business. Revenue per year is 449.46, 481.45, 469.58, 477.53 and 450.58 dollars.
+The yearly output has 83 invoices in each of the first four years and 80 in the last. The unusually regular counts are a clue that this is a sample store. Read the annual revenue values from the output.
+
+Now make a monthly table. In pandas, rounding revenue to cents before calling `.mode()` lets you count repeated amounts without splitting them over floating-point noise. A mode is a most frequent value.
 
 ```python
 monthly = sql("""
@@ -355,11 +488,20 @@ mode = monthly["revenue"].round(2).mode().iloc[0]
 print("most common monthly revenue:", mode, "in", int((monthly["revenue"].round(2) == mode).sum()), "months")
 ```
 
-There are 60 months with a mean of 38.81 dollars, a minimum of 23.76 and a maximum of 52.62. The chart shows no trend, and something odder: 43 of the 60 months have exactly 37.62 dollars. Real demand does not behave like that, which confirms that this is generated sample data. The method transfers, the business conclusions do not.
+| Monthly summary | Value |
+|---|---:|
+| Months | 60 |
+| Mean | \$38.81 |
+| Minimum | \$23.76 |
+| Maximum | \$52.62 |
+| Most frequent revenue | \$37.62 |
+| Months at that amount | 43 |
 
-::: note Dialects
-`year(x)` is DuckDB (and MySQL). PostgreSQL and BigQuery write `EXTRACT(YEAR FROM x)`. `date_trunc('month', x)` exists in DuckDB and PostgreSQL, and BigQuery reverses the arguments and writes `DATE_TRUNC(x, MONTH)`. In DuckDB `/` between two integers is a true division; PostgreSQL gives an integer result, which is why the queries above multiply by `100.0` before dividing.
+::: details Going deeper
+DuckDB and MySQL use `year(x)`. PostgreSQL and BigQuery support `EXTRACT(YEAR FROM x)`. DuckDB and PostgreSQL accept `date_trunc('month', x)`, while BigQuery puts the value first in `DATE_TRUNC(x, MONTH)`. DuckDB's integer division with `/` returns a fractional result. In PostgreSQL, two integer operands truncate, so use a decimal operand such as `100.0`.
 :::
+
+Plot the months on one axis, with the mean as a dashed reference.
 
 ```python hide
 fig, ax = plt.subplots()
@@ -372,9 +514,21 @@ ax.set_title(f"Revenue is flat: about ${monthly['revenue'].mean():.0f} a month, 
 plt.show()
 ```
 
+The plot shows no clear trend. The repeated monthly totals make this useful for practising the method, with little basis for forecasting a real shop.
+
+**Quick check.** Would grouping by month number alone give a chronological sales series?
+
+::: details Answer
+No. It combines every January, every February and so on across the years. Group by the first date of each distinct month.
+:::
+
 ## Subqueries and CTEs
 
-A subquery is a query inside a query. A scalar subquery returns one value and can sit wherever a number can, such as in `WHERE total_spend > (SELECT AVG(...))`. A common table expression (CTE, `WITH name AS (...)`) names an intermediate table so that the main query reads top to bottom. Use a CTE when the same intermediate table is used twice, as the average and the filter are used here.
+### What does it mean to spend more than the average customer?
+
+Suppose A has invoices of \$2 and \$4, B has one of \$3, and C has one of \$9. Their total spends are \$6, \$3 and \$9. The customer mean is $(6+3+9)/3=6$ dollars, so C alone spends strictly above it. Averaging the four invoices instead gives $18/4=4.50$, a mean per invoice.
+
+A **common table expression**, or **CTE**, names an intermediate query result within a statement. Use `WITH spend AS (...)` to build a table at customer grain. Then use its mean in a scalar subquery and select the customers above that mean.
 
 ```python
 sql("""
@@ -390,7 +544,11 @@ WHERE total_spend > (SELECT AVG(total_spend) FROM spend)
 """, **CH)
 ```
 
-Of 59 customers, 22 spend more than the average of 39.47 dollars, and their own mean is 42.35. The distribution is narrow: nobody spends less than 36.64 or more than 49.62, so "above average" is not a real segment here. The second query chains two CTEs: lines, then customers, then countries. It rebuilds customer revenue from the lines, so it also serves as a reconciliation:
+The overall customer mean is \$39.47, and 22 customers exceed it.
+
+The mean of that selected group is \$42.35. A cutoff near the middle of this sample's narrow spend range does not identify customers with very different purchasing habits.
+
+Rebuild customer totals from lines in stages. The first CTE calculates an amount for each invoice line, the second sums those amounts per customer, and the outer query attaches customer country and aggregates again. Read each stage by stating its grain.
 
 ```python
 sql("""
@@ -410,7 +568,11 @@ LIMIT 5
 """, **CH)
 ```
 
-The 13 customers in the USA spend 40.24 dollars each on average and the 8 in Canada 37.99. The country revenues are the same as the invoice-header sums. A last check against pandas closes the loop:
+The USA has 13 customers averaging \$40.24.
+
+Canada has eight averaging \$37.99. The leading country revenues agree with the billing-country sums here. Keep the country definitions explicit in a report, since the two fields can answer different questions.
+
+Check the one-row-per-customer result in pandas and compare both the sum and the count above the mean.
 
 ```python
 cust_total = CH["Invoice"].groupby("CustomerId")["Total"].sum()
@@ -418,14 +580,36 @@ print("customers:", len(cust_total), "| sum of customer totals:", round(cust_tot
       "| min and max spend:", round(cust_total.min(), 2), round(cust_total.max(), 2))
 ```
 
-The 59 customer totals sum to 2328.6 and the 22 above the mean match the SQL. Whatever route you take, the same number keeps appearing: 2328.60.
+The 59 customer totals sum to \$2,328.60. The count above the mean agrees with SQL.
+
+The smallest and largest customer totals are \$36.64 and \$49.62.
+
+**Quick check.** If you average invoice totals directly, which kind of customer contributes more observations?
+
+::: details Answer
+A customer with more invoices contributes more observations. Group by customer first to give each customer one value in the mean.
+:::
+
+### If you see this, use this
+
+State the grain before you count or sum. Filter rows before grouping and totals after grouping. Reconcile sums over the same scope. Use a missing-match test when asking what never occurred.
+
+| If you see this | Use this |
+|---|---|
+| A date cutoff and a minimum group count | `WHERE` for dates, `HAVING` for counts |
+| Totals inflate after adding detail | Check key multiplicity and sum at the right grain |
+| Missing matches or missing values | `NOT EXISTS` or a left join with `IS NULL` |
+| An average over customer totals | A customer-grain CTE followed by a scalar mean |
 
 ## Exercises
 
-Each exercise gives you a variable `q_k` that holds a SQL string. Run it with `sql(q_k, **CH)` to see the result, then run the check. A check compares your result table with a pandas calculation of the same question and tells you where it differs.
+Write each SQL query in the named string. Preview your answer with `sql(q_k, **CH)` and run the check. Check the result's grain and column names before opening the solution.
 
+**Exercise 8.1.** Write `q_1`: for each customer country (`Customer.Country`) with at least 3 distinct customers who have an invoice, return `country`, `customers` (distinct customers) and `revenue` (sum of `Invoice.Total`).
 
-**Exercise 8.1.** Write `q_1`: for each customer country (`Customer.Country`) with at least 3 customers, return `country`, `customers` (distinct customers) and `revenue` (sum of `Invoice.Total`).
+::: details Hint
+Start with the customer key and ask whether to count invoices or people. Check the threshold after grouping by the address on the customer table.
+:::
 
 ```python exercise=8.1
 q_1 = """-- write your query"""
@@ -450,6 +634,10 @@ HAVING COUNT(DISTINCT c.CustomerId) >= 3
 ```
 
 **Exercise 8.2.** Write `q_2`: the ten artists with the highest revenue, from invoice lines through `Track`, `Album` and `Artist`. Columns `artist` and `revenue`, ordered by revenue descending.
+
+::: details Hint
+Draw the path of keys from one sale line to one artist. Identify the amount that belongs to the line before joining.
+:::
 
 ```python exercise=8.2
 q_2 = """-- write your query"""
@@ -481,6 +669,10 @@ LIMIT 10
 
 **Exercise 8.3.** Write `q_3`: the albums none of whose tracks was ever sold. Columns `AlbumId` and `Title`.
 
+::: details Hint
+Avoid selecting albums just because one of their tracks is unsold. Ask whether any track on each album has a matching sale.
+:::
+
 ```python exercise=8.3
 q_3 = """-- write your query"""
 ```
@@ -509,6 +701,10 @@ WHERE NOT EXISTS (
 
 **Exercise 8.4.** Write `q_4`: the employees who manage nobody (nobody has their `EmployeeId` in `ReportsTo`). Column `EmployeeId`. Watch the NULL in `ReportsTo`.
 
+::: details Hint
+Look for the absence of a matching report for each employee. The same table can appear under two aliases.
+:::
+
 ```python exercise=8.4
 q_4 = """-- write your query"""
 ```
@@ -531,6 +727,10 @@ WHERE EmployeeId NOT IN (SELECT ReportsTo FROM Employee WHERE ReportsTo IS NOT N
 
 **Exercise 8.5.** Write `q_5` with a CTE: the customers whose total spend is above the average total spend per customer. Columns `CustomerId` and `total_spend`.
 
+::: details Hint
+Build the customer totals first and compare each with the mean of that intermediate table.
+:::
+
 ```python exercise=8.5
 q_5 = """-- write your query"""
 ```
@@ -552,38 +752,37 @@ WHERE total_spend > (SELECT AVG(total_spend) FROM spend)
 """
 ```
 
-
 ## What a company would ask
 
-**"Which countries should we advertise in?"** A good answer is a table of revenue, customers and revenue per customer by country, with the check that it sums to the till, and a sentence of caution. With 59 customers in total, outside the five largest countries each has only a few, so differences of a few dollars per customer are noise. The USA, with 13 customers and 22% of revenue, is the only clear conclusion.
+**"Which countries should we advertise in?"** Deliver country-level revenue, number of customers and revenue per customer. Name the country field you used and reconcile the full totals. The USA leads in recorded sales, but a few dollars' difference in revenue per customer can be unstable in countries with few buyers. To estimate the impact of advertising, compare outcomes after varying who receives it.
 
-**"Which part of the catalogue can we drop?"** Deliver the 1519 unsold tracks, grouped by genre and album, and say what "never sold" means: never sold in these 412 invoices over five years. Warn that a track sold once is not very different from one never sold, and that the long video tracks are priced differently.
+**"Which part of the catalogue can we drop?"** List the 1,519 unsold tracks by genre and album. Define the observation window so the owner can distinguish “absent from recorded sales” from any claim about demand. Identify albums with zero sales at album grain. Account for video and music having different prices and consider licence costs before recommending removals.
 
-**"Can you give me a number for the board?"** Then you owe the reconciliation: total from the headers, total from the lines, and the query that lists any invoice where they differ (none here). Put the definitions in the answer, such as which dates and whether tax or refunds are included.
+**"Can you give me a number for the board?"** State the period, currency and inclusion rules, including how tax and refunds are treated if those data are available. Include revenue from the headers and from the lines, along with the invoice-level check and its tolerance.
 
 ## Interview
 
 **What is the difference between WHERE and HAVING?**
 
 ::: details Answer
-`WHERE` filters rows before grouping and cannot use aggregates. `HAVING` filters groups after aggregation and can. Putting a row-level condition in `WHERE` is also faster, because fewer rows reach the grouping.
+`WHERE` can remove individual invoice rows before the groups exist. `HAVING` can remove a billing country after you count its qualifying invoices. Filtering rows early can reduce how much work grouping has to do.
 :::
 
 **You join orders to order lines and sum the order total. The result is too large. Why, and how do you fix it?**
 
 ::: details Answer
-The order total is repeated once per line after the join (fan-out). Sum at the grain of the table where the amount lives, for example `SUM(unit_price * quantity)` over lines, or aggregate the lines to one row per order before joining. Then reconcile the new total with the total before the join.
+Each matching line repeats the header amount. Sum the price times quantity at line grain, or first sum lines to one row per order and then join. Reconcile the new total against the one computed at header grain.
 :::
 
 **Why does `NOT IN (subquery)` return nothing when the subquery has a NULL?**
 
 ::: details Answer
-`x NOT IN (a, b, NULL)` means `x <> a AND x <> b AND x <> NULL`, and the last term is unknown, so the whole condition is never true. Filter the NULLs out of the subquery, or use `NOT EXISTS`, which does not have the problem.
+To accept an ID as absent, SQL would have to establish that it differs from every returned value. The comparison with NULL is unknown. Eliminate NULLs from the subquery or ask whether a matching row exists with `NOT EXISTS`.
 :::
 
 ## Take it further
 
-Write a query that for each customer lists the genres they bought, and find the customers whose purchases are all in one genre. Then repeat it in pandas with `groupby` and `nunique` and compare the two answers. The deliberate point is how much longer the pandas version is for a question with two levels of grouping.
+Find customers who bought tracks in exactly one genre. Begin with a customer and genre pair for every purchase line, then count distinct genres per customer. Reproduce the result using pandas grouping and `.nunique()`, which counts distinct filled values. Compare the returned IDs and check that both methods started from the same purchase lines. Continue with the [SQL practice chapter](90-sql-gym.html).
 
 - Anthony Molinaro, *SQL Cookbook* (O'Reilly), recipes for joins, NULLs and dates.
 - Markus Winand, *SQL Performance Explained*, and its free web version at use-the-index-luke.com.
