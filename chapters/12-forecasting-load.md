@@ -460,15 +460,28 @@ cdf = pd.concat([(y < qpred[q]).astype(int).rename(q) for q in QS], axis=1)
 counts = np.diff(np.r_[0, cdf.sum().values, len(y)]) / len(y)
 ax[1].bar(range(6), counts, color=C.blue, label="observed"); ax[1].plot(range(6), np.diff(edges), "o", color=C.orange, label="expected if calibrated")
 ax[1].set_xticks(range(6)); ax[1].set_xticklabels(["<5", "5-25", "25-50", "50-75", "75-95", ">95"])
-ax[1].set_xlabel("which slice of our forecast distribution the actual fell in (%)"); ax[1].set_ylabel("share of hours")
-ax[1].set_title("Coarse PIT histogram"); ax[1].set_ylim(0, 0.32); ax[1].legend(ncols=2, loc="upper center"); plt.show()
-print("share in the outer slices (<5 and >95):", round(counts[0] + counts[-1], 3), "expected 0.10")
+ax[1].set_xlabel("adjacent nominal percentiles"); ax[1].set_ylabel("change in cumulative fraction")
+ax[1].set_title("Differences in marginal coverage"); ax[1].set_ylim(0, 0.32); ax[1].legend(ncols=2, loc="upper center"); plt.show()
+print("sum of marginal tail rates:", round(counts[0] + counts[-1], 3), "expected 0.10")
 ```
 
-The upper and lower quantiles allow too little variation on these test hours. The combined outside share is 14.3%, against a target of 10%. One repair is to measure errors on a separate calibration period, use them to widen the band, and then check coverage on later untouched dates.
+The upper and lower quantiles allow too little variation on these test hours. The sum of the two marginal tail rates is 14.3%, against a target of 10%. One repair is to measure errors on a separate calibration period, use them to widen the band, and then check coverage on later untouched dates.
+
+Does every hour have a well-ordered set of forecasts? Compare neighbouring columns within each row. Count crossings, then sort each row as a separate diagnostic. A crossing means a nominally lower percentile exceeds a higher one.
+
+```python
+forecast_grid = np.column_stack([qpred[q] for q in QS])
+crossing = (np.diff(forecast_grid, axis=1) < 0).any(axis=1)
+print("hours with at least one crossing:", crossing.sum(), "of", len(crossing))
+ordered_grid = np.sort(forecast_grid, axis=1)
+slice_id = (y.to_numpy()[:, None] >= ordered_grid).sum(axis=1)
+print("shares after sorting each row:", np.bincount(slice_id, minlength=6) / len(slice_id))
+```
+
+The right-hand bars above subtract marginal fractions. With crossings, they cannot count membership in mutually exclusive intervals. The second line assigns every hour to exactly one interval after sorting. Sorting changes the forecasts, so evaluate that rule separately before using it.
 
 ::: details Going deeper
-The **probability integral transform** (PIT) evaluates the forecast cumulative distribution at the realised value. For continuous, correctly specified forecast distributions the resulting values should be uniform. With only five quantiles we can estimate how often each slice was hit by differencing cumulative counts. The comparison dots show the slice widths, so the expected bars differ in height. Separate quantile fits can cross, so check ordering before interpreting the differences as bin counts.
+The **probability integral transform** (PIT) evaluates the forecast cumulative distribution at the realised value. For continuous, correctly specified forecast distributions the resulting values should be uniform. With five ordered quantiles we can estimate how often each slice was hit by differencing cumulative counts. The comparison dots show the slice widths, so the expected bars differ in height. Separate quantile fits can cross, so check ordering before interpreting the differences as bin counts.
 :::
 
 **Quick check.** If a band covers the right fraction when pooled over the year, will it necessarily cover that fraction in lockdown?

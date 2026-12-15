@@ -279,7 +279,7 @@ print(lift[["actual per year", "predicted per year"]].round(1).T.to_string())
 print("flat price per year:", round(flat, 1))
 ```
 
-The code sorts by annual cost and uses `qcut` on cumulative exposure to form ten ordered groups. Because all exposures are positive, cumulative exposure has the same order as row rank. Quantile cuts of those row values give roughly equal policy counts. They do not guarantee roughly equal policy counts despite the chart label. Divide each group's losses and predicted costs by its own exposure, as the code does. If the committee requires equal-exposure groups, cut at fixed fractions of total exposure instead and recompute the comparison.
+The code sorts by annual cost and uses `qcut` on cumulative exposure to form ten ordered groups. Because all exposures are positive, cumulative exposure has the same order as row rank. Quantile cuts of those row values give roughly equal policy counts. The groups may represent different numbers of policy-years. Divide each group's losses and predicted costs by its own exposure, as the code does. If the committee requires equal-exposure groups, cut at fixed fractions of total exposure instead and recompute the comparison.
 
 Read the bars as observed cost and the markers as predicted cost per year. The horizontal line is the average capped cost across the held-out policies.
 
@@ -290,7 +290,7 @@ ax.bar(x, lift["actual per year"], color=C.blue, label="actual (held-out policie
 ax.plot(x, lift["predicted per year"], "o-", color=C.orange, label="tariff prediction")
 ax.axhline(flat, color=C.muted, lw=1, ls="--", label="one flat price")
 ax.set_xticks(x, [str(i + 1) for i in x])
-ax.set_xlabel("tenth of the book by tariff price (1 = cheapest), equal years of exposure")
+ax.set_xlabel("tenth of the book by tariff price (1 = cheapest), similar policy counts")
 ax.set_ylabel("capped claim cost per year of exposure (euros)")
 ax.set_title("The tariff separates cheap from expensive risks on unseen policies")
 ax.legend(); plt.show()

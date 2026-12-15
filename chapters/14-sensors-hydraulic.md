@@ -281,7 +281,7 @@ print(f"capped in-control mean wait for this CUSUM: {arl:.0f} cycles; for a 3-si
 The one-sided point rule gives about 741 cycles and the lower CUSUM simulation gives 945. The simulation stops at 5,000 cycles. A stream without an alarm by then has a censored wait, meaning we only know it lasted at least that long. The average of the capped waits can underestimate the true mean. Changing the baseline, threshold or dependence changes the result. Re-estimate the baseline on verified healthy cycles after service and validate the rule on later runs.
 
 ::: details Going deeper
-For independent normal readings, the log-likelihood ratio for a specified lower mean is proportional to the evidence increment $-z_t-k$ when $k$ is half the target drop in SD units. The reset lets the CUSUM accumulate evidence from an unknown onset. This is related to Wald's sequential likelihood reasoning. The simulation caps waits at 5,000 cycles, so it estimates a truncated mean and can undercount long waits.
+For independent normal readings, the log-likelihood ratio for a specified lower mean is proportional to the evidence increment $-z_t-k$ when $k$ is half the target drop in SD units. The reset lets the CUSUM accumulate evidence from an unknown onset. This is related to Wald's sequential likelihood reasoning. The simulation caps waits at 5,000 cycles, so it estimates a restricted mean and can undercount long waits.
 :::
 
 Plot the point readings and the accumulated evidence on a shared cycle axis.

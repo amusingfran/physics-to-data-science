@@ -257,7 +257,7 @@ for nt in [1, 10, 200]:
 | 10 | 0.20 | 1.000 |
 | 200 | 0.35 | 0.997 |
 
-The output labels the score as a probability. Interpret it as approximate evidence against a Sharpe at or below the benchmark under the calculation's assumptions. A printed 1.000 reflects rounding. The calculation illustrates the effect of sample length, but its independent-trials benchmark and sampling assumptions give limited guidance for this related family on one market history.
+Interpret it as approximate evidence against a Sharpe at or below the benchmark under the calculation's assumptions. A printed 1.000 reflects rounding. The calculation illustrates the effect of sample length, but its independent-trials benchmark and sampling assumptions give limited guidance for this related family on one market history.
 
 ::: details Going deeper
 The code passes the daily Sharpe estimate $a$, benchmark $a_0$, and sample count $n$ into the standard normal cumulative distribution function, `stats.norm.cdf`. Its argument is
@@ -298,7 +298,7 @@ cost_tot = CS.sum(0)
 obs_stat = (lambda m, s2: np.sqrt(252) * m / np.sqrt(s2 - m ** 2))((mrf @ POS - cost_tot) / T, ((mrf ** 2) @ POS) / T).max()
 null = best_under_shifts(mrf, POS, cost_tot)
 p = (1 + (null >= obs_stat).sum()) / (1 + len(null))
-print(f"observed best-of-200 statistic {obs_stat:.2f}; shifted-return null: median {np.median(null):.2f}, 95th percentile {np.quantile(null, .95):.2f}; p = {p:.3f}")
+print(f"observed best-of-200 statistic {obs_stat:.2f}; shifted-return null: median {np.median(null):.2f}, 95th percentile {np.quantile(null, .95):.2f}; reference tail fraction = {p:.3f}")
 print(f"for reference, buy and hold has the same statistic of {np.sqrt(252) * mrf.mean() / np.sqrt((mrf**2).mean() - mrf.mean()**2):.2f}")
 ```
 
@@ -317,7 +317,7 @@ The **reference tail fraction** here measures the upper-tail frequency under the
 | Observed best rule | 0.70 |
 | Buy and hold | 0.45 |
 
-The fraction rounds to 0.001. The observed alignment need not be exchangeable with these restricted shifts, so the label “p-value” in the output is only approximate. On this history, the observed family winner is unusual relative to the chosen displaced alignments. The inference covers this family and this reference. It gives no estimate of future performance or of what another search would find.
+The fraction rounds to 0.001. The observed alignment need not be exchangeable with these restricted shifts, so this is a descriptive comparison. On this history, the observed family winner is unusual relative to the chosen displaced alignments. The inference covers this family and this reference. It gives no estimate of future performance or of what another search would find.
 
 Plot the shifted maxima and locate the line for the observed winner. Buy and hold, which has no timing switch, lies near the middle of the reference distribution.
 

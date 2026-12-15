@@ -143,8 +143,8 @@ Now take the smallest p-value across the checks in each simulated repeat. Read t
 
 ```python
 perm_min = np.array([min(balance_p(c, rng.permutation(seg)) for c in codes.values()) for _ in range(2000)])
-print("smallest of the 7 p-values: observed %.3f; P(a smaller one under randomisation) = %.3f" % (obs.min(), (perm_min <= obs.min()).mean()))
-print("share of randomised experiments with at least one p < 0.05 among the 7: %.3f" % (perm_min < .05).mean())
+print("smallest of the 7 p-values: observed %.3f; fraction smaller under independent shuffles = %.3f" % (obs.min(), (perm_min <= obs.min()).mean()))
+print("share of independent-shuffle repeats with at least one p < 0.05 among the 7: %.3f" % (perm_min < .05).mean())
 ```
 
 About 31% of these repeats show a p-value below 0.05. A joint shuffle would reuse one assignment across all columns in each repeat. That would preserve dependence among their test statistics and would be the right simulation for calibrating a joint balance alarm.

@@ -366,7 +366,7 @@ ax.errorbar(t, U.area, yerr=U.err, fmt="o", color=C.blue, capsize=3, label="NDWI
 ax.plot(t, U.area_scl, "x", color=C.orange, ms=6, label="SCL water class (second opinion)")
 k = 10
 ax.annotate("", (t[k], U.area[k] + U.up[k] + U.err[k]), (t[k], U.area[k] + U.err[k]), arrowprops=dict(arrowstyle="->", color=C.red))
-ax.text(t[k] - pd.Timedelta(days=60), U.area[k] + U.err[k] + 2.5, "cloud: lower bound", ha="right", fontsize=8, color=C.red)
+ax.text(t[k] - pd.Timedelta(days=60), U.area[k] + U.err[k] + 2.5, "cloud scenario", ha="right", fontsize=8, color=C.red)
 ax.axvline(pd.Timestamp("2024-06-20"), color=C.muted, ls="--"); ax.text(pd.Timestamp("2024-06-10"), 31, "Storm Alberto, ~20 Jun 2024", ha="right", fontsize=8, color=C.muted)
 ax.set_ylim(0, 32); ax.set_ylabel("water area (km2)"); ax.set_title("From 20 km2 to almost nothing and back to 27 km2 in seven years")
 ax.legend(loc="center left", fontsize=8)

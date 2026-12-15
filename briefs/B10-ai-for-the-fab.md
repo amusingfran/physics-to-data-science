@@ -149,7 +149,7 @@ for name, m in models.items():
     fwd[name] = m.predict_proba(X.iloc[cut:])[:, 1]
     rows.append({"model": name, "random folds": roc_auc_score(y, p_r), "blocks": roc_auc_score(y, p_b), "last 40% of units by time": roc_auc_score(y[cut:], fwd[name])})
 res = pd.DataFrame(rows).set_index("model").round(3)
-print(res)
+print(res.rename_axis(None))
 print(f"training fails: {int(y[:cut].sum())} of {cut} ({100 * y[:cut].mean():.1f}%) | test fails: {int(y[cut:].sum())} of {len(d) - cut} ({100 * y[cut:].mean():.1f}%)")
 ```
 
@@ -278,7 +278,7 @@ def n_fail_needed(a, prev, alpha=0.05, power=0.8):
             return npos
 need = {a: n_fail_needed(a, y.mean()) for a in (0.60, 0.65, 0.70)}
 print("failures needed in a test set, and units at the current failure rate:",
-      {a: (n, int(n / y.mean())) for a, n in need.items()})
+      {a: (n, int(np.ceil(n / y.mean()))) for a, n in need.items()})
 ```
 
 For a second planning scenario, use the failure fraction from the later period. Divide the required failures by that fraction and round up.

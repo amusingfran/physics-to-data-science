@@ -178,7 +178,7 @@ upper = 3 / n_h
 print(f"healthy cycles tested (two blocks): {n_h}, false alarms: {fa_total}")
 print(f"Illustrative pooled 95% upper limit: {100 * upper:.2f}% of cycles = {upper * CYCLES_PER_WEEK:.0f} false alarms per week at {CYCLES_PER_WEEK} cycles a week")
 need = CYCLES_PER_WEEK * 3
-print(f"to show fewer than 1 a week you need about {need:,} healthy cycles with no alarm, which is {need / CYCLES_PER_WEEK:.0f} weeks of silent running")
+print(f"for a rule-of-three upper limit of 1 per week use {need:,} healthy cycles with no alarm, which is {need / CYCLES_PER_WEEK:.0f} weeks of silent running")
 fig, ax = plt.subplots(figsize=(7.2, 3.8))
 sub = h[h.cycle >= 733]
 ax.plot(sub.cycle, sub.se_mean, color=C.muted, lw=0.7, label="efficiency factor")

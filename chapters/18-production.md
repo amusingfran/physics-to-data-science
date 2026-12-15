@@ -357,7 +357,7 @@ ax = axs[1]
 pick = ["any p<0.05 | year_ago", "BH q<0.01 | year_ago", "PSI>0.25 and q<0.01 | year_ago", "bias outside 0.8-1.2 | no level", "bias outside 0.8-1.2 | level"]
 lab = ["any KS p<0.05", "KS with BH, q<0.01", "PSI>0.25 and q<0.01", "bias alarm, trend-blind", "bias alarm, level model"]
 ax.barh(lab[::-1], alarms[pick].sum().to_numpy()[::-1], color=[C.blue, C.blue, C.blue, C.orange, C.orange][::-1])
-ax.set_xlabel(f"Mondays with an alarm (of {len(alarms)})"); ax.set_title("Input alarms ring every week; bias alarm separates")
+ax.set_xlabel(f"Mondays with an alarm (of {len(alarms)})"); ax.set_title("Two input rules flag every week")
 plt.show()
 ```
 

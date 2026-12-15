@@ -29,7 +29,7 @@ The client wants to know whether an apparent gain justifies relying on the bot. 
 
 By the end you can line up a signal with the return it can earn, charge for changes in position, check how searching many settings affects the reference, and compare later performance with two passive rules. Review [reference experiments](02-probability-by-simulation.html), [returns](19-returns.html), [risk](20-value-at-risk.html), [strategy comparisons](21-factors.html) and [backtest design](22-honest-backtest.html).
 
-The Binance public archive supplies hourly bitcoin prices in US dollars from January 2020 through December 2025. Each **bar** summarizes one hour of trading with open, high, low, close and volume. The client and bot are fictional. There are no trades by the client and no fee column.
+The Binance public archive supplies hourly bitcoin prices in USDT from January 2020 through December 2025. Each **bar** summarizes one hour of trading with open, high, low, close and volume. The client and bot are fictional. There are no trades by the client and no fee column.
 
 Make an hourly calendar with `date_range`, then align the closing price to it with `reindex`. `ffill` carries the previous close through a gap. `pct_change` gives the fractional change from one close to the next, a close-to-close **return**. The very first return is set to zero because the previous close is outside the table.
 
@@ -86,7 +86,7 @@ Use this reconstruction when the original program is unavailable. Hold one unit 
 
 Compare crediting the current bar with holding only from the next bar. Choose the original winner on the current-bar version and hold it fixed through the corrections. Charge on entry and exit.
 
-Send one email with a one-page memo whose first two lines give the verdict. Attach a table that traces the claim through timing and fee corrections, a figure showing the search, a figure comparing later performance, and the code. Include a standard error for every later-period estimate you report. A **standard error** is the spread of an estimate over repeated samples. The reference code provides it for Sharpe ratios and their paired difference, so use the guidance below to extend the uncertainty calculations in your submission.
+Send one email with a one-page memo whose first two lines give the verdict. Attach a table that traces the claim through timing and fee corrections, a figure showing the search, a figure comparing later performance, and the code. Include a standard error for every later-period estimate you report. A **standard error** is the spread of an estimate over repeated samples. The reference code uses shared blocks of days to estimate standard errors for Sharpe ratios, returns, drawdowns and paired differences.
 
 | If the question is about | Use |
 |---|---|

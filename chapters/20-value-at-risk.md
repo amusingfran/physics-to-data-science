@@ -40,7 +40,7 @@ r = np.log1p(ff.mkt_rf + ff.rf).values          # daily log return of the US mar
 dates = ff.date.values
 loss = -r                                         # a loss is positive
 print(len(r), "days,", ff.date.min().date(), "to", ff.date.max().date())
-print("worst day:", ff.date[loss.argmax()].date(), f"{100 * loss.max():.1f}% loss")
+print("worst day:", ff.date[loss.argmax()].date(), f"{100 * loss.max():.1f}% log loss")
 print("share of days with a loss:", round((loss > 0).mean(), 3))
 ```
 

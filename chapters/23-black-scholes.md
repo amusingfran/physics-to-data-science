@@ -234,13 +234,15 @@ Generate more independent pairs. The grid spacing does not enter that estimator.
 
 Suppose your low and high trial volatilities are $10\%$ and $30\%$. Try their midpoint, $(10+30)/2=20\%$. If its model price exceeds the quote, search the lower half next and try $(10+20)/2=15\%$. This is **bisection**. Each step halves an interval whose endpoint prices enclose the quote.
 
-For a no-dividend call, check the quote against the bounds $\max(0,S-Ke^{-r\tau})$ and $S$. The lower bound follows from put-call parity and nonnegative option values, and the upper bound follows from owning the asset, which covers the call payoff. A positive finite implied volatility needs a quote strictly between these bounds and bisection needs an interval that brackets the solution. The teaching function assumes the bracket is valid. Outside it the function can return an endpoint and look as if it found a solution.
+For a no-dividend call, check the quote against the bounds $\max(0,S-Ke^{-r\tau})$ and $S$. The lower bound follows from put-call parity and nonnegative option values, and the upper bound follows from owning the asset, which covers the call payoff. A positive finite implied volatility needs a quote strictly between these bounds and bisection needs an interval that brackets the solution. The function rejects prices outside the open economic bounds and checks the trial prices before iterating.
 
 Test the inverse by feeding it model prices generated from known volatilities. In the loop, `_` is a conventional name for a counter whose value you do not use.
 
 ```python
 def implied_vol(price, S, K, r, tau, lo=1e-4, hi=5.0):
     """Volatility that makes the Black-Scholes call equal to price (bisection; the price is increasing in sigma)."""
+    if min(S, K, tau) <= 0 or not max(0, S - K * np.exp(-r * tau)) < price < S:
+        raise ValueError("Require a positive spot, strike, time and an interior quote")
     if not (0 < lo < hi and bs_call(S, K, r, lo, tau) <= price <= bs_call(S, K, r, hi, tau)):
         raise ValueError("Quote outside the trial price interval")
     for _ in range(100):
