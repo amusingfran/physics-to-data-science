@@ -52,7 +52,19 @@ Briefs use instead: `## The message` (the client's vague e-mail, 60-120 words, q
 - Every number in the prose must come from the executed output. Run first, write after. Say what surprised you in the data. State limits honestly.
 - Maths: inline `$...$`, display `$$...$$`. Only plain LaTeX (frac, sum, sqrt, hat, bar, mathrm, Greek, sub/superscripts, left/right, int, prod, log, exp); no `align`, `cases` or custom macros.
 - `::: note Title` ... `:::` for a physics bridge or a caution; `::: details Title` ... `:::` for folded content.
-- 1200-2200 words of prose per chapter, 500-900 per brief.
+## Teaching a new idea
+
+Write in plain English for a physicist fluent in Julia and Mathematica who is learning Python, SQL and business practice and revisiting statistics. Use the space the explanation needs. A chapter can be read alone after its prerequisites.
+
+1. Open with a decision. Name three to five things the reader will be able to do. Say which earlier skills matter and link to them.
+2. Ask a concrete question before naming the tool. Give the idea in words. Work through three to six values by hand when useful. Show the arithmetic, define each symbol and connect it to the calculation. Define unfamiliar words on first use.
+3. Give the reader a reason to run each block. Introduce one operation at a time where possible. Explain shapes, units, grouping and what an intermediate result means. After execution, direct attention to a specific output and its consequence.
+4. Move to the source data. Identify simulations, observations and assumptions separately. State the limits on the conclusion. Use a physics analogy only when it helps and identify where it stops working.
+5. Invite a prediction or a decision and fold the answer with `::: details Answer`. Put specialist derivations in `::: details Going deeper`. Keep essential warnings visible.
+6. Write one idea per paragraph, usually two to four sentences. At most two numerical findings per paragraph. Put comparisons in a table and interpret the key difference. Avoid filler and language that assumes an idea is trivial.
+7. Before the exercises, recap in six lines or fewer. Add a decision table where useful. Keep the problem solvable from the worked material without reading the answer.
+8. Preserve exercise IDs and protected code, seed order, file names, metadata and client messages. Confirm claims against executed output, including rounding, units and time windows. Check the student notebook as well as HTML and PDF.
+
 
 ## Check your work
 `unset VIRTUAL_ENV; uv run python tools/build.py chapters/04-goodness-of-fit-1.md --check` runs one file and prints every output so you can compare numbers with your prose; images go to `docs/img/`. Look at your figures with the Read tool.
