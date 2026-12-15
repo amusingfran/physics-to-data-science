@@ -5,8 +5,51 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--quant)'><p class='facts'>Week 23, about 22 hours</p><h1>Factors and portfolios</h1><p>Explain a portfolio&#x27;s returns with factors and honest standard errors, find the few real modes in a covariance matrix, and see why optimal weights estimated from data lose to equal weight.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/21-factors.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/21-factors.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='21-factors'> Done</label></div></div><div class='wrap' style='--p:var(--quant)'><main><h2 id='the-problem'>The problem</h2>
-<p>A fund that holds mostly technology shares reports 3% a year &quot;alpha&quot; and asks for a performance fee. Separately, a colleague wants to replace the equal-weight mix of ten industries in a pension sleeve with the &quot;optimal&quot; weights from a mean-variance optimiser. You have daily returns for ten US industries and the Fama-French factors since 1963. Two decisions: does the alpha survive honest standard errors and a count of how many funds you could have looked at, and do estimated optimal weights beat 1/N on days they have not seen? This is education about method, not investment advice, and nothing here is a recommendation to hold anything.</p>
+<p>A fund that holds mostly technology shares reports 3% annual <strong>alpha</strong>, a return above what its exposures would predict, and asks for a performance fee. That fee pays the manager for meeting a performance benchmark. Would you approve it if the fund was picked from a list after seeing the results?</p>
+<p>A colleague also wants to replace the equal-weight mix in a pension fund's ten-industry allocation. The proposed weights look optimal on historical data. You need to know how they perform on days that played no part in choosing them. This chapter teaches methods for evaluating those claims. It offers no investment recommendation.</p>
+<p>By the end you can</p>
+<ul>
+<li>fit a factor regression and separate the intercept from a day's prediction error,</li>
+<li>assess an alpha claim using time-series standard errors and a correction for multiple tests,</li>
+<li>compare correlation modes with an independent-noise benchmark,</li>
+<li>test portfolio weights on later returns and measure uncertainty in their advantage over equal weight.</li>
+</ul>
+<p>You will use <a href="03-least-squares-nist.html">least squares and covariance</a>, <a href="05-goodness-of-fit-2.html">Bonferroni correction</a>, <a href="19-returns.html">daily returns and dependence</a>, and eigenvectors.</p>
 <h2 id='the-data'>The data</h2>
+<p>Each row is one US trading day. Kenneth French's data library supplies ten value-weighted industry portfolios, where larger companies receive more weight, and four <strong>factors</strong>, return series that represent common sources of variation. A return spread subtracts the return of one group from that of another.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Column</th>
+<th>What it measures</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mkt_rf</code></td>
+<td>US market return minus the risk-free rate, the daily return on the cash benchmark</td>
+</tr>
+<tr>
+<td><code>smb</code></td>
+<td>Size spread, small firms minus large firms</td>
+</tr>
+<tr>
+<td><code>hml</code></td>
+<td>Value spread, high minus low book-to-market firms. Book-to-market divides accounting equity by market value.</td>
+</tr>
+<tr>
+<td><code>mom</code></td>
+<td>Momentum spread, recent winners minus recent losers</td>
+</tr>
+<tr>
+<td><code>rf</code></td>
+<td>The risk-free rate itself</td>
+</tr>
+</tbody>
+</table></div>
+<p>An <strong>excess return</strong> is the return above cash. A 0.25% industry return on a day when cash earns 0.05% gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.25</mn><mo>&#x02212;</mo><mn>0.05</mn><mo>&#x0003D;</mo><mn>0.20</mn></mrow></math></span> percentage points of excess return. <code>mkt_rf</code> is already an excess return. Subtract cash once from each industry return so the intercept measures return beyond both cash and the fitted factor contributions.</p>
+<p>In the accompanying notebook, run the setup cell first and follow the cells in order. On the web page, expand folded code to inspect how each plot is made.</p>
+<p>Run the imports and the file checks. <code>.shape</code> gives the number of rows and columns. Check that the dates align and find which series has missing values.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.api</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">sm</span>
@@ -19,7 +62,12 @@
 <span class="nb">print</span><span class="p">(</span><span class="n">ff</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="s2">"| industries:"</span><span class="p">,</span> <span class="n">ind</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"same dates in both files:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">((</span><span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">values</span> <span class="o">==</span> <span class="n">ind</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"missing values:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">ff</span><span class="o">.</span><span class="n">drop</span><span class="p">(</span><span class="n">columns</span><span class="o">=</span><span class="s2">"date"</span><span class="p">)</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"in factors (all in mom),"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">ind</span><span class="o">.</span><span class="n">drop</span><span class="p">(</span><span class="n">columns</span><span class="o">=</span><span class="s2">"date"</span><span class="p">)</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"in industries"</span><span class="p">)</span>
-<span class="n">df</span> <span class="o">=</span> <span class="n">ff</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">ind</span><span class="p">,</span> <span class="n">on</span><span class="o">=</span><span class="s2">"date"</span><span class="p">)</span>
+</code></pre><pre class='out'>(26360, 6) 1926-07-01 2026-10-30 | industries: (26360, 11)
+same dates in both files: True
+missing values: 101 in factors (all in mom), 0 in industries</pre></div>
+<p>Both files have 26,360 matching dates. The first 101 momentum values are missing. The July 1963 cutoff uses the start of the three-factor era, by which point momentum is already complete.</p>
+<p><code>merge(..., on=&quot;date&quot;)</code> pairs the rows by trading date. In the resulting tables, <code>X</code> holds factor columns and <code>R</code> holds industry excess returns. The <code>axis=0</code> argument aligns the cash subtraction by row so every industry uses the cash return for the same day.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">df</span> <span class="o">=</span> <span class="n">ff</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">ind</span><span class="p">,</span> <span class="n">on</span><span class="o">=</span><span class="s2">"date"</span><span class="p">)</span>
 <span class="n">df</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">df</span><span class="o">.</span><span class="n">date</span> <span class="o">&gt;=</span> <span class="s2">"1963-07-01"</span><span class="p">]</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>      <span class="c1"># Fama-French start for the three-factor era; momentum is complete well before</span>
 <span class="n">names</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"nodur"</span><span class="p">,</span> <span class="s2">"durbl"</span><span class="p">,</span> <span class="s2">"manuf"</span><span class="p">,</span> <span class="s2">"enrgy"</span><span class="p">,</span> <span class="s2">"hitec"</span><span class="p">,</span> <span class="s2">"telcm"</span><span class="p">,</span> <span class="s2">"shops"</span><span class="p">,</span> <span class="s2">"hlth"</span><span class="p">,</span> <span class="s2">"utils"</span><span class="p">,</span> <span class="s2">"other"</span><span class="p">]</span>
 <span class="n">X</span> <span class="o">=</span> <span class="n">df</span><span class="p">[[</span><span class="s2">"mkt_rf"</span><span class="p">,</span> <span class="s2">"smb"</span><span class="p">,</span> <span class="s2">"hml"</span><span class="p">,</span> <span class="s2">"mom"</span><span class="p">]]</span>
@@ -27,17 +75,52 @@
 <span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">),</span> <span class="s2">"days from"</span><span class="p">,</span> <span class="n">df</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="s2">"to"</span><span class="p">,</span> <span class="n">df</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="o">.</span><span class="n">date</span><span class="p">())</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"annualised mean excess return (%) and volatility (%):"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"mean"</span><span class="p">:</span> <span class="mi">252</span> <span class="o">*</span> <span class="n">R</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">*</span> <span class="mi">100</span><span class="p">,</span> <span class="s2">"vol"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span><span class="p">)</span> <span class="o">*</span> <span class="n">R</span><span class="o">.</span><span class="n">std</span><span class="p">()</span> <span class="o">*</span> <span class="mi">100</span><span class="p">})</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
-</code></pre><pre class='out'>(26360, 6) 1926-07-01 2026-10-30 | industries: (26360, 11)
-same dates in both files: True
-missing values: 101 in factors (all in mom), 0 in industries
-15940 days from 1963-07-01 to 2026-10-30
+</code></pre><pre class='out'>15940 days from 1963-07-01 to 2026-10-30
 annualised mean excess return (%) and volatility (%):
       nodur  durbl  manuf  enrgy  hitec  telcm  shops  hlth  utils  other
 mean    7.7    7.9    7.4    8.8    9.4    5.2    8.3   8.6    5.8    7.1
 vol    14.0   24.8   17.1   22.4   22.7   17.6   17.1  17.1   14.2   18.5</pre></div>
-<p>A row is one US trading day. The numbers come from Kenneth French's data library: three factors (market minus risk-free, size SMB, value HML), momentum, and ten value-weighted industry portfolios. The two files share the same 26,360 dates. Momentum is missing for the first 101 days, which is why the analysis starts in July 1963: that leaves 15,940 days. Subtract the risk-free rate before regressing, or alpha absorbs the interest rate. Annualised excess returns run from 5.2% (telecom) to 9.4% (high tech), with volatility from 14% to 25%.</p>
+<p>Check that the filtered table contains 15,940 days. To compare columns on a common scale, the code multiplies the daily mean by 252 trading days and daily volatility, the standard deviation of returns, by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>252</mn></mrow></msqrt></mrow></math></span>. These are annualisation conventions. The square-root rule for actual annual volatility assumes daily returns are uncorrelated.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Annualised summary</th>
+<th style="text-align:right">Low</th>
+<th style="text-align:right">High</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mean excess return</td>
+<td style="text-align:right">5.2% (telecom)</td>
+<td style="text-align:right">9.4% (high tech)</td>
+</tr>
+<tr>
+<td>Volatility</td>
+<td style="text-align:right">14.0% (nondurables)</td>
+<td style="text-align:right">24.8% (durables)</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Quick check.</strong> Which table should you use to calculate how much a dollar invested in an industry actually grew?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use the original industry returns, including their cash component. Use excess returns to measure performance relative to cash.</p>
+</div></details>
 <h2 id='regression-on-factors-alpha-beta-and-honest-errors'>Regression on factors: alpha, beta and honest errors</h2>
-<p>The model is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mrow><mi>i</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub><mo>&#x02212;</mo><msub><mi>r</mi><mrow><mi>f</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub><mo>&#x0003D;</mo><msub><mi>&#x003B1;</mi><mi>i</mi></msub><mo>&#x0002B;</mo><msubsup><mi>&#x003B2;</mi><mi>i</mi><mo>&#x022A4;</mo></msubsup><msub><mi>f</mi><mi>t</mi></msub><mo>&#x0002B;</mo><msub><mi>&#x003B5;</mi><mrow><mi>i</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub></mrow></math></span>. Alpha is what is left after the exposures are paid for. Take high tech as the &quot;fund&quot;.</p>
+<h3>How much of a tech return comes from its exposures?</h3>
+<p>Take the high-tech industry portfolio as the fund. Suppose that on one day the market factor rises 0.50 percentage points and the value factor rises 0.20. A fund with market beta 1.2 and value beta <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.5</mn></mrow></math></span> gets <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.2</mn><mo stretchy="false">&#x00028;</mo><mn>0.50</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>0.60</mn></mrow></math></span> points from the market and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.5</mn><mo stretchy="false">&#x00028;</mo><mn>0.20</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>0.10</mn></mrow></math></span> from value. With a daily intercept of 0.01 and the other factors at zero, the fitted excess return is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.01</mn><mo>&#x0002B;</mo><mn>0.60</mn><mo>&#x02212;</mo><mn>0.10</mn><mo>&#x0003D;</mo><mn>0.51</mn></mrow></math></span>. If the observed excess return is 0.55, the <strong>residual</strong>, observed minus fitted, is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.55</mn><mo>&#x02212;</mo><mn>0.51</mn><mo>&#x0003D;</mo><mn>0.04</mn></mrow></math></span> points.</p>
+<p>The <strong>alpha</strong> is the intercept, the fitted excess return when all factors are zero. Each <strong>beta</strong> is a sensitivity, the change in fitted excess return per unit change in one factor with the others held fixed. For industry <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> on day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>,</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>r</mi><mrow><mi>i</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub><mo>&#x02212;</mo><msub><mi>r</mi><mrow><mi>f</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub><mo>&#x0003D;</mo><msub><mi>&#x003B1;</mi><mi>i</mi></msub><mo>&#x0002B;</mo><msubsup><mi>&#x003B2;</mi><mi>i</mi><mo>&#x022A4;</mo></msubsup><msub><mi>f</mi><mi>t</mi></msub><mo>&#x0002B;</mo><msub><mi>&#x003B5;</mi><mrow><mi>i</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mrow><mi>i</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub></mrow></math></span> is the industry return, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mrow><mi>f</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub></mrow></math></span> the cash rate, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>f</mi><mi>t</mi></msub></mrow></math></span> the vector of factor returns, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003B2;</mi><mi>i</mi><mo>&#x022A4;</mo></msubsup><msub><mi>f</mi><mi>t</mi></msub></mrow></math></span> the sum of the factor contributions. <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B5;</mi><mrow><mi>i</mi><mo>&#x0002C;</mo><mi>t</mi></mrow></msub></mrow></math></span> is the model error. A fitted residual estimates it for one day. The intercept describes performance relative to the factors you chose. Omitted exposures can contribute to it too.</p>
+<h3>How uncertain is the intercept?</h3>
+<p>Recall that ordinary least squares (OLS) picks coefficients to minimise the sum of squared residuals. A <strong>standard error</strong> estimates how much a coefficient would vary across repeated samples. With unequal residual variance or dependence across nearby days, the usual OLS standard errors can misstate that variation. Newey-West estimates the covariance of the same coefficients while allowing both patterns. The option <code>HAC</code> stands for heteroskedasticity and autocorrelation consistent. The two terms mean unequal variance and dependence measured by correlation across time, respectively.</p>
+<p>For a small example, take intercept contributions <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>, where each <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> is the residual times the intercept's design entry (one). Same-day products give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>1</mn><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mn>2</mn><mn>2</mn></msup><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>1</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>2</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0003D;</mo><mn>10</mn></mrow></math></span>. At a lag of one day the adjacent products sum to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x02212;</mo><mn>2</mn><mo>&#x0002B;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span>. With only one lag, the <strong>Bartlett weight</strong> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span>. Count the lag in both directions and the total is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>10</mn><mo>&#x0002B;</mo><mn>2</mn><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>12</mn></mrow></math></span>. With four observations and only an intercept, its standard error from these terms is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>12</mn></mrow></msqrt><mo>&#x0002F;</mo><mn>4</mn></mrow></math></span>. Lag terms can also reduce the estimate if their sum is negative.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>For exercise 21.1, let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>X</mi></mrow></math></span> be the design matrix including the constant column and let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mi>t</mi></msub></mrow></math></span> be row <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> written as a column. Compute the fitted residual <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>e</mi><mi>t</mi></msub></mrow></math></span> and form <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>u</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>x</mi><mi>t</mi></msub><msub><mi>e</mi><mi>t</mi></msub></mrow></math></span>. Start with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi><mo>&#x0003D;</mo><msub><mo>&#x02211;</mo><mi>t</mi></msub><msub><mi>u</mi><mi>t</mi></msub><msubsup><mi>u</mi><mi>t</mi><mo>&#x022A4;</mo></msubsup></mrow></math></span>. For each lag <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>j</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002C;</mo><mi>&#x02026;</mi><mo>&#x0002C;</mo><mi>L</mi></mrow></math></span>, form <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>G</mi><mi>j</mi></msub><mo>&#x0003D;</mo><msubsup><mo>&#x02211;</mo><mrow><mi>t</mi><mo>&#x0003D;</mo><mi>j</mi><mo>&#x0002B;</mo><mn>1</mn></mrow><mi>n</mi></msubsup><msub><mi>u</mi><mi>t</mi></msub><msubsup><mi>u</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mi>j</mi></mrow><mo>&#x022A4;</mo></msubsup></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> is the number of days. Add <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>j</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>L</mi><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>G</mi><mi>j</mi></msub><mo>&#x0002B;</mo><msubsup><mi>G</mi><mi>j</mi><mo>&#x022A4;</mo></msubsup><mo stretchy="false">&#x00029;</mo></mrow></math></span> to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math></span>. The coefficient covariance estimate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msup><mi>X</mi><mo>&#x022A4;</mo></msup><mi>X</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mi>S</mi><mo stretchy="false">&#x00028;</mo><msup><mi>X</mi><mo>&#x022A4;</mo></msup><mi>X</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup></mrow></math></span>. Take square roots of its diagonal for the standard errors. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> this is the White HC0 estimate, which allows unequal variance without including serial covariance.</p>
+</div></details>
+<p>In the code, <code>sm.add_constant(X)</code> adds the intercept column. Run both fits to compare their standard errors. In the output, start at <code>const</code>. The test statistic divides the coefficient by its standard error to measure its distance from zero. The HAC summary labels it <code>z</code> because it uses a large-sample normal reference. The comparison printout uses the label <code>t</code> for both fits.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">factor_fit</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">X</span><span class="p">,</span> <span class="n">lags</span><span class="o">=</span><span class="mi">5</span><span class="p">):</span>
     <span class="n">m</span> <span class="o">=</span> <span class="n">sm</span><span class="o">.</span><span class="n">OLS</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">sm</span><span class="o">.</span><span class="n">add_constant</span><span class="p">(</span><span class="n">X</span><span class="p">))</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">cov_type</span><span class="o">=</span><span class="s2">"HAC"</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="p">{</span><span class="s2">"maxlags"</span><span class="p">:</span> <span class="n">lags</span><span class="p">})</span>
     <span class="k">return</span> <span class="n">m</span>
@@ -55,7 +138,46 @@ hml           -0.5677      0.019    -29.470      0.000      -0.605      -0.530
 mom           -0.0434      0.017     -2.581      0.010      -0.076      -0.010
 ==============================================================================
 alpha, annualised: 3.15%; t plain 2.67, t Newey-West 2.58; R2 0.831</pre></div>
-<p>The high-tech portfolio has alpha of 3.15% a year, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x0003D;</mo><mn>2.58</mn></mrow></math></span> with Newey-West errors (2.67 with plain ones), a market beta of 1.18 and a value loading of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.57</mn></mrow></math></span>: it is a growth portfolio, and the regression says so. <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>R</mi><mn>2</mn></msup></mrow></math></span> is 0.83. A single alpha with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x0003D;</mo><mn>2.6</mn></mrow></math></span> looks good until you ask how many you looked at.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>High-tech fit</th>
+<th style="text-align:right">Estimate</th>
+<th>How to read it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Alpha</td>
+<td style="text-align:right">3.15% per year</td>
+<td>Annualised intercept</td>
+</tr>
+<tr>
+<td>Test statistic, plain / Newey-West</td>
+<td style="text-align:right">2.67 / 2.58</td>
+<td>The standard error changes and the intercept stays fixed</td>
+</tr>
+<tr>
+<td>Market beta</td>
+<td style="text-align:right">1.18</td>
+<td>More sensitive to the market factor than a one-for-one response</td>
+</tr>
+<tr>
+<td>Value beta</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.57</mn></mrow></math></span></td>
+<td>Negative exposure to value, consistent with a tilt towards growth stocks</td>
+</tr>
+<tr>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>R</mi><mn>2</mn></msup></mrow></math></span></td>
+<td style="text-align:right">0.831</td>
+<td>Fraction of sample return variation explained by the regression</td>
+</tr>
+</tbody>
+</table></div>
+<h3>What if you could have reported any industry?</h3>
+<p>For one two-sided test at the 5% level, a large-sample normal cutoff is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><mi>t</mi><mo stretchy="false">&#x0007C;</mo><mo>&#x0003E;</mo><mn>1.96</mn></mrow></math></span>. With ten independent tests and all alphas zero, the chance of at least one false alarm is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><msup><mn>0.95</mn><mrow><mn>10</mn></mrow></msup><mo>&#x02248;</mo><mn>40</mn><mi>&#x00025;</mi></mrow></math></span>. The industries share market conditions, so independence is an illustration here.</p>
+<p>The <a href="05-goodness-of-fit-2.html">Bonferroni correction</a> divides the overall false-alarm budget across tests. It gives each of ten tests <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.05</mn><mo>&#x0002F;</mo><mn>10</mn></mrow></math></span>, split equally between the upper and lower tails. <code>stats.norm.isf(0.05 / 20)</code> finds the positive cutoff from that upper-tail probability. This correction bounds the chance of any false rejection even when the tests are dependent.</p>
+<p>Fit each industry with the same factor columns. The loop stores one result row per industry. <code>tab[&quot;t (NW)&quot;].abs()</code> lets you screen both positive and negative estimates. One <strong>basis point</strong> (bp) is one hundredth of a percentage point, so the table multiplies daily decimal alpha by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>252</mn><mo>&#x000D7;</mo><mn>10</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn></mrow></math></span> to get basis points per year.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">names</span><span class="p">:</span>
     <span class="n">f</span> <span class="o">=</span> <span class="n">factor_fit</span><span class="p">(</span><span class="n">R</span><span class="p">[</span><span class="n">n</span><span class="p">],</span> <span class="n">X</span><span class="p">)</span>
@@ -76,8 +198,15 @@ hlth           319.44    2.36      0.83 -0.12 -0.21  0.04  0.67
 utils          -11.02   -0.08      0.62 -0.13  0.31  0.05  0.50
 other         -198.83   -2.69      1.09  0.09  0.45 -0.08  0.91
 t statistics beyond 1.96: 4 of 10;  Bonferroni threshold for 10 tests: 2.81</pre></div>
-<p>Four of ten industries have <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><mi>t</mi><mo stretchy="false">&#x0007C;</mo><mo>&#x0003E;</mo><mn>1.96</mn></mrow></math></span>. With ten independent tests the chance of at least one such value under no alpha is 40% (1 minus <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>0.95</mn><mrow><mn>10</mn></mrow></msup></mrow></math></span>), and none passes the Bonferroni threshold of 2.81 for ten tests. The tech alpha is suggestive and not established.</p>
-<p>How far can you trust the standard errors? Look at what is left of the residuals.</p>
+<p>Four of ten statistics clear the single-test cutoff. Every industry falls below the adjusted absolute cutoff of 2.81. The high-tech estimate is worth investigating. It falls short of the evidence needed to justify the fee on this screen.</p>
+<p><strong>Quick check.</strong> Should your overall error budget depend only on the industries whose results you reported?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Count the tests that could have produced the reported claim, including candidates you screened and left out.</p>
+</div></details>
+<h3>Do the errors or exposures change over time?</h3>
+<p>Recall <a href="19-returns.html">volatility clustering</a>. Large moves tend to occur near other large moves. Squaring residuals lets you see dependence in their size even when positive and negative residuals alternate. In the sequence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>3</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>3</mn></mrow></math></span>, the signs switch every day while the squares <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>9</mn><mo>&#x0002C;</mo><mn>9</mn></mrow></math></span> visibly group by magnitude.</p>
+<p>The <strong>Ljung-Box test</strong> combines sample autocorrelations through a chosen lag into a statistic <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi></mrow></math></span>. Apply it to residuals to look for linear dependence and to squared residuals to look for dependence in size. The <strong>Jarque-Bera test</strong> checks whether asymmetry and kurtosis match a normal distribution. Excess kurtosis is the standardised fourth moment minus the normal reference of three, making it sensitive to large deviations.</p>
+<p>Run the diagnostic tests. <code>lags=[10]</code> requests a single joint result through lag ten, and <code>.iloc[0]</code> takes the first row of that result. <code>.bse[&quot;const&quot;]</code> extracts the intercept's standard error for comparison across fits.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">e</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">resid</span><span class="p">)</span>
 <span class="n">lb</span> <span class="o">=</span> <span class="n">acorr_ljungbox</span><span class="p">(</span><span class="n">e</span><span class="p">,</span> <span class="n">lags</span><span class="o">=</span><span class="p">[</span><span class="mi">10</span><span class="p">],</span> <span class="n">return_df</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="n">lb2</span> <span class="o">=</span> <span class="n">acorr_ljungbox</span><span class="p">(</span><span class="n">e</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">lags</span><span class="o">=</span><span class="p">[</span><span class="mi">10</span><span class="p">],</span> <span class="n">return_df</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -91,7 +220,47 @@ t statistics beyond 1.96: 4 of 10;  Bonferroni threshold for 10 tests: 2.81</pre
 Ljung-Box on squared residuals:  Q = 4372, p = 0.0e+00
 Jarque-Bera: 23852, excess kurtosis 6.0
 standard error of alpha, bp/yr: plain 117.9, Newey-West 121.9, 21 lags 120.1</pre></div>
-<p>The residuals are not white noise: Ljung-Box at 10 lags gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mn>99</mn></mrow></math></span>, and on squared residuals <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mn>4372</mn></mrow></math></span>, so volatility clusters (chapter 19). Excess kurtosis is 6.0. Newey-West is built for this: the alpha standard error moves only from 118 to 122 basis points a year, and to 120 with 21 lags, so the conclusion does not hinge on the lag choice. A constant beta is a stronger assumption than any of these.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Diagnostic for high tech</th>
+<th style="text-align:right">Cached result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ljung-Box <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi></mrow></math></span>, residuals</td>
+<td style="text-align:right">99.1</td>
+</tr>
+<tr>
+<td>Ljung-Box <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi></mrow></math></span>, squared residuals</td>
+<td style="text-align:right">4,372</td>
+</tr>
+<tr>
+<td>Jarque-Bera statistic</td>
+<td style="text-align:right">23,852</td>
+</tr>
+<tr>
+<td>Excess kurtosis</td>
+<td style="text-align:right">6.0</td>
+</tr>
+<tr>
+<td>Alpha standard error, plain</td>
+<td style="text-align:right">117.9 bp/year</td>
+</tr>
+<tr>
+<td>Alpha standard error, Newey-West with 5 lags</td>
+<td style="text-align:right">121.9 bp/year</td>
+</tr>
+<tr>
+<td>Alpha standard error, Newey-West with 21 lags</td>
+<td style="text-align:right">120.1 bp/year</td>
+</tr>
+</tbody>
+</table></div>
+<p>The squared residuals give strong evidence of clustering. A printed p-value of zero here means the computed tail probability is below the numerical range. The alpha standard error changes little between the two tested HAC lag choices. Both fits still use a single set of betas for the whole sample.</p>
+<p>To see how a market exposure can move, fit a line with an intercept to each trailing window using the market alone. Its slope is the covariance of industry and market excess returns divided by the market variance, as in <a href="03-least-squares-nist.html">least squares</a>. This <strong>rolling beta</strong> measures a single-factor exposure. The earlier market coefficient measures an exposure holding the other factors fixed.</p>
+<p>In pandas, <code>.rolling(window)</code> groups the current day with the preceding days in a window of the requested length. The first windows return <code>NaN</code> until enough observations exist. <code>np.nanmin</code> and <code>np.nanmax</code> skip those missing estimates.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">rolling_beta</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">window</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Slope of y on x (with intercept) in each trailing window of `window` observations; NaN until the window is full."""</span>
     <span class="n">y</span><span class="p">,</span> <span class="n">x</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="nb">float</span><span class="p">)),</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="nb">float</span><span class="p">))</span>
@@ -100,24 +269,59 @@ standard error of alpha, bp/yr: plain 117.9, Newey-West 121.9, 21 lags 120.1</pr
 <span class="n">b</span> <span class="o">=</span> <span class="p">{</span><span class="n">n</span><span class="p">:</span> <span class="n">rolling_beta</span><span class="p">(</span><span class="n">R</span><span class="p">[</span><span class="n">n</span><span class="p">],</span> <span class="n">X</span><span class="p">[</span><span class="s2">"mkt_rf"</span><span class="p">],</span> <span class="mi">252</span><span class="p">)</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"hitec"</span><span class="p">,</span> <span class="s2">"utils"</span><span class="p">,</span> <span class="s2">"enrgy"</span><span class="p">]}</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"market beta, 252-day window, range over time:"</span><span class="p">,</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmin</span><span class="p">(</span><span class="n">v</span><span class="p">)),</span> <span class="mi">2</span><span class="p">),</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nanmax</span><span class="p">(</span><span class="n">v</span><span class="p">)),</span> <span class="mi">2</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">b</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
 </code></pre><pre class='out'>market beta, 252-day window, range over time: {&#x27;hitec&#x27;: (0.9, 2.14), &#x27;utils&#x27;: (0.04, 1.04), &#x27;enrgy&#x27;: (-0.5, 1.52)}</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Industry</th>
+<th style="text-align:right">Low beta</th>
+<th style="text-align:right">High beta</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>High tech</td>
+<td style="text-align:right">0.90</td>
+<td style="text-align:right">2.14</td>
+</tr>
+<tr>
+<td>Utilities</td>
+<td style="text-align:right">0.04</td>
+<td style="text-align:right">1.04</td>
+</tr>
+<tr>
+<td>Energy</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.50</mn></mrow></math></span></td>
+<td style="text-align:right">1.52</td>
+</tr>
+</tbody>
+</table></div>
+<p>Read the plot against the horizontal line at beta one. The 252-day estimates vary enough that a full-sample estimate can hide periods of very different exposure. Sampling noise also contributes to fluctuations in the rolling estimates.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="k">for</span> <span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">v</span><span class="p">),</span> <span class="n">c</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">b</span><span class="o">.</span><span class="n">items</span><span class="p">(),</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">]):</span>
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">df</span><span class="o">.</span><span class="n">date</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">c</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="n">k</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">1.2</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">axhline</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">ylabel</span><span class="o">=</span><span class="s2">"market beta (252-day window)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Betas are not constants: sector market betas drift by a unit or more"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/21-factors-11-0.png' alt='Chart produced by the code above'></figure></div>
-<p>Over 252-day windows the market beta of high tech ranges from 0.90 to 2.14, utilities from 0.04 to 1.04 and energy from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.50</mn></mrow></math></span> to 1.52. A full-sample beta is an average over very different regimes.</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/21-factors-13-0.png' alt='Chart produced by the code above'></figure></div>
+<p><strong>Quick check.</strong> Would increasing the Newey-West lag setting make the fitted beta vary from day to day?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>No. The lag setting changes the estimate of uncertainty. To allow different betas across periods you need to change the model or refit it on different windows.</p>
+</div></details>
 <h2 id='normal-modes-of-the-industries'>Normal modes of the industries</h2>
-<p>A covariance matrix of returns is a matrix of couplings between ten coordinates, exactly like the dynamical matrix of ten coupled oscillators. Its eigenvectors are the normal modes and its eigenvalues say how much variance each mode carries. The analogy breaks on noise: a matrix estimated from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> days of data has random eigenvalues even if the true assets were independent. For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> assets and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> days, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mi>N</mi><mo>&#x0002F;</mo><mi>T</mi></mrow></math></span>, the eigenvalues of the sample correlation matrix of independent unit-variance series fall inside the Marchenko-Pastur band, whose upper edge is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msqrt><mrow><mi>q</mi></mrow></msqrt><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span>. That is a null distribution: an eigenvalue above the edge is evidence of structure. The edge depends on the window, so the number of &quot;real&quot; modes does too.</p>
+<h3>Do ten industries give you ten separate risks?</h3>
+<p>You can estimate a covariance matrix to see which returns move together, then divide each covariance by both series' standard deviations to get the correlation matrix. This puts high- and low-volatility industries on the same scale. Its eigenvectors pick out <strong>modes</strong>, or directions of joint motion. Each eigenvalue measures the variance of the corresponding unit-length direction in the standardised returns.</p>
+<p>For two industries with correlation 0.5, the matrix has diagonal entries of 1 and off-diagonal entries of 0.5. The common direction <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> has eigenvalue <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002B;</mo><mn>0.5</mn><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span>, and the contrast <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> has eigenvalue <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mn>0.5</mn><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span>. The common mode takes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.5</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1.5</mn><mo>&#x0002B;</mo><mn>0.5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>75</mn><mi>&#x00025;</mi></mrow></math></span> of total standardised variance. As with coupled oscillators, eigenvectors separate collective patterns. Here the matrix is estimated from noisy observations, and the eigenvalues measure variance.</p>
+<p>Even independent series can have sample correlations. How large can their eigenvalues get through sampling noise alone? The <strong>Marchenko-Pastur band</strong> describes the limiting spread of sample eigenvalues for independent noise under standard sampling assumptions. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> industries, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> days, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mi>N</mi><mo>&#x0002F;</mo><mi>T</mi></mrow></math></span> as the ratio of the two, its lower and upper edges are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><msqrt><mi>q</mi></msqrt><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msqrt><mi>q</mi></msqrt><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span> for the windows used here. In a toy window with two series and eight observations, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mn>2</mn><mo>&#x0002F;</mo><mn>8</mn><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>4</mn></mrow></math></span> and the upper edge is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0003D;</mo><mn>2.25</mn></mrow></math></span>. This is an arithmetic illustration of the edge. The formula assumes a large matrix and is an approximate benchmark in finite samples.</p>
+<p>The code uses <code>rowvar=False</code> so that columns are industries. <code>eigvalsh</code> returns the eigenvalues of a symmetric matrix, and <code>[::-1]</code> reverses them so the largest comes first.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">mp_edges</span><span class="p">(</span><span class="n">n_assets</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">):</span>
     <span class="n">q</span> <span class="o">=</span> <span class="n">n_assets</span> <span class="o">/</span> <span class="n">n_obs</span>
     <span class="k">return</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">q</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">q</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span>
 
 <span class="k">def</span><span class="w"> </span><span class="nf">corr_eigs</span><span class="p">(</span><span class="n">A</span><span class="p">):</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">corrcoef</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">rowvar</span><span class="o">=</span><span class="kc">False</span><span class="p">))[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-
-<span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">21</span><span class="p">)</span>
+</code></pre></div>
+<p>Build an empirical comparison too. For each window, independently shuffle the daily observations inside each industry column. This keeps each industry's observed values and breaks their alignment and time dependence. On each shuffled table record the <strong>largest</strong> eigenvalue, since that is the first mode you would report after searching the spectrum. Repeat 300 times and use <code>np.quantile(null, .95)</code> to read the 95th percentile, the value that about 95% of those simulated maxima fall below.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">21</span><span class="p">)</span>
 <span class="n">Rv</span> <span class="o">=</span> <span class="n">R</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
 <span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">lo</span><span class="p">,</span> <span class="n">T</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"last 6 months"</span><span class="p">,</span> <span class="o">-</span><span class="mi">126</span><span class="p">,</span> <span class="mi">126</span><span class="p">),</span> <span class="p">(</span><span class="s2">"last 5 years"</span><span class="p">,</span> <span class="o">-</span><span class="mi">1260</span><span class="p">,</span> <span class="mi">1260</span><span class="p">),</span> <span class="p">(</span><span class="s2">"whole sample"</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">Rv</span><span class="p">))]:</span>
     <span class="n">A</span> <span class="o">=</span> <span class="n">Rv</span><span class="p">[</span><span class="n">lo</span><span class="p">:]</span> <span class="k">if</span> <span class="n">lo</span> <span class="k">else</span> <span class="n">Rv</span>
@@ -127,7 +331,46 @@ standard error of alpha, bp/yr: plain 117.9, Newey-West 121.9, 21 lags 120.1</pr
 </code></pre><pre class='out'>last 6 months: T =   126, MP upper edge 1.64, shuffled-data 95% point of the largest 1.59; eigenvalues above the MP edge: 2; top three [2.97 2.3  1.07]
  last 5 years: T =  1260, MP upper edge 1.19, shuffled-data 95% point of the largest 1.17; eigenvalues above the MP edge: 2; top three [5.38 1.25 0.86]
  whole sample: T = 15940, MP upper edge 1.05, shuffled-data 95% point of the largest 1.05; eigenvalues above the MP edge: 1; top three [6.96 0.72 0.52]</pre></div>
-<p>The count depends on the window. In the last six months (126 days) the edge is 1.64 and two eigenvalues (2.97 and 2.30) exceed it. In the last five years the edge is 1.19 and the second eigenvalue, 1.25, only just exceeds it. In the whole sample (15,940 days) the edge is 1.05 and only the first, 6.96, is above it. Shuffling each column independently gives a largest eigenvalue whose 95th percentile (1.59, 1.17, 1.05) is close to the theoretical edge, so the edge is a fair null.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Window</th>
+<th style="text-align:right">Days</th>
+<th style="text-align:right">MP upper edge</th>
+<th style="text-align:right">Shuffled maximum, 95th percentile</th>
+<th style="text-align:right">Modes above MP edge</th>
+<th>Largest three eigenvalues</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Last six months</td>
+<td style="text-align:right">126</td>
+<td style="text-align:right">1.64</td>
+<td style="text-align:right">1.59</td>
+<td style="text-align:right">2</td>
+<td>2.97, 2.30, 1.07</td>
+</tr>
+<tr>
+<td>Last five years</td>
+<td style="text-align:right">1,260</td>
+<td style="text-align:right">1.19</td>
+<td style="text-align:right">1.17</td>
+<td style="text-align:right">2</td>
+<td>5.38, 1.25, 0.86</td>
+</tr>
+<tr>
+<td>Whole sample</td>
+<td style="text-align:right">15,940</td>
+<td style="text-align:right">1.05</td>
+<td style="text-align:right">1.05</td>
+<td style="text-align:right">1</td>
+<td>6.96, 0.72, 0.52</td>
+</tr>
+</tbody>
+</table></div>
+<p>The second mode clears the edge by a small margin in the five-year window. The similar shuffled cutoffs support the scale of the noise benchmark for these windows. Neither benchmark models volatility clustering or gives an exact finite-sample test for the number of independent risks.</p>
+<p>In the five-year plot, the histogram shows eigenvalues from simulated independent series and the shaded region shows the theoretical band. Compare the vertical lines for the observed modes with the right edge.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">A</span> <span class="o">=</span> <span class="n">Rv</span><span class="p">[</span><span class="o">-</span><span class="mi">1260</span><span class="p">:];</span> <span class="n">ev</span> <span class="o">=</span> <span class="n">corr_eigs</span><span class="p">(</span><span class="n">A</span><span class="p">)</span>
 <span class="n">sim</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">corr_eigs</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">1260</span><span class="p">,</span> <span class="mi">10</span><span class="p">)))</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">400</span><span class="p">)])</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
@@ -138,7 +381,9 @@ standard error of alpha, bp/yr: plain 117.9, Newey-West 121.9, 21 lags 120.1</pr
     <span class="n">ax</span><span class="o">.</span><span class="n">axvline</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span> <span class="k">if</span> <span class="n">v</span> <span class="o">&gt;</span> <span class="n">hi</span> <span class="k">else</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">1.5</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"eigenvalue above the noise band"</span> <span class="k">if</span> <span class="n">i</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="s2">"eigenvalue inside or below it"</span> <span class="k">if</span> <span class="n">i</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="n">ev</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span> <span class="k">else</span> <span class="kc">None</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">ylim</span><span class="o">=</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">5</span><span class="p">),</span> <span class="n">xlabel</span><span class="o">=</span><span class="s2">"eigenvalue of the correlation matrix"</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">"density"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"One mode towers over the noise band; a second just clears its edge"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/21-factors-15-0.png' alt='Chart produced by the code above'></figure></div>
+</code></pre></div></details><figure><img loading='lazy' src='img/21-factors-19-0.png' alt='Chart produced by the code above'></figure></div>
+<h3>What moves together in the largest mode?</h3>
+<p>Use <code>np.linalg.eigh</code> when you also want the eigenvectors. Sort the eigenvalues and apply the same column order to the eigenvectors. Each entry in an eigenvector is a <strong>loading</strong>, a signed weight that says how the industry participates in that mode. Look first at the sign pattern and then compare the resulting common direction with the market factor.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">ev_w</span><span class="p">,</span> <span class="n">V</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigh</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">corrcoef</span><span class="p">(</span><span class="n">Rv</span><span class="p">,</span> <span class="n">rowvar</span><span class="o">=</span><span class="kc">False</span><span class="p">));</span> <span class="n">order</span> <span class="o">=</span> <span class="n">ev_w</span><span class="o">.</span><span class="n">argsort</span><span class="p">()[::</span><span class="o">-</span><span class="mi">1</span><span class="p">];</span> <span class="n">ev_w</span><span class="p">,</span> <span class="n">V</span> <span class="o">=</span> <span class="n">ev_w</span><span class="p">[</span><span class="n">order</span><span class="p">],</span> <span class="n">V</span><span class="p">[:,</span> <span class="n">order</span><span class="p">]</span>
 <span class="n">V</span> <span class="o">=</span> <span class="n">V</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="n">V</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>                                  <span class="c1"># sign convention: loadings sum to positive</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"share of variance in the first mode:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">ev_w</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">/</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"| first mode loadings:"</span><span class="p">,</span> <span class="nb">dict</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">names</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">V</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">tolist</span><span class="p">())))</span>
@@ -147,9 +392,53 @@ standard error of alpha, bp/yr: plain 117.9, Newey-West 121.9, 21 lags 120.1</pr
 </code></pre><pre class='out'>share of variance in the first mode: 0.696 | first mode loadings: {&#x27;nodur&#x27;: 0.33, &#x27;durbl&#x27;: 0.3, &#x27;manuf&#x27;: 0.36, &#x27;enrgy&#x27;: 0.27, &#x27;hitec&#x27;: 0.31, &#x27;telcm&#x27;: 0.31, &#x27;shops&#x27;: 0.34, &#x27;hlth&#x27;: 0.32, &#x27;utils&#x27;: 0.28, &#x27;other&#x27;: 0.35}
 second mode (contrast between sectors): {&#x27;nodur&#x27;: 0.14, &#x27;durbl&#x27;: -0.35, &#x27;manuf&#x27;: -0.03, &#x27;enrgy&#x27;: 0.53, &#x27;hitec&#x27;: -0.41, &#x27;telcm&#x27;: 0.01, &#x27;shops&#x27;: -0.23, &#x27;hlth&#x27;: -0.04, &#x27;utils&#x27;: 0.59, &#x27;other&#x27;: -0.08}
 market factor against the first mode (correlation): 0.984</pre></div>
-<p>The first mode carries 69.6% of the variance, every industry loads on it with the same sign (0.27 to 0.36), and the projection on it has correlation 0.984 with the market factor: it is the market. The second mode separates energy (0.53) and utilities (0.59) from high tech (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.41</mn></mrow></math></span>) and durables (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.35</mn></mrow></math></span>). Its eigenvalue in the whole sample is 0.72, below the edge: the independence null is too crude once one mode has taken 70% of the trace, so a mode under the edge is not shown to be absent.</p>
+<p>The first mode accounts for 69.6% of the variance of the standardised series. Its loadings all point the same way and range from 0.27 to 0.36. The raw-return projection has correlation 0.984 with the market factor, strong evidence that this direction represents broad market movement.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Selected second-mode loadings</th>
+<th style="text-align:right">Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Energy</td>
+<td style="text-align:right">0.53</td>
+</tr>
+<tr>
+<td>Utilities</td>
+<td style="text-align:right">0.59</td>
+</tr>
+<tr>
+<td>High tech</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.41</mn></mrow></math></span></td>
+</tr>
+<tr>
+<td>Durables</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.35</mn></mrow></math></span></td>
+</tr>
+</tbody>
+</table></div>
+<p>The second mode contrasts these groups. Its whole-sample eigenvalue of 0.72 is below the edge. Once a dominant mode accounts for most of the variance, the remaining modes answer a different question from the one posed by the independent-series benchmark.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Multiplying an eigenvector by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> leaves the mode unchanged. The code chooses the sign so its loadings sum to a positive number for these data. The sum of the eigenvalues is the trace, the sum of the diagonal entries, which is ten for this correlation matrix. Use that total to calculate each share of standardised variance.</p>
+<p><code>Rv @ V[:, 0]</code> multiplies raw excess returns by the first eigenvector. It gives one projection value per day. A principal component score for the correlation matrix would first centre each column and divide it by its standard deviation. The printed market correlation uses the raw projection.</p>
+</div></details>
+<p><strong>Quick check.</strong> Does the whole-sample count of one rule out an economically meaningful second mode?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>No. One mode cleared the whole-sample benchmark for independent noise. The second direction can still capture a useful contrast, and its prominence can vary by window.</p>
+</div></details>
 <h2 id='markowitz-and-why-it-fails-out-of-sample'>Markowitz, and why it fails out of sample</h2>
-<p>Mean-variance weights solve <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0221D;</mo><msup><mi>&#x003A3;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mi>&#x003BC;</mi></mrow></math></span> for maximum Sharpe, or <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>w</mi><mo>&#x0221D;</mo><msup><mi>&#x003A3;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mrow><mn mathvariant="bold">1</mn></mrow></mrow></math></span> for minimum variance. Both use estimates <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003A3;</mi><mo>&#x0005E;</mo></mover></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003BC;</mi><mo>&#x0005E;</mo></mover></mrow></math></span>, and the optimiser puts the largest weights where the estimate is most wrong: it is an error-maximiser. The mean is the worst offender, because the standard error of a mean return over five years is nearly as large as the mean itself, while the covariance is estimated far better. The test is a walk forward. On the first trading day of each month, estimate on the previous 1260 days (five years) and nothing later, hold the weights for the month, let them drift, pay 10 basis points (0.1%) of the weight traded at each rebalance, and compare with equal weight. Shorting is allowed for the minimum-variance and maximum-Sharpe portfolios; the maximum-Sharpe weights are scaled so that absolute weights sum to one, with any remainder in cash.</p>
+<h3>What should the weights optimise?</h3>
+<p>A <strong>weight</strong> is the fraction of current portfolio value allocated to an asset. A short position has a negative weight and gains when that asset falls. Equal weight, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mi>N</mi></mrow></math></span> per asset, needs only the number <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> of assets.</p>
+<p><strong>Mean-variance optimisation</strong> uses expected excess returns and covariance to choose weights. You can minimise variance for a fully invested portfolio, or maximise the <strong>Sharpe ratio</strong>, mean excess return divided by its standard deviation over the same period. A daily mean of 0.05% and daily standard deviation of 1% give a daily Sharpe of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.05</mn><mo>&#x0002F;</mo><mn>1</mn><mo>&#x0003D;</mo><mn>0.05</mn></mrow></math></span>. Under the annualisation convention, multiply by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>252</mn></mrow></msqrt></mrow></math></span> because the mean scales with time and the standard deviation with its square root.</p>
+<p>For minimum variance the weight direction is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003A3;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mrow><mn mathvariant="bold">1</mn></mrow></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003A3;</mi></mrow></math></span> is the covariance matrix and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mrow><mn mathvariant="bold">1</mn></mrow></mrow></math></span> is a vector of ones. Scale the result to sum to one. For maximum Sharpe the direction is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003A3;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mi>&#x003BC;</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi></mrow></math></span> is the vector of mean excess returns. Here the risky weights are scaled so that their absolute values sum to one. Any fraction left after subtracting the signed weights from one goes to cash.</p>
+<p>For two uncorrelated assets with variances <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn></mrow></math></span>, solving the minimum-variance system gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mn>1</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mn>4</mn></mrow></math></span>. After dividing by their sum the weights are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.8</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.2</mn></mrow></math></span>. If the estimated means are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn></mrow></math></span> in matching return units, the maximum-Sharpe system instead gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mn>1</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn><mo>&#x0002F;</mo><mn>4</mn></mrow></math></span>, which scale to equal weights. A noisy estimate of either mean changes that second answer. Over a five-year window the uncertainty in a mean can be of the same order as the mean itself. Optimisation can amplify this error, particularly along directions whose estimated variances are small.</p>
+<p><strong>Covariance shrinkage</strong> blends the sample covariance with a more stable target. It trades some systematic bias for less fluctuation across samples. The backtest compares the sample covariance and the Ledoit-Wolf shrunk estimate for minimum variance.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The target here is the identity matrix times the average sample variance. With sample covariance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> assets and shrinkage fraction <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B4;</mi></mrow></math></span>, use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003B4;</mi><mo stretchy="false">&#x00029;</mo><mi>S</mi><mo>&#x0002B;</mo><mi>&#x003B4;</mi><mspace width="0.167em" /><mrow><mi mathvariant="normal">t</mi><mi mathvariant="normal">r</mi></mrow><mo stretchy="false">&#x00028;</mo><mi>S</mi><mo stretchy="false">&#x00029;</mo><mi>I</mi><mo>&#x0002F;</mo><mi>N</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mrow><mi mathvariant="normal">t</mi><mi mathvariant="normal">r</mi></mrow><mo stretchy="false">&#x00028;</mo><mi>S</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> is the sum of the sample variances and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>I</mi></mrow></math></span> is the identity matrix. Ledoit-Wolf estimates <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B4;</mi></mrow></math></span> from the training data. Exercise 21.3 takes it as an input. At <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B4;</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> all variances match and all covariances vanish, so minimum variance gives equal weights.</p>
+</div></details>
+<p>Define the two weight functions. <code>np.linalg.solve(S, b)</code> solves the system <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi><mi>w</mi><mo>&#x0003D;</mo><mi>b</mi></mrow></math></span> without explicitly computing the inverse. Look at the last line in each function to see which sum determines the scaling.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">mv_weights</span><span class="p">(</span><span class="n">S</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Minimum-variance weights summing to one (shorting allowed)."""</span>
     <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">S</span><span class="p">)))</span>
@@ -159,13 +448,21 @@ market factor against the first mode (correlation): 0.984</pre></div>
 <span class="w">    </span><span class="sd">"""Maximum-Sharpe (tangency) direction, scaled so that the absolute weights sum to one (no leverage)."""</span>
     <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="n">mu</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">w</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">w</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-
-<span class="n">TR</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">names</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">();</span> <span class="n">rf</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">rf</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">();</span> <span class="n">dates</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">date</span>
+</code></pre></div>
+<h3>What would the weights have earned on later data?</h3>
+<p>A <strong>walk-forward evaluation</strong> repeats the same procedure on a moving calendar. On the first trading day of each month, use the previous 1,260 days to estimate weights. Then evaluate on that month's returns, which were unseen at the time the weights were set. Updating the portfolio to its target weights is a <strong>rebalance</strong>. Between rebalances the weights drift with prices.</p>
+<p>The first close-to-close return assumes you can establish the new weights at the previous close using information through that close. If that timing is unavailable, delay execution and retest. The fee model omits the cost of borrowing assets for short sales and the cash or securities posted as collateral.</p>
+<p>Start with 50 dollars in each of two assets. If one rises 20% and the other stays flat, their values become 60 and 50 dollars. Now the weights are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>60</mn><mo>&#x0002F;</mo><mn>110</mn><mo>&#x0003D;</mo><mn>6</mn><mo>&#x0002F;</mo><mn>11</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>50</mn><mo>&#x0002F;</mo><mn>110</mn><mo>&#x0003D;</mo><mn>5</mn><mo>&#x0002F;</mo><mn>11</mn></mrow></math></span>. Restoring equal weights requires selling five dollars of one and buying five dollars of the other. Our <strong>turnover</strong> convention adds both absolute weight changes, so turnover is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>5</mn><mo>&#x0002B;</mo><mn>5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>110</mn><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>11</mn></mrow></math></span>. At 10 basis points per unit traded, the cost deducted from the daily return is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.001</mn><mo>&#x0002F;</mo><mn>11</mn></mrow></math></span>.</p>
+<p>Build the schedule by converting dates to month labels. <code>month.shift()</code> aligns each label with the previous day's label. <code>np.flatnonzero</code> returns the positions where the label changes. Keep only dates with a full training window.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">TR</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">names</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">();</span> <span class="n">rf</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">rf</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">();</span> <span class="n">dates</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">date</span>
 <span class="n">month</span> <span class="o">=</span> <span class="n">dates</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">to_period</span><span class="p">(</span><span class="s2">"M"</span><span class="p">)</span>
 <span class="n">first_of_month</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">((</span><span class="n">month</span> <span class="o">!=</span> <span class="n">month</span><span class="o">.</span><span class="n">shift</span><span class="p">())</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span>
 <span class="n">reb</span> <span class="o">=</span> <span class="p">[</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">first_of_month</span> <span class="k">if</span> <span class="n">i</span> <span class="o">&gt;=</span> <span class="mi">1260</span><span class="p">]</span>               <span class="c1"># rebalance on the first trading day of a month with 5 years of history</span>
 <span class="n">reb_end</span> <span class="o">=</span> <span class="n">reb</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">+</span> <span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">)]</span>
-<span class="n">strats</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"equal weight"</span><span class="p">,</span> <span class="s2">"min variance, sample"</span><span class="p">,</span> <span class="s2">"min variance, Ledoit-Wolf"</span><span class="p">,</span> <span class="s2">"max Sharpe, sample"</span><span class="p">]</span>
+</code></pre></div>
+<p>In the loop, <code>a</code> is the first trading day of the month and <code>e</code> is the first position after the month. Python slices exclude the right endpoint. The training slice ends just before <code>a</code> and the evaluation slice starts at <code>a</code>. <code>H</code> contains excess returns for fitting. <code>TR</code> contains total returns for valuing the holdings.</p>
+<p><code>np.cumprod(1 + returns, axis=0)</code> builds the cumulative growth of each asset down the days. The code combines those growth paths with the starting weights and the cash growth. Dividing today's value by yesterday's converts the path back to daily returns. The final asset values divided by final portfolio value give the drifted weights used to calculate the next month's turnover.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">strats</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"equal weight"</span><span class="p">,</span> <span class="s2">"min variance, sample"</span><span class="p">,</span> <span class="s2">"min variance, Ledoit-Wolf"</span><span class="p">,</span> <span class="s2">"max Sharpe, sample"</span><span class="p">]</span>
 <span class="n">gross</span> <span class="o">=</span> <span class="p">{</span><span class="n">s</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">))</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">strats</span><span class="p">};</span> <span class="n">turn</span> <span class="o">=</span> <span class="p">{</span><span class="n">s</span><span class="p">:</span> <span class="p">[]</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">strats</span><span class="p">};</span> <span class="n">lev</span> <span class="o">=</span> <span class="p">{</span><span class="n">s</span><span class="p">:</span> <span class="p">[]</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">strats</span><span class="p">}</span>
 <span class="n">prev</span> <span class="o">=</span> <span class="p">{</span><span class="n">s</span><span class="p">:</span> <span class="kc">None</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">strats</span><span class="p">}</span>
 <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">e</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">reb</span><span class="p">,</span> <span class="n">reb_end</span><span class="p">):</span>
@@ -181,7 +478,13 @@ market factor against the first mode (correlation): 0.984</pre></div>
         <span class="n">drift</span> <span class="o">=</span> <span class="n">growth</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">w</span><span class="p">;</span> <span class="n">prev</span><span class="p">[</span><span class="n">s</span><span class="p">]</span> <span class="o">=</span> <span class="n">drift</span> <span class="o">/</span> <span class="n">value</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"first rebalance:"</span><span class="p">,</span> <span class="n">dates</span><span class="p">[</span><span class="n">reb</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="s2">"| rebalances:"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">reb</span><span class="p">),</span> <span class="s2">"| out-of-sample days:"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">)</span> <span class="o">-</span> <span class="n">reb</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
 </code></pre><pre class='out'>first rebalance: 1968-08-01 | rebalances: 699 | out-of-sample days: 14668</pre></div>
-<p>Out of sample from August 1968 to October 2026 there are 14,668 days and 699 monthly rebalances.</p>
+<p>The first rebalance is on August 1, 1968, and the evaluation runs through October 2026. The output counts 699 monthly rebalances and 14,668 out-of-sample days.</p>
+<p><strong>Quick check.</strong> You rebalance at the start of Monday. Does Monday's return enter the fit or the evaluation?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It enters the evaluation. Including it in the fit would use information that was unavailable when the weights were chosen.</p>
+</div></details>
+<h3>Is the Sharpe difference larger than its uncertainty?</h3>
+<p>First deduct trading costs on the rebalance dates, then subtract cash to get net excess returns. <code>oos</code> is a Boolean mask that keeps only dates from the first rebalance onward. The initial rebalance carries zero turnover in this implementation. The cost is an assumed rate applied to traded asset weights.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">oos</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">df</span><span class="p">))</span> <span class="o">&gt;=</span> <span class="n">reb</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
 <span class="n">cost</span> <span class="o">=</span> <span class="mf">0.001</span>                                                    <span class="c1"># 10 bp per unit of weight traded: an assumption, tested below</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">net_series</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="n">c</span><span class="o">=</span><span class="n">cost</span><span class="p">):</span>
@@ -191,7 +494,14 @@ market factor against the first mode (correlation): 0.984</pre></div>
     <span class="k">return</span> <span class="n">r</span><span class="p">[</span><span class="n">oos</span><span class="p">]</span>
 <span class="n">exc</span> <span class="o">=</span> <span class="p">{</span><span class="n">s</span><span class="p">:</span> <span class="n">net_series</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">-</span> <span class="n">rf</span><span class="p">[</span><span class="n">oos</span><span class="p">]</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">strats</span><span class="p">}</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">ann_sharpe</span><span class="p">(</span><span class="n">x</span><span class="p">):</span> <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span><span class="p">)</span> <span class="o">*</span> <span class="n">x</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-<span class="k">def</span><span class="w"> </span><span class="nf">block_idx</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">blk</span><span class="p">,</span> <span class="n">rng</span><span class="p">):</span>
+</code></pre></div>
+<p>Use the <a href="19-returns.html">block bootstrap</a> to measure uncertainty. Resample contiguous runs of days to keep some of the local dependence. For example, from positions <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>3</mn><mo>&#x0002C;</mo><mn>4</mn></mrow></math></span>, blocks of length three starting at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn></mrow></math></span> give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>3</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Join and trim them to five positions, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>. The wrap at the end is what makes this a <strong>circular</strong> block bootstrap.</p>
+<p>Use the same sampled dates for each strategy and equal weight. Their returns share market shocks, and pairing keeps that variation in the comparison. For each resample calculate both Sharpes and subtract them. The standard deviation of those differences estimates the standard error of the gap.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>block_idx</code> draws one start per block and uses broadcasting, NumPy's rule for combining arrays with compatible shapes, to add the offsets to every start. The remainder operator <code>% n</code> wraps past position <code>n-1</code>. Reshape to one row per resample and trim each row to <code>n</code> days. Here the seeded code generates 2,000 rows and uses the first 600 for its standard errors, with a block length of 21 trading days. These errors describe resampling the realised strategy returns. The bootstrap does not refit every strategy on simulated training histories.</p>
+</div></details>
+<p>In the output, <code>SE</code> is the standard error of each Sharpe and <code>SE diff</code> is the paired standard error of <code>minus EW</code>, the gap against equal weight. Read the paired columns together.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">block_idx</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">blk</span><span class="p">,</span> <span class="n">rng</span><span class="p">):</span>
     <span class="n">nb</span> <span class="o">=</span> <span class="o">-</span><span class="p">(</span><span class="o">-</span><span class="n">n</span> <span class="o">//</span> <span class="n">blk</span><span class="p">);</span> <span class="n">st</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="p">(</span><span class="n">B</span><span class="p">,</span> <span class="n">nb</span><span class="p">))</span>
     <span class="k">return</span> <span class="p">((</span><span class="n">st</span><span class="p">[:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">blk</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:])</span> <span class="o">%</span> <span class="n">n</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">B</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)[:,</span> <span class="p">:</span><span class="n">n</span><span class="p">]</span>
 <span class="n">bi</span> <span class="o">=</span> <span class="n">block_idx</span><span class="p">(</span><span class="n">oos</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="mi">2000</span><span class="p">,</span> <span class="mi">21</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
@@ -214,7 +524,94 @@ min variance, sample               6.60  12.13    0.54  0.15      0.06     0.12 
 min variance, Ledoit-Wolf          6.87  12.10    0.57  0.15      0.08     0.11         1.95            0.10
 max Sharpe, sample                 0.34   4.66    0.07  0.15     -0.41     0.18         1.00            0.22
 buy and hold the US market (excess): Sharpe 0.43, SE 0.14</pre></div>
-<p>Annualised Sharpe ratios of excess returns after costs, with block-bootstrap standard errors (21-day blocks): equal weight 0.48 (SE 0.14), minimum variance 0.54 (0.15), minimum variance with Ledoit-Wolf shrinkage 0.57 (0.15), maximum Sharpe 0.07 (0.15). The US market itself is 0.43 (0.14). Against equal weight the differences are +0.06 (SE 0.12) and +0.08 (SE 0.11) for the two minimum-variance versions: no evidence of a gain, although their volatility is 12.1% against 15.8%, which is what minimising variance is for. The maximum-Sharpe portfolio loses 0.41 (SE 0.18) against equal weight, 2.3 standard errors. The minimum-variance portfolios hold shorts: the average of the absolute weights is 2.10 and 1.95, against 1 for equal weight, and they trade about 11% and 10% of the portfolio a month against 2%.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th style="text-align:right">Sharpe</th>
+<th style="text-align:right">SE</th>
+<th style="text-align:right">Gap vs equal weight</th>
+<th style="text-align:right">Paired SE</th>
+<th style="text-align:right">Annual volatility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Equal weight</td>
+<td style="text-align:right">0.48</td>
+<td style="text-align:right">0.14</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">15.78%</td>
+</tr>
+<tr>
+<td>Minimum variance, sample</td>
+<td style="text-align:right">0.54</td>
+<td style="text-align:right">0.15</td>
+<td style="text-align:right">+0.06</td>
+<td style="text-align:right">0.12</td>
+<td style="text-align:right">12.13%</td>
+</tr>
+<tr>
+<td>Minimum variance, Ledoit-Wolf</td>
+<td style="text-align:right">0.57</td>
+<td style="text-align:right">0.15</td>
+<td style="text-align:right">+0.08</td>
+<td style="text-align:right">0.11</td>
+<td style="text-align:right">12.10%</td>
+</tr>
+<tr>
+<td>Maximum Sharpe, sample</td>
+<td style="text-align:right">0.07</td>
+<td style="text-align:right">0.15</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.41</mn></mrow></math></span></td>
+<td style="text-align:right">0.18</td>
+<td style="text-align:right">4.66%</td>
+</tr>
+<tr>
+<td>US market benchmark</td>
+<td style="text-align:right">0.43</td>
+<td style="text-align:right">0.14</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>Both minimum-variance portfolios cut volatility. Their estimated Sharpe gains are each smaller than their paired standard errors. The maximum-Sharpe portfolio trails equal weight by about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.41</mn><mo>&#x0002F;</mo><mn>0.18</mn><mo>&#x0003D;</mo><mn>2.3</mn></mrow></math></span> standard errors in this evaluation.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th style="text-align:right">Mean sum of absolute asset weights</th>
+<th style="text-align:right">Mean monthly turnover</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Equal weight</td>
+<td style="text-align:right">1.00</td>
+<td style="text-align:right">2%</td>
+</tr>
+<tr>
+<td>Minimum variance, sample</td>
+<td style="text-align:right">2.10</td>
+<td style="text-align:right">11%</td>
+</tr>
+<tr>
+<td>Minimum variance, Ledoit-Wolf</td>
+<td style="text-align:right">1.95</td>
+<td style="text-align:right">10%</td>
+</tr>
+<tr>
+<td>Maximum Sharpe, sample</td>
+<td style="text-align:right">1.00</td>
+<td style="text-align:right">22%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The minimum-variance portfolios have signed weights summing to one. A sum of absolute weights above one therefore means they used shorts to offset part of their long exposures. Those positions and the higher turnover are part of the comparison.</p>
+<p>The next plot compounds each daily net return from a starting dollar. Equal vertical distances on its logarithmic axis represent equal ratios of wealth. Use it to see when performance gaps emerged. Use the paired table to assess their uncertainty.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">td</span> <span class="o">=</span> <span class="n">dates</span><span class="p">[</span><span class="n">oos</span><span class="p">]</span>
 <span class="k">for</span> <span class="n">s</span><span class="p">,</span> <span class="n">c</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">strats</span><span class="p">,</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">magenta</span><span class="p">]):</span>
@@ -222,15 +619,87 @@ buy and hold the US market (excess): Sharpe 0.43, SE 0.14</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">td</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">mk</span> <span class="o">+</span> <span class="n">rf</span><span class="p">[</span><span class="n">oos</span><span class="p">])),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"US market"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">yscale</span><span class="o">=</span><span class="s2">"log"</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">"growth of 1 dollar, after costs (log scale)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Estimated max-Sharpe weights lose to equal weight; min variance only cuts risk"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/21-factors-23-0.png' alt='Chart produced by the code above'></figure></div>
-<p>Costs matter little to the ranking because the turnover is low: at 30 basis points the Sharpe ratios are 0.48 (equal weight), 0.52, 0.55 and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.04</mn></mrow></math></span>. The costs are an assumption.</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/21-factors-33-0.png' alt='Chart produced by the code above'></figure></div>
+<p>How sensitive is the ranking to the fee assumption? Rerun the return calculation at the three quoted rates. The target weights and turnover stay fixed in this cost comparison.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.001</span><span class="p">,</span> <span class="mf">0.003</span><span class="p">]:</span>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"cost </span><span class="si">{</span><span class="mi">10000</span><span class="o">*</span><span class="n">c</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> bp per unit traded:"</span><span class="p">,</span> <span class="p">{</span><span class="n">s</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">ann_sharpe</span><span class="p">(</span><span class="n">net_series</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="n">c</span><span class="p">)</span> <span class="o">-</span> <span class="n">rf</span><span class="p">[</span><span class="n">oos</span><span class="p">])),</span> <span class="mi">2</span><span class="p">)</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">strats</span><span class="p">})</span>
 </code></pre><pre class='out'>cost 0 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance, sample&#x27;: 0.56, &#x27;min variance, Ledoit-Wolf&#x27;: 0.58, &#x27;max Sharpe, sample&#x27;: 0.13}
 cost 10 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance, sample&#x27;: 0.54, &#x27;min variance, Ledoit-Wolf&#x27;: 0.57, &#x27;max Sharpe, sample&#x27;: 0.07}
 cost 30 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance, sample&#x27;: 0.52, &#x27;min variance, Ledoit-Wolf&#x27;: 0.55, &#x27;max Sharpe, sample&#x27;: -0.04}</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Cost per unit traded</th>
+<th style="text-align:right">Equal weight</th>
+<th style="text-align:right">Minimum variance, sample</th>
+<th style="text-align:right">Minimum variance, Ledoit-Wolf</th>
+<th style="text-align:right">Maximum Sharpe, sample</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0 bp</td>
+<td style="text-align:right">0.48</td>
+<td style="text-align:right">0.56</td>
+<td style="text-align:right">0.58</td>
+<td style="text-align:right">0.13</td>
+</tr>
+<tr>
+<td>10 bp</td>
+<td style="text-align:right">0.48</td>
+<td style="text-align:right">0.54</td>
+<td style="text-align:right">0.57</td>
+<td style="text-align:right">0.07</td>
+</tr>
+<tr>
+<td>30 bp</td>
+<td style="text-align:right">0.48</td>
+<td style="text-align:right">0.52</td>
+<td style="text-align:right">0.55</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.04</mn></mrow></math></span></td>
+</tr>
+</tbody>
+</table></div>
+<p>The ranking survives the assumed cost range. Maximum Sharpe shows the largest drop as the rate rises, consistent with its greater turnover. The rate is an input to the comparison, and the exercise uses no measured execution costs.</p>
+<p><strong>Quick check.</strong> Minimum variance with shrinkage has lower volatility and a paired Sharpe gain smaller than its standard error. Which objective does the evidence support?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It reduced volatility on the evaluation period, which is the objective used to choose those weights. The Sharpe gain is uncertain.</p>
+</div></details>
+<h3>Recap</h3>
+<ul>
+<li>Fit factors to excess returns and assess the intercept using time-series uncertainty and the full set of tests.</li>
+<li>Compare observed correlation modes with a noise benchmark for the same window.</li>
+<li>Choose weights on past data, score them on later returns, and measure paired differences after costs.</li>
+</ul>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A large alpha picked from several fits</td>
+<td>Newey-West standard errors and a multiple-test correction</td>
+</tr>
+<tr>
+<td>A large correlation eigenvalue</td>
+<td>Marchenko-Pastur edge and a shuffled maximum for that window</td>
+</tr>
+<tr>
+<td>A proposed set of optimised weights</td>
+<td>Walk-forward evaluation against equal weight and paired Sharpe uncertainty</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='exercises'>Exercises</h2>
-<p>Four exercises. 21.1: Newey-West standard errors by hand. 21.2: count the modes above the Marchenko-Pastur edge. 21.3: shrunk minimum-variance weights. 21.4: a Sharpe ratio with a block-bootstrap standard error.</p>
+<p>Complete each function before opening its check and solution. Use the checks to compare return shapes, units and special cases.</p>
+<h3>21.1 Compute Newey-West standard errors</h3>
+<p>Given a response vector and a design matrix that already includes a constant, return the OLS coefficients and one standard error per coefficient. Use the Bartlett lag weights from the worked example.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Make the residuals a column so multiplication by the design matrix scales each row. Lagged cross-products use matching slices of that row-scaled matrix. At zero lags only the same-day cross-products remain.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-21.1'><p class='exn'>Exercise 21.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">newey_west</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">X</span><span class="p">,</span> <span class="n">lags</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""OLS of y on the columns of X (include your own constant column). Return (beta, se) where se are Newey-West</span>
 <span class="sd">    standard errors with Bartlett weights 1 - j/(lags + 1) for j = 1..lags and no small-sample correction."""</span>
@@ -261,6 +730,11 @@ cost 30 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance,
         <span class="n">S</span> <span class="o">+=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">j</span> <span class="o">/</span> <span class="p">(</span><span class="n">lags</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span> <span class="o">*</span> <span class="p">(</span><span class="n">G</span> <span class="o">+</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">beta</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">XtXi</span> <span class="o">@</span> <span class="n">S</span> <span class="o">@</span> <span class="n">XtXi</span><span class="p">))</span>
 </code></pre></div></details></div>
+<h3>21.2 Count modes above the noise edge</h3>
+<p>Given a return matrix with days as rows and industries as columns, return the number of sample correlation eigenvalues strictly above the Marchenko-Pastur upper edge.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Read the number of days and industries from the array shape. Compute one correlation per pair of columns. The order of the eigenvalues is irrelevant for the count.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-21.2'><p class='exn'>Exercise 21.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">n_signal_modes</span><span class="p">(</span><span class="n">returns</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""returns: array (T, N). Number of eigenvalues of the correlation matrix above the Marchenko-Pastur upper edge</span>
 <span class="sd">    (1 + sqrt(N/T))**2."""</span>
@@ -283,6 +757,11 @@ cost 30 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance,
     <span class="n">ev</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">corrcoef</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">rowvar</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
     <span class="k">return</span> <span class="nb">int</span><span class="p">((</span><span class="n">ev</span> <span class="o">&gt;</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">N</span> <span class="o">/</span> <span class="n">T</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
 </code></pre></div></details></div>
+<h3>21.3 Find minimum-variance weights after shrinkage</h3>
+<p>Given a return matrix and a shrinkage fraction, blend the sample covariance with the scaled identity target. Return the minimum-variance weights for that blended matrix, with signed weights summing to one.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Get the target variance by averaging the sample covariance diagonal. Check the two endpoints of the blend before trying an intermediate fraction.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-21.3'><p class='exn'>Exercise 21.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">shrunk_min_variance</span><span class="p">(</span><span class="n">returns</span><span class="p">,</span> <span class="n">delta</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Minimum-variance weights (sum to one) from the covariance (1 - delta) * S + delta * mean(diag(S)) * I,</span>
 <span class="sd">    S the sample covariance of the (T, N) array `returns`."""</span>
@@ -305,6 +784,11 @@ cost 30 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance,
     <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">S</span><span class="p">)))</span>
     <span class="k">return</span> <span class="n">w</span> <span class="o">/</span> <span class="n">w</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 </code></pre></div></details></div>
+<h3>21.4 Estimate a Sharpe ratio and its standard error</h3>
+<p>Given a series of daily excess returns, return its annualised Sharpe ratio and a bootstrap standard error. Use a local seeded generator and draw circular blocks as in the worked example.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>You need enough blocks to reach the length of the input after concatenation. Trim each draw to that length. Calculate one Sharpe per resample and use their spread for the standard error.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-21.4'><p class='exn'>Exercise 21.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">sharpe_with_se</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">block</span><span class="o">=</span><span class="mi">21</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Annualised Sharpe ratio (252 days) of daily excess returns x and its standard error from a circular block bootstrap</span>
 <span class="sd">    with blocks of `block` days. Return (sharpe, se)."""</span>
@@ -330,24 +814,27 @@ cost 30 bp per unit traded: {&#x27;equal weight&#x27;: 0.48, &#x27;min variance,
     <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">sh</span><span class="p">(</span><span class="n">x</span><span class="p">)),</span> <span class="nb">float</span><span class="p">(</span><span class="n">sh</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="n">idx</span><span class="p">])</span><span class="o">.</span><span class="n">std</span><span class="p">())</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>&quot;Our tech fund has 3% alpha. Should we pay the performance fee?&quot;</strong> A good answer reports alpha with a Newey-West standard error from a factor regression that includes the right factors, says how many funds or sectors were looked at (here 4 of 10 industries have |t| above 1.96 and none passes the Bonferroni threshold of 2.81), shows that betas move over time, and asks for out-of-sample months before the fee is set.</p>
-<p><strong>&quot;Can you build us an optimiser for the ten sectors?&quot;</strong> A good answer delivers the walk-forward comparison against equal weight with a standard error on the Sharpe difference, states the cost assumption, and warns that estimated means should not drive the weights.</p>
-<p><strong>&quot;How many independent risks do we really have?&quot;</strong> A good answer gives the eigenvalue count against a noise band for the window used, says that the answer changes with the window, and names the first mode as the market.</p>
+<p><strong>&quot;Our tech fund has 3% alpha. Should we pay the performance fee?&quot;</strong></p>
+<p>Report the intercept, its Newey-West standard error and the factors used. State the size of the search and compare the largest absolute test statistic with the adjusted cutoff. Show how exposure estimates vary over time and ask for later months to evaluate before setting the fee.</p>
+<p><strong>&quot;Can you build us an optimiser for the ten sectors?&quot;</strong></p>
+<p>Deliver the walk-forward comparison against equal weight with the paired standard error of the Sharpe gap. Include volatility, short exposure, turnover and the cost assumption so the pension team can judge the trade-off. Explain how sensitive maximum-Sharpe weights are to estimated means.</p>
+<p><strong>&quot;How many independent risks do we really have?&quot;</strong></p>
+<p>Report how many eigenvalues exceed the noise edge for each window. Show the loadings and market correlation that identify the first mode. Explain why changing the window can change the count.</p>
 <h2 id='interview'>Interview</h2>
 <p><strong>Why are Newey-West standard errors used for a factor regression on daily returns?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Residuals are heteroskedastic and, for many portfolios, mildly autocorrelated; ordinary standard errors assume neither. Newey-West weights the sample autocovariances of the score with Bartlett weights so the errors stay valid for both. Here it changed the alpha standard error for the tech portfolio only from 118 to 122 basis points a year, but the residuals were far from white (Ljung-Box p near 1e-16), so you check rather than assume.</p>
+<p>Daily residuals can have unequal variance and dependence across nearby days. Newey-West includes weighted lagged products when estimating coefficient uncertainty. OLS still supplies the same point estimates. For high tech, the alpha standard error moved from about 118 to 122 basis points per year.</p>
 </div></details>
 <p><strong>An eigenvalue of the correlation matrix is above the Marchenko-Pastur edge. Is the mode real?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>It is evidence of correlation beyond what independent series would give, for the window you used. The edge is the null distribution for independent series only. A mode below the edge is not proved absent: in the whole sample the second mode had eigenvalue 0.72 against an edge of 1.05, because the market mode had already taken 70% of the trace. And the count changed from two modes in six months to one in 63 years.</p>
+<p>An eigenvalue above the edge is evidence of shared variation relative to an independent-noise benchmark. The edge is a limiting boundary, and the comparison depends on the window. When the leading mode absorbs much of the total variance, use care when interpreting smaller modes against that same benchmark.</p>
 </div></details>
 <p><strong>Why does equal weight beat optimised weights so often?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Optimal weights contain estimation error that is largest exactly where the optimiser leans. Equal weight has no estimated parameters, so no estimation error. In this chapter the maximum-Sharpe weights lost 0.41 of Sharpe ratio to equal weight (standard error 0.18), while minimum variance with shrinkage gained 0.08 (standard error 0.11), which is statistically nothing, although its volatility was a quarter lower.</p>
+<p>The optimiser can put too much weight on assets whose past mean was unusually high by chance. Equal-weight allocation avoids estimating means and covariances. In this test the sample maximum-Sharpe portfolio fell behind equal weight by 0.41 Sharpe units, with a paired standard error of 0.18.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p><strong>Extension.</strong> Add a long-only constraint to the minimum-variance portfolio (a quadratic programme, <code>scipy.optimize.minimize</code> with bounds) and repeat the walk forward. Constraints act as shrinkage; see whether the Sharpe gap over equal weight changes and what happens to turnover.</p>
+<p><strong>Extension.</strong> Repeat the walk-forward comparison with long-only minimum variance. Require each weight to be nonnegative and all weights to sum to one. This is a quadratic programme, an optimisation with a quadratic objective and linear constraints. In <code>scipy.optimize.minimize</code>, use bounds for the weights and an equality constraint for their sum. Restricting the feasible weights can dampen the effect of noisy estimates. Compare the paired Sharpe gap and turnover with those of the original strategy.</p>
 <p><strong>References.</strong></p>
 <ul>
 <li>Eugene Fama and Kenneth French, &quot;Common risk factors in the returns on stocks and bonds&quot;, <em>Journal of Financial Economics</em> 33 (1993).</li>

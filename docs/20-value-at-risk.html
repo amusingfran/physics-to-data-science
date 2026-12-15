@@ -5,10 +5,18 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--quant)'><p class='facts'>Week 22, about 22 hours</p><h1>Value at risk that passes its exam</h1><p>Forecast value at risk and expected shortfall strictly out of sample, and test the forecasts with Kupiec and Christoffersen tests whose null distributions and power you have checked by simulation.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/20-value-at-risk.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/20-value-at-risk.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='20-value-at-risk'> Done</label></div></div><div class='wrap' style='--p:var(--quant)'><main><h2 id='the-problem'>The problem</h2>
-<p>The risk committee of a trading desk wants a one-day 99% value at risk every morning: a loss that should be exceeded on one day in a hundred. Five methods are on the table. The regulator will look at the last 250 days, count the exceedances and, if the count is high, raise the capital the desk must hold. The head of the desk asks two questions. Which method? And if the model passes a 250-day exam, is it right?</p>
-<p>The second question is the interesting one. A test with few expected events has little power, and the textbook null distributions are asymptotic. You will check both by simulation before you trust a verdict.</p>
+<p>A trading desk needs a loss threshold each morning. Its risk committee wants a threshold that losses exceed on about one trading day in a hundred. It also wants to know how bad those losses could be. The head of the desk asks which of five methods you would put into use and how much confidence to place in a review of the last 250 trading days. Too many breaches can mean a higher capital buffer, money set aside to absorb losses.</p>
+<p>By the end you can</p>
+<ul>
+<li>forecast value at risk and expected shortfall using only information available before each forecast day,</li>
+<li>check how often losses exceed the forecast and whether the breaches arrive together,</li>
+<li>measure how often a test raises a false alarm or detects a particular failure,</li>
+<li>recommend a method and explain what the review supports.</li>
+</ul>
+<p>You will use <a href="02-probability-by-simulation.html">binomial probabilities and likelihood</a>, <a href="04-goodness-of-fit-1.html">simulated reference distributions</a>, <a href="12-forecasting-load.html">time-ordered evaluation</a> and <a href="19-returns.html">returns and volatility filtering</a>.</p>
 <h2 id='the-data'>The data</h2>
-<p>The series of the previous chapter: the daily log return of the US market from 1963-07-01 to 2026-10-30, 15,940 days, from the Fama-French file. A loss is minus the return. It is an index, not a trading book, so there are no positions, costs or option risks. The first 1,000 days only train the models; every later forecast uses past data only.</p>
+<p>Each row is a trading day in the Fama–French US market series from <a href="19-returns.html">Chapter 19</a>. Add the market excess return, <code>mkt_rf</code>, to the bill return, <code>rf</code>, to recover the market return. <code>np.log1p</code> takes the log of one plus that return. Change its sign to get a loss: a log return of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.02</mn></mrow></math></span> gives a log loss of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.02</mn></mrow></math></span>.</p>
+<p>Run the setup and check the dates and the sign of the worst loss. <code>loss.argmax()</code> gives the position of the largest loss. The mean of <code>loss &gt; 0</code> counts the fraction of days with positive losses because Python treats true as one and false as zero.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span><span class="p">,</span> <span class="n">special</span><span class="p">,</span> <span class="n">signal</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">numpy.lib.stride_tricks</span><span class="w"> </span><span class="kn">import</span> <span class="n">sliding_window_view</span> <span class="k">as</span> <span class="n">swv</span>
@@ -21,22 +29,85 @@
 <span class="n">dates</span> <span class="o">=</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">values</span>
 <span class="n">loss</span> <span class="o">=</span> <span class="o">-</span><span class="n">r</span>                                         <span class="c1"># a loss is positive</span>
 <span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">r</span><span class="p">),</span> <span class="s2">"days,"</span><span class="p">,</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="s2">"to"</span><span class="p">,</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="o">.</span><span class="n">date</span><span class="p">())</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"worst day:"</span><span class="p">,</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="p">[</span><span class="n">loss</span><span class="o">.</span><span class="n">argmax</span><span class="p">()]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">loss</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">% loss"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"worst day:"</span><span class="p">,</span> <span class="n">ff</span><span class="o">.</span><span class="n">date</span><span class="p">[</span><span class="n">loss</span><span class="o">.</span><span class="n">argmax</span><span class="p">()]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">loss</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">% log loss"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"share of days with a loss:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">((</span><span class="n">loss</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="mi">3</span><span class="p">))</span>
 </code></pre><pre class='out'>15940 days, 1963-07-01 to 2026-10-30
-worst day: 1987-10-19 19.1% loss
+worst day: 1987-10-19 19.1% log loss
 share of days with a loss: 0.452</pre></div>
-<p>The worst day is 19 October 1987, a 19.1% loss. Losses occur on 45.2% of days.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Trading days</td>
+<td>15,940</td>
+</tr>
+<tr>
+<td>Date range</td>
+<td>1963-07-01 to 2026-10-30</td>
+</tr>
+<tr>
+<td>Worst day</td>
+<td>1987-10-19, 19.1% log loss</td>
+</tr>
+<tr>
+<td>Share of days with a loss</td>
+<td>45.2%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The code stores losses as decimals and multiplies by 100 for display. These percentages are in log-return units. The series represents the broad market. A trading book would also need positions, costs and risks such as option exposure.</p>
 <h2 id='five-ways-to-forecast-a-quantile'>Five ways to forecast a quantile</h2>
-<p>Value at risk at confidence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> is the loss exceeded with probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></math></span>. Expected shortfall (ES) is the average loss on the days it is exceeded. Five forecasts, each for day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> from information up to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>:</p>
-<ul>
-<li><strong>Historical:</strong> the empirical quantile of the last 1,000 returns.</li>
-<li><strong>Normal:</strong> mean and standard deviation of the last 1,000 returns.</li>
-<li><strong>Student t:</strong> the same window, location, scale and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> by maximum likelihood, refitted every 21 days.</li>
-<li><strong>EWMA normal:</strong> <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C3;</mi><mi>t</mi></msub></mrow></math></span> from the EWMA filter (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo>&#x0003D;</mo><mn>0.94</mn></mrow></math></span>) times the normal quantile.</li>
-<li><strong>EWMA filtered historical:</strong> divide past returns by their own <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi></mrow></math></span>, take the empirical quantile of the last 1,000 standardised returns, multiply by today's <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C3;</mi><mi>t</mi></msub></mrow></math></span>.</li>
-</ul>
-<p>Row <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> of <code>past</code> holds exactly the 1,000 returns before day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi><mo>&#x0002B;</mo><mn>1000</mn></mrow></math></span>, and the EWMA volatility for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> uses returns to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>. The mean 99% VaR is 2.63% (historical), 2.27% (normal), 2.13% (EWMA normal) and 2.55% (filtered). The EWMA-based forecasts move a lot: up to 12.4% and 19.8% after the March 2020 crash.</p>
+<h3>Where does the tail begin, and how bad is it?</h3>
+<p>Consider five equally likely losses in percent: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>6</mn><mo>&#x0002C;</mo><mn>10</mn></mrow></math></span>. To mark off the worst two outcomes, put the cutoff at 4%. That is the 60% <strong>value at risk</strong> (VaR) for this example. The <strong>expected shortfall</strong> (ES) is the mean loss in the worst 40%, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>6</mn><mo>&#x0002B;</mo><mn>10</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>8</mn><mi>&#x00025;</mi></mrow></math></span>.</p>
+<p>Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi></mrow></math></span> for the loss and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> for the confidence level. In a continuous loss model, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">R</mi></mrow><mi>c</mi></msub></mrow></math></span> is the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span>-quantile, so <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>L</mi><mo>&#x0003E;</mo><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">R</mi></mrow><mi>c</mi></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></math></span>. Then <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mrow><mi mathvariant="normal">E</mi><mi mathvariant="normal">S</mi></mrow><mi>c</mi></msub></mrow></math></span> is the mean loss conditional on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><mo>&#x0003E;</mo><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">R</mi></mrow><mi>c</mi></msub></mrow></math></span>. For a discrete distribution, define the cutoff as the smallest loss at which cumulative probability reaches <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span>. If the cutoff has ties, include as much of its probability mass as needed to fill the worst <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></math></span> when defining ES.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The hand example uses the quantile of a discrete distribution. The historical forecast below uses NumPy's default sample quantile, which can interpolate between observed returns. Its ES implementation averages all returns at or below that sample cutoff. It approximates the tail mean and can include extra mass when returns tie at the cutoff.</p>
+</div></details>
+<p><strong>Quick check.</strong> If the last loss in the hand example rises from 10% to 14%, which forecast changes?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The cutoff stays at 4%. ES rises to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>6</mn><mo>&#x0002B;</mo><mn>14</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>10</mn><mi>&#x00025;</mi></mrow></math></span> because it uses the sizes of the tail losses.</p>
+</div></details>
+<h3>Which observations can today's forecast use?</h3>
+<p>With three training returns and five days, label the observations with Python indices <code>0, 1, 2, 3, 4</code>. Forecast day <code>3</code> from <code>r[0:3]</code> and day <code>4</code> from <code>r[1:4]</code>. A slice includes its start and stops before its end. Using day <code>3</code> to forecast day <code>3</code> would be <strong>look-ahead</strong>, using information unavailable when the forecast was issued.</p>
+<p>For the market series, index <code>999</code> is the last row of the first training window and <code>1000</code> is the first forecast row. <code>swv(r, W)</code> makes a two-dimensional view with one window per row. Trim off the last window with <code>[:-1]</code> because there is no next observation to score it against. Row <code>i</code> of <code>past</code> then predicts day <code>i+W</code>. This is <strong>out-of-sample</strong> evaluation: each day's observed return is held out of its own forecast.</p>
+<p>All five methods look for unusually low returns and flip the sign to report losses. A standard deviation measures the spread of returns around their mean. An <strong>EWMA</strong>, or exponentially weighted moving average, updates the variance using the latest available squared return and the previous variance, giving progressively less weight to older shocks.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>How it gets tomorrow's loss threshold</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Historical</td>
+<td>Use the sample quantile of the most recent window of returns.</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td>Fit the window's mean and standard deviation, then use the fitted normal quantile.</td>
+</tr>
+<tr>
+<td>Student t</td>
+<td>Fit a center, scale and degrees of freedom on the same size window. Refit every 21 trading days and carry the fit forward between refits.</td>
+</tr>
+<tr>
+<td>EWMA normal</td>
+<td>Use the current EWMA standard deviation with a zero-mean normal distribution.</td>
+</tr>
+<tr>
+<td>EWMA filtered historical</td>
+<td>Divide each historical return by its own forecast standard deviation, find a quantile of those scaled returns, then multiply by today's forecast standard deviation.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For the EWMA methods, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003BB;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi><mo stretchy="false">&#x00029;</mo><msubsup><mi>r</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></math></span> is the forecast variance for day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub></mrow></math></span> is the previous return and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo>&#x0003D;</mo><mn>0.94</mn></mrow></math></span>. If yesterday's variance was <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn></mrow></math></span> in squared percentage points and yesterday's return was <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>3</mn><mi>&#x00025;</mi></mrow></math></span>, today's variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.94</mn><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>0.06</mn><mo stretchy="false">&#x00028;</mo><mn>9</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1.48</mn></mrow></math></span> in the same units. The forecast standard deviation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C3;</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span> puts the spread back into return units.</p>
+<p>Run the next cell for the first four printed summaries. <code>axis=1</code> computes a quantile within each row. <code>stats.norm.ppf(u)</code> gives the standard normal quantile at cumulative probability <code>u</code>. The filter implements the variance update using the return through yesterday. Its initial variance uses the first 30 days, all inside the first training window.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">W</span><span class="p">,</span> <span class="n">c</span> <span class="o">=</span> <span class="mi">1000</span><span class="p">,</span> <span class="mf">0.99</span>                       <span class="c1"># estimation window (days), confidence level</span>
 <span class="n">N</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">r</span><span class="p">)</span>
 <span class="n">idx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">W</span><span class="p">,</span> <span class="n">N</span><span class="p">)</span>                   <span class="c1"># forecast days: the first W days only train</span>
@@ -74,6 +145,48 @@ historical           mean 99% VaR 2.63%  min 1.51%  max 5.28%
 normal               mean 99% VaR 2.27%  min 1.16%  max 4.22%
 EWMA normal          mean 99% VaR 2.13%  min 0.73%  max 12.41%
 EWMA filtered hist.  mean 99% VaR 2.55%  min 0.89%  max 19.81%</pre></div>
+<p>The first of 14,940 forecasts is dated 1967-06-20. Compare the ranges to see what volatility updating changes.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>99% VaR method</th>
+<th style="text-align:right">Mean</th>
+<th style="text-align:right">Minimum</th>
+<th style="text-align:right">Maximum</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Historical</td>
+<td style="text-align:right">2.63%</td>
+<td style="text-align:right">1.51%</td>
+<td style="text-align:right">5.28%</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">2.27%</td>
+<td style="text-align:right">1.16%</td>
+<td style="text-align:right">4.22%</td>
+</tr>
+<tr>
+<td>EWMA normal</td>
+<td style="text-align:right">2.13%</td>
+<td style="text-align:right">0.73%</td>
+<td style="text-align:right">12.41%</td>
+</tr>
+<tr>
+<td>EWMA filtered historical</td>
+<td style="text-align:right">2.55%</td>
+<td style="text-align:right">0.89%</td>
+<td style="text-align:right">19.81%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The EWMA forecasts can rise sharply after large returns, as after the March 2020 crash. A larger range shows the model reacts to changing volatility. You still need to check whether the reaction comes soon enough.</p>
+<p>Student t allows a <strong>heavier tail</strong>, with more probability far from its center than a normal distribution. Its degrees of freedom <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> control the tail, and smaller values make it heavier. The location <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi></mrow></math></span> sets the center and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> sets the scale. The scale of a t distribution differs from its standard deviation.</p>
+<p>The next cell adds the t forecasts and all five ES functions. Read <code>models</code> as a lookup table: each method name points to a pair of functions, VaR first and ES second. For historical ES, <code>np.where</code> keeps tail returns and fills the rest with <code>np.nan</code>, a missing-value marker that <code>np.nanmean</code> skips. The normal and t functions use formulas for the mean of their fitted tails.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Run this cell before continuing. <code>past[refit]</code> selects the training windows at refit dates. The fitter searches a grid of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> values, then refines the choice by fitting a parabola in log <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span>. For each candidate it iterates between updating observation weights and updating location and scale to increase likelihood, the probability density assigned to the training data. <code>hold</code> maps intervening forecast days back to the last available fit.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">fit_t</span><span class="p">(</span><span class="n">X</span><span class="p">,</span> <span class="n">nus</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">geomspace</span><span class="p">(</span><span class="mf">2.3</span><span class="p">,</span> <span class="mi">40</span><span class="p">,</span> <span class="mi">14</span><span class="p">),</span> <span class="n">iters</span><span class="o">=</span><span class="mi">30</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Location-scale Student t by maximum likelihood, one fit per row (EM on a grid of nu, parabola in log nu)."""</span>
     <span class="n">X</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_2d</span><span class="p">(</span><span class="n">X</span><span class="p">);</span> <span class="n">B</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">X</span><span class="p">)</span>
@@ -129,10 +242,69 @@ EWMA filtered hist.  mean 99% VaR 2.55%  min 0.89%  max 19.81%</pre></div>
           <span class="s2">"EWMA normal"</span><span class="p">:</span> <span class="p">(</span><span class="n">var_ewma</span><span class="p">,</span> <span class="n">es_ewma</span><span class="p">),</span> <span class="s2">"EWMA filtered hist."</span><span class="p">:</span> <span class="p">(</span><span class="n">var_fhs</span><span class="p">,</span> <span class="n">es_fhs</span><span class="p">)}</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Student t refits: nu from </span><span class="si">{</span><span class="n">nu_r</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">nu_r</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">, median </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">nu_r</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>Student t refits: nu from 2.3 to 12.0, median 4.4</pre></div>
-<p>The refitted t has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> between 2.3 and 12.0, median 4.4.</p>
+<p>The t fits give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> from 2.3 to 12.0. The median is 4.4.</p>
+</div></details>
+<h3>What happens at a tied cutoff?</h3>
+<p>For losses of 1, 2, 2 and 6, the worst quarter consists of the 6 alone. For a tail containing one and a half observations, give the next loss half weight. The mean is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>6</mn><mo>&#x0002B;</mo><mn>0.5</mn><mo>&#x000D7;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>1.5</mn></mrow></math></span>. Which tied observation supplies that half makes no difference.</p>
+<p>Sort from largest loss to smallest. Each rank gets the remaining tail mass clipped to the interval from zero to one. Compare this exact empirical convention with the earlier threshold approximation.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">fractional_es</span><span class="p">(</span><span class="n">losses</span><span class="p">,</span> <span class="n">confidence</span><span class="p">):</span>
+    <span class="n">ranked</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">losses</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)[:,</span> <span class="p">::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">mass</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">confidence</span><span class="p">)</span> <span class="o">*</span> <span class="n">ranked</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">mass</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">ranked</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">ranked</span> <span class="o">@</span> <span class="n">weights</span> <span class="o">/</span> <span class="n">mass</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="s2">"hand example:"</span><span class="p">,</span> <span class="n">fractional_es</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">6</span><span class="p">]]),</span> <span class="mf">0.625</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"largest historical ES difference at 99%:"</span><span class="p">,</span>
+      <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">fractional_es</span><span class="p">(</span><span class="o">-</span><span class="n">past</span><span class="p">,</span> <span class="mf">.99</span><span class="p">)</span> <span class="o">-</span> <span class="n">es_hist</span><span class="p">(</span><span class="mf">.99</span><span class="p">))))</span>
+</code></pre><pre class='out'>hand example: [4.66666667]
+largest historical ES difference at 99%: 0.0031565111308065052</pre></div>
+<p>The first line checks the arithmetic. The largest difference in this sample is about 0.00316 log units. The second shows how much the convention matters on these windows in log loss units. The original model comparison below uses the threshold implementation throughout.</p>
+<p><strong>Quick check.</strong> Could changing only the final realised return change the VaR forecast for that day?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The forecast uses the window ending the day before. The final return can change whether the forecast was exceeded.</p>
+</div></details>
 <h2 id='what-the-exam-tests'>What the exam tests</h2>
-<p>Define the hit <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>I</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mn>1</mn><mo stretchy="false">&#x0007B;</mo><msub><mtext>loss</mtext><mi>t</mi></msub><mo>&#x0003E;</mo><msub><mtext>VaR</mtext><mi>t</mi></msub><mo stretchy="false">&#x0007D;</mo></mrow></math></span>. A correct 99% VaR means the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>I</mi><mi>t</mi></msub></mrow></math></span> are independent Bernoulli(0.01), which is two claims. Kupiec tests the rate: with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span> hits in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> days and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mi>x</mi><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>u</mi><mi>c</mi></mrow></msub><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>2</mn><mi>ln</mi><mfrac><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>n</mi><mo>&#x02212;</mo><mi>x</mi></mrow></msup><msup><mi>p</mi><mi>x</mi></msup></mrow><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>n</mi><mo>&#x02212;</mo><mi>x</mi></mrow></msup><msup><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><mi>x</mi></msup></mrow></mfrac></mrow></math></span>, asymptotically <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>1</mn><mn>2</mn></msubsup></mrow></math></span>. Christoffersen tests independence against a first-order Markov chain with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C0;</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0003D;</mo><mi>P</mi><mo stretchy="false">&#x00028;</mo><mtext>hit</mtext><mo>&#x02223;</mo><mtext>no&#x000A0;hit&#x000A0;yesterday</mtext><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C0;</mi><mrow><mn>11</mn></mrow></msub></mrow></math></span>, giving <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>i</mi><mi>n</mi><mi>d</mi></mrow></msub></mrow></math></span> with a <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>1</mn><mn>2</mn></msubsup></mrow></math></span> null; <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>c</mi><mi>c</mi></mrow></msub><mo>&#x0003D;</mo><mi>L</mi><msub><mi>R</mi><mrow><mi>u</mi><mi>c</mi></mrow></msub><mo>&#x0002B;</mo><mi>L</mi><msub><mi>R</mi><mrow><mi>i</mi><mi>n</mi><mi>d</mi></mrow></msub></mrow></math></span> has a <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>2</mn><mn>2</mn></msubsup></mrow></math></span> null. This is the goodness-of-fit recipe again. The trap is that the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> nulls were derived for many events, and here events are rare.</p>
-<p>The code is vectorised and treats <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mi>ln</mi><mn>0</mn><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>. Seven hits in 250 days at 1% gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><mi>R</mi><mo>&#x0003D;</mo><mn>5.50</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.019</mn></mrow></math></span>, equal to a direct computation. The Kupiec null is discrete and can be written down exactly, so simulate it and compare with the exact rejection probability.</p>
+<h3>Is the count right?</h3>
+<p>A <strong>hit</strong> is a day when the observed loss is strictly greater than forecast VaR. Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>I</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> for a hit and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>I</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> otherwise. If each day's conditional hit probability given the past is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></math></span>, the hits are independent Bernoulli trials. A Bernoulli trial has outcomes zero and one. The total <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>X</mi></mrow></math></span> in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> independent trials with probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> has a binomial distribution and mean <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mi>p</mi></mrow></math></span>.</p>
+<p>The <strong>Kupiec test</strong> asks whether the observed hit rate differs from the target. Suppose the hits are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>0</mn></mrow></math></span>. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0003D;</mo><mn>5</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> hits and a claimed <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.2</mn></mrow></math></span>, the fitted rate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mi>x</mi><mo>&#x0002F;</mo><mi>n</mi><mo>&#x0003D;</mo><mn>0.4</mn></mrow></math></span>. The probability of that ordered sequence is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>0.8</mn><mn>3</mn></msup><mo stretchy="false">&#x00028;</mo><mn>0.2</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span> under the claim and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>0.6</mn><mn>3</mn></msup><mo stretchy="false">&#x00028;</mo><mn>0.4</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span> under the fitted rate.</p>
+<p>The <strong>likelihood ratio statistic</strong> compares those probabilities on a log scale.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>u</mi><mi>c</mi></mrow></msub><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>2</mn><mi>ln</mi><mfrac><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>n</mi><mo>&#x02212;</mo><mi>x</mi></mrow></msup><msup><mi>p</mi><mi>x</mi></msup></mrow><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>n</mi><mo>&#x02212;</mo><mi>x</mi></mrow></msup><msup><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><mi>x</mi></msup></mrow></mfrac><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Read <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mi>c</mi></mrow></math></span> as unconditional coverage, the overall rate of hits. In the five-day example the fitted sequence probability is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.03456</mn></mrow></math></span> and the target gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.02048</mn></mrow></math></span>, so the score is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.03456</mn><mo>&#x0002F;</mo><mn>0.02048</mn><mo stretchy="false">&#x00029;</mo><mo>&#x02248;</mo><mn>1.05</mn></mrow></math></span>. If the fitted and target rates coincide, the score is zero.</p>
+<h3>Does yesterday's hit help predict today's?</h3>
+<p>The <strong>Christoffersen independence test</strong> compares one common hit probability with separate probabilities after a hit and after a non-hit. That alternative is a <strong>first-order Markov chain</strong>, a sequence whose next outcome depends on its current state.</p>
+<p>Practise the count you will use in exercise 20.2. The sequence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn></mrow></math></span> gives pairs <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>00</mn><mo>&#x0002C;</mo><mn>01</mn><mo>&#x0002C;</mo><mn>11</mn><mo>&#x0002C;</mo><mn>10</mn><mo>&#x0002C;</mo><mn>01</mn></mrow></math></span>. It has five pairs from six days. Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></mrow></math></span> for the number of transitions from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>j</mi></mrow></math></span>.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Yesterday</th>
+<th>Next-day outcomes</th>
+<th>Fitted probability of a hit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No hit</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mrow><mn>00</mn></mrow></msub><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002C;</mo><mtext>&#x000A0;</mtext><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span></td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>2</mn><mo>&#x0002F;</mo><mn>3</mn></mrow></math></span></td>
+</tr>
+<tr>
+<td>Hit</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mrow><mn>10</mn></mrow></msub><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002C;</mo><mtext>&#x000A0;</mtext><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span></td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span></td>
+</tr>
+<tr>
+<td>Both pooled</td>
+<td>Three hits in five pairs</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mn>5</mn></mrow></math></span></td>
+</tr>
+</tbody>
+</table></div>
+<p>In general <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>&#x003C0;</mi><mo>&#x0005E;</mo></mover><mrow><mn>01</mn></mrow></msub><mo>&#x0003D;</mo><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mrow><mn>00</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>&#x003C0;</mi><mo>&#x0005E;</mo></mover><mrow><mn>11</mn></mrow></msub><mo>&#x0003D;</mo><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mrow><mn>10</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Under the common-rate model use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003C0;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>. To get the likelihood of the pairs, multiply one fitted probability per transition. For the common-rate model above that gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo>&#x0002F;</mo><mn>5</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo stretchy="false">&#x00028;</mo><mn>3</mn><mo>&#x0002F;</mo><mn>5</mn><msup><mo stretchy="false">&#x00029;</mo><mn>3</mn></msup></mrow></math></span>. For the separate-rate model it gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>3</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo>&#x0002F;</mo><mn>3</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span>. If <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02113;</mi><mn>0</mn></msub></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02113;</mi><mn>1</mn></msub></mrow></math></span> are the logs of those likelihoods, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>i</mi><mi>n</mi><mi>d</mi></mrow></msub><mo>&#x0003D;</mo><mn>2</mn><mo stretchy="false">&#x00028;</mo><msub><mi>&#x02113;</mi><mn>1</mn></msub><mo>&#x02212;</mo><msub><mi>&#x02113;</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>.</p>
+<p>The <strong>conditional coverage test</strong> combines the rate and timing scores as <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>c</mi><mi>c</mi></mrow></msub><mo>&#x0003D;</mo><mi>L</mi><msub><mi>R</mi><mrow><mi>u</mi><mi>c</mi></mrow></msub><mo>&#x0002B;</mo><mi>L</mi><msub><mi>R</mi><mrow><mi>i</mi><mi>n</mi><mi>d</mi></mrow></msub></mrow></math></span>. A large combined score tells you to inspect both parts. The independence statistic looks only at adjacent days, so it can miss longer patterns.</p>
+<p>Compare the scores with a <strong>null distribution</strong>, the scores you would get by repeating the test if its claim held. The p-value is the upper-tail probability under that reference. In large samples the usual references are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>1</mn><mn>2</mn></msubsup></mrow></math></span> for each separate score and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>2</mn><mn>2</mn></msubsup></mrow></math></span> for the sum. With few hits, those approximations can be poor.</p>
+<p>Run the cell and read its comparison for seven hits. <code>h[:, :-1]</code> and <code>h[:, 1:]</code> align yesterday and today for every row. Use <code>stats.chi2.sf</code> for the upper tail.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">xlogy</span><span class="p">,</span> <span class="n">xlog1py</span>
 
 <span class="k">def</span><span class="w"> </span><span class="nf">kupiec</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">p</span><span class="p">):</span>
@@ -165,6 +337,13 @@ EWMA filtered hist.  mean 99% VaR 2.55%  min 0.89%  max 19.81%</pre></div>
 <span class="n">direct</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">logpmf</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">250</span><span class="p">,</span> <span class="mi">7</span> <span class="o">/</span> <span class="mi">250</span><span class="p">)</span> <span class="o">-</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">logpmf</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">250</span><span class="p">,</span> <span class="mf">0.01</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Kupiec, 7 exceedances in 250 at 1%: LR = </span><span class="si">{</span><span class="n">lr7</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> (direct </span><span class="si">{</span><span class="n">direct</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">), p = </span><span class="si">{</span><span class="n">p7</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>Kupiec, 7 exceedances in 250 at 1%: LR = 5.497 (direct 5.497), p = 0.0190</pre></div>
+<p>The two ways of computing the rate statistic agree at 5.497. The approximate p-value is 0.0190.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>In a log likelihood a zero-count term contributes zero, even when its fitted probability is zero. <code>xlogy</code> and <code>xlog1py</code> apply this convention without computing an undefined product by hand. An empty transition row contributes zero as well. Guarding its denominator keeps the calculation finite and supplies no information about that transition probability.</p>
+</div></details>
+<h3>How often does the exam flag a correct model?</h3>
+<p>The <strong>size</strong> of a test is its actual false-alarm probability under the null. A nominal 5% rule promises a threshold for the reported p-value. Its actual size depends on whether the reference distribution fits this sample size.</p>
+<p>The next cell draws binomial counts from correct models. The mean of <code>pv &lt; 0.05</code> is the simulated size. For the exact size, <code>grid</code> lists every possible count, and the code adds the binomial probability of each count that crosses the chi-square cutoff.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">20</span><span class="p">)</span>
 <span class="n">B</span> <span class="o">=</span> <span class="mi">20000</span>
 <span class="n">crit</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mf">0.95</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
@@ -182,9 +361,56 @@ EWMA filtered hist.  mean 99% VaR 2.55%  min 0.89%  max 19.81%</pre></div>
 1000 0.01           10.0           0.054       0.055
 1000 0.05           50.0           0.052       0.051
 4000 0.01           40.0           0.057       0.056</pre></div>
-<p>At 1,000 days and 1% the nominal 5% test rejects 5.4% of correct models (exact 5.5%), at 4,000 days 5.7%. At 250 days and 1% it rejects <strong>9.5%</strong>; simulation and exact agree. Zero hits has probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>0.99</mn><mrow><mn>250</mn></mrow></msup><mo>&#x0003D;</mo><mn>0.081</mn></mrow></math></span> and gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><mi>R</mi><mo>&#x0003D;</mo><mn>5.02</mn><mo>&#x0003E;</mo><mn>3.84</mn></mrow></math></span>: the test rejects a VaR that is never exceeded. A VaR that is too safe is a failure too, but you should know that most of the 9.5% comes from here.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Days</th>
+<th style="text-align:right">Target hit rate</th>
+<th style="text-align:right">Simulated size</th>
+<th style="text-align:right">Exact size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">250</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">9.5%</td>
+<td style="text-align:right">9.5%</td>
+</tr>
+<tr>
+<td style="text-align:right">250</td>
+<td style="text-align:right">5%</td>
+<td style="text-align:right">5.6%</td>
+<td style="text-align:right">5.9%</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">5.4%</td>
+<td style="text-align:right">5.5%</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td style="text-align:right">5%</td>
+<td style="text-align:right">5.2%</td>
+<td style="text-align:right">5.1%</td>
+</tr>
+<tr>
+<td style="text-align:right">4,000</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">5.7%</td>
+<td style="text-align:right">5.6%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Contrast seven hits with zero hits. At 250 days and a 1% target, the expected count is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>250</mn><mo stretchy="false">&#x00028;</mo><mn>0.01</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>2.5</mn></mrow></math></span>. Zero has probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>0.99</mn><mrow><mn>250</mn></mrow></msup><mo>&#x02248;</mo><mn>0.081</mn></mrow></math></span> and gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00028;</mo><mn>250</mn><mo stretchy="false">&#x00029;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.99</mn><mo stretchy="false">&#x00029;</mo><mo>&#x02248;</mo><mn>5.02</mn></mrow></math></span>. That score exceeds the 5% chi-square cutoff of 3.84, so zero hits account for most of the false alarms.</p>
+<p><strong>Quick check.</strong> Can a VaR with zero hits fail the rate test and get an independence statistic of zero?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. Zero hits can be evidence that the threshold is too high. Every adjacent pair is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>00</mn></mrow></math></span>, so allowing separate probabilities gives no improvement in likelihood.</p>
+</div></details>
 <h2 id='out-of-sample-exceedances'>Out-of-sample exceedances</h2>
-<p>The exam on the real data: 14,940 forecast days, hits counted, both tests applied. The last column compares the average loss on exceedance days with the model's own ES.</p>
+<p>Use the same forecast days for every method. The next cell builds <code>V</code> for VaR, <code>E</code> for ES and <code>H</code> for hits. The nested lookups select a method first and a confidence level second. An array comparison makes one true/false value per day, and <code>astype(int)</code> turns those values into zeros and ones.</p>
+<p>Read the columns in sequence: count, then timing, then severity. For severity, <code>l[h == 1]</code> selects realised losses on hit days. The code divides each loss by that day's ES and then averages those ratios. A mean above one says realised losses were larger relative to forecast ES on the selected days. Because the days are selected by the model's own VaR, this is a diagnostic and supplies neither a formal ES test nor a comparison on identical tail days.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">L</span> <span class="o">=</span> <span class="n">loss</span><span class="p">[</span><span class="n">idx</span><span class="p">];</span> <span class="n">yr</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">idx</span><span class="p">])</span><span class="o">.</span><span class="n">year</span><span class="o">.</span><span class="n">values</span>
 <span class="n">V</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="p">{</span><span class="n">cc_</span><span class="p">:</span> <span class="n">f</span><span class="p">(</span><span class="n">cc_</span><span class="p">)</span> <span class="k">for</span> <span class="n">cc_</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.95</span><span class="p">,</span> <span class="mf">0.99</span><span class="p">)}</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">_</span><span class="p">)</span> <span class="ow">in</span> <span class="n">models</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
 <span class="n">E</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="p">{</span><span class="n">cc_</span><span class="p">:</span> <span class="n">g</span><span class="p">(</span><span class="n">cc_</span><span class="p">)</span> <span class="k">for</span> <span class="n">cc_</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.95</span><span class="p">,</span> <span class="mf">0.99</span><span class="p">)}</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="p">(</span><span class="n">_</span><span class="p">,</span> <span class="n">g</span><span class="p">)</span> <span class="ow">in</span> <span class="n">models</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
@@ -216,8 +442,63 @@ normal                  777       747     5.2     0.263  8.12e-30      6.22e-29 
 Student t               958       747    6.41  2.87e-14  9.34e-32      3.85e-43                       1.06
 EWMA normal             826       747    5.53   0.00352  2.29e-09       2.5e-10                       1.15
 EWMA filtered hist.     765       747    5.12     0.501  2.12e-09       1.3e-08                          1</pre></div>
-<p>At 99% (149 exceedances expected) the five models give 218 (historical, 1.46%), 327 (normal, 2.19%), 237 (t, 1.59%), 278 (EWMA normal, 1.86%) and 163 (filtered historical, 1.09%). Only the last passes Kupiec (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.27</mn></mrow></math></span>). The normal's ES is also too low: losses on exceedance days average 1.30 times its forecast, against 1.03 for the filtered model. The t, refitted monthly on four years of data, does not beat the plain historical quantile: a window with few crashes cannot estimate a tail index well.</p>
-<p>At 95% (747 expected) the counts are 807, 777, 958, 826 and 765. The t is the loser here, 6.41%: with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x02248;</mo><mn>4</mn></mrow></math></span> it puts too much probability far out and too little in the shoulder. The independence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>-values are below <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>8</mn></mrow></msup></mrow></math></span> for every model at 95% and between <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>16</mn></mrow></msup></mrow></math></span> and 0.0025 at 99%. No model, not even the filtered one, produces independent hits.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Method</th>
+<th style="text-align:right">99% hits (rate)</th>
+<th style="text-align:right">Rate p-value</th>
+<th style="text-align:right">Timing p-value</th>
+<th style="text-align:right">Mean loss / ES on hits</th>
+<th style="text-align:right">95% hits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Historical</td>
+<td style="text-align:right">218 (1.46%)</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.30</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>7</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.11</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>13</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right">1.06</td>
+<td style="text-align:right">807</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">327 (2.19%)</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.66</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>36</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.91</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>16</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right">1.30</td>
+<td style="text-align:right">777</td>
+</tr>
+<tr>
+<td>Student t</td>
+<td style="text-align:right">237 (1.59%)</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3.22</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>11</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>5.16</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>13</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right">1.05</td>
+<td style="text-align:right">958</td>
+</tr>
+<tr>
+<td>EWMA normal</td>
+<td style="text-align:right">278 (1.86%)</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3.58</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>21</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right">0.000976</td>
+<td style="text-align:right">1.20</td>
+<td style="text-align:right">826</td>
+</tr>
+<tr>
+<td>EWMA filtered historical</td>
+<td style="text-align:right">163 (1.09%)</td>
+<td style="text-align:right">0.27</td>
+<td style="text-align:right">0.00249</td>
+<td style="text-align:right">1.03</td>
+<td style="text-align:right">765</td>
+</tr>
+</tbody>
+</table></div>
+<p>The expected counts round to 149 at 99% and 747 at 95%. At 99%, only filtered historical clears the rate test at the 5% threshold. The timing test flags every method at both confidence levels. At 95%, all timing p-values are below <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>8</mn></mrow></msup></mrow></math></span> using the chi-square reference.</p>
+<p>The t produced more breaches than plain historical at both levels. At 95% its rate was 6.41%. A heavy-tailed fit can put more probability far out in the tail and still give too low a cutoff at a less extreme quantile. A window with few crashes also gives limited information about the shape of the far tail.</p>
+<p>Plot the running sum of hits minus expected hits. On a breach, the line jumps by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mn>0.01</mn></mrow></math></span> and otherwise falls by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.01</mn></mrow></math></span>. A steep rise makes a spell of excess hits visible.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mf">3.8</span><span class="p">))</span>
 <span class="k">for</span> <span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">col</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">models</span><span class="p">,</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">yellow</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">magenta</span><span class="p">]):</span>
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">idx</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">]</span> <span class="o">-</span> <span class="mf">0.01</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">col</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">1.6</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="n">k</span><span class="p">)</span>
@@ -226,17 +507,18 @@ EWMA filtered hist.     765       747    5.12     0.501  2.12e-09       1.3e-08 
        <span class="n">title</span><span class="o">=</span><span class="s2">"99% VaR: unfiltered models fall behind in every crisis, filtered historical stays near zero"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper left"</span><span class="p">,</span> <span class="n">ncols</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/20-value-at-risk-13-0.png' alt='Chart produced by the code above'></figure></div>
-<p>The figure shows exceedances minus expectation, cumulatively. The unfiltered models gain a step in every crisis and never recover; the filtered model stays within about 15 days of zero over 60 years.</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/20-value-at-risk-15-0.png' alt='Chart produced by the code above'></figure></div>
+<p>Look for jumps in the unfiltered forecasts during crises. The filtered historical curve stays within about 15 hits of zero over roughly six decades, even though its timing test still flags it. A running total can hide local clusters.</p>
+<p>Now deliberately leak future information by using one quantile from the entire evaluation period. This is <strong>in-sample</strong> evaluation because the same observations set the cutoff and score it.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># The in-sample version of the same model: one 99% quantile of the whole evaluation period. It looks perfect by construction.</span>
 <span class="n">v_in</span> <span class="o">=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">r</span><span class="p">[</span><span class="n">idx</span><span class="p">],</span> <span class="mf">0.01</span><span class="p">)</span>
 <span class="n">h_in</span> <span class="o">=</span> <span class="p">(</span><span class="n">L</span> <span class="o">&gt;</span> <span class="n">v_in</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"in-sample constant 99% VaR = </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">v_in</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">%: </span><span class="si">{</span><span class="n">h_in</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">}</span><span class="s2"> exceedances against </span><span class="si">{</span><span class="mf">0.01</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="nb">len</span><span class="p">(</span><span class="n">L</span><span class="p">)</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> expected, Kupiec p = </span><span class="si">{</span><span class="n">cc_test</span><span class="p">(</span><span class="n">h_in</span><span class="p">,</span><span class="w"> </span><span class="mf">.01</span><span class="p">)[</span><span class="mi">3</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; "</span>
       <span class="sa">f</span><span class="s2">"its independence p = </span><span class="si">{</span><span class="n">cc_test</span><span class="p">(</span><span class="n">h_in</span><span class="p">,</span><span class="w"> </span><span class="mf">.01</span><span class="p">)[</span><span class="mi">4</span><span class="p">]</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>in-sample constant 99% VaR = 2.93%: 150 exceedances against 149 expected, Kupiec p = 0.96; its independence p = 3.5e-09</pre></div>
-<p>An in-sample 99% VaR, one fixed quantile of the whole evaluation period, has 150 exceedances against 149 expected, Kupiec <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.96</mn></mrow></math></span>. It passes by construction, and its independence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>-value is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3.5</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>9</mn></mrow></msup></mrow></math></span> because hits cluster in crises. In-sample backtests prove nothing.</p>
-<h2 id='the-null-distributions-checked'>The null distributions, checked</h2>
-<p>Under iid hits, simulate the independence and conditional-coverage statistics and compare their rejection rates at 5% with the nominal value.</p>
+<p>The fitted cutoff is 2.93%. It gives 150 hits by construction, close to the 149 expected. The Kupiec p-value is 0.96, yet the independence p-value is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3.5</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>9</mn></mrow></msup></mrow></math></span>. The near-perfect rate gives no evidence of forecasting skill.</p>
+<h3>The null distributions, checked</h3>
+<p>For each pair of window length and target rate, simulate independent hits with that probability. Each row of <code>h</code> is a full simulated history. Compare the fraction crossing each chi-square cutoff with the stated 5% threshold.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># Independence test under the null: iid hits</span>
 <span class="n">B</span> <span class="o">=</span> <span class="mi">20000</span>
 <span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
@@ -251,7 +533,49 @@ EWMA filtered hist.     765       747    5.12     0.501  2.12e-09       1.3e-08 
  250 0.05               0.018                 0.041                         2.808              3.841
 1000 0.01               0.017                 0.025                         2.290              3.841
 1000 0.05               0.083                 0.057                         4.643              3.841</pre></div>
-<p>The <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> nulls are poor here. At 250 days and 1% the independence test rejects 1.4% and conditional coverage 0.8% of correct models; the simulated 95% point of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>i</mi><mi>n</mi><mi>d</mi></mrow></msub></mrow></math></span> is 0.30, not 3.84. At 1,000 days and 5% the independence test rejects 8.3%. The cause is the handful of events in the transition counts. Since the null is simulable, use it: simulate hit sequences of the same length and probability, compute the statistics, take the tail.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Days</th>
+<th style="text-align:right">Target</th>
+<th style="text-align:right">Independence size</th>
+<th style="text-align:right">Conditional coverage size</th>
+<th style="text-align:right">Simulated independence 95th percentile</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">250</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">1.4%</td>
+<td style="text-align:right">0.8%</td>
+<td style="text-align:right">0.296</td>
+</tr>
+<tr>
+<td style="text-align:right">250</td>
+<td style="text-align:right">5%</td>
+<td style="text-align:right">1.8%</td>
+<td style="text-align:right">4.1%</td>
+<td style="text-align:right">2.808</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">1.7%</td>
+<td style="text-align:right">2.5%</td>
+<td style="text-align:right">2.290</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td style="text-align:right">5%</td>
+<td style="text-align:right">8.3%</td>
+<td style="text-align:right">5.7%</td>
+<td style="text-align:right">4.643</td>
+</tr>
+</tbody>
+</table></div>
+<p>The usual independence cutoff is 3.841. When hits are very rare, most histories have few or no adjacent hits, and the simulated cutoff can be much lower. In other settings the approximation can err in the opposite direction.</p>
+<p>A <strong>Monte Carlo p-value</strong> uses repeated simulated histories as the reference. For each score, count the simulated scores at least as large as the observed one. If that count is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> out of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math></span> histories, the cell reports <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. The added one keeps the smallest reported value positive. Match the observed window length and target hit probability before comparing scores.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># Monte Carlo p-value: the null is simulable, so use it. Simulate hit sequences of the same length and p, take the LR tail.</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">mc_pvalues</span><span class="p">(</span><span class="n">h</span><span class="p">,</span> <span class="n">p</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">20000</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
     <span class="n">g</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="n">seed</span><span class="p">);</span> <span class="n">n_</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">h</span><span class="p">)</span>
@@ -268,8 +592,9 @@ EWMA filtered hist.     765       747    5.12     0.501  2.12e-09       1.3e-08 
 </code></pre><pre class='out'>2008, historical 99%: exceedances 26 of 253
   chi2 p-values (Kupiec, indep., cond. cov.): [0.     0.8314 0.    ]
   Monte Carlo p-values                      : [0.     0.4622 0.    ]</pre></div>
-<p>For 2008 the historical model has 26 exceedances in 253 days, and Kupiec and conditional coverage reject either way. The independence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>-value moves from 0.83 (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span>) to 0.46 (Monte Carlo). The verdict is the same (no clustering inside the year: the VaR was simply too low all the time) but the numbers differ.</p>
-<h2 id='regimes-and-years'>Regimes and years</h2>
+<p>Historical 99% VaR had 26 hits in 253 trading days in 2008. Both references flag the rate and the combined score. For timing, the chi-square p-value is 0.8314 and Monte Carlo gives 0.4622. Neither reference flags adjacent-day dependence in this slice, and neither establishes independence. Displayed values rounded to zero stand for very small p-values.</p>
+<h3>Regimes and years</h3>
+<p>A <strong>regime</strong> here means a period with different market conditions. Compare crisis years with a calm year to see what a full-period rate can hide. The next cell uses a date mask, an array of true/false values that keeps the desired year. Compare the count to expectation, then compare the two conditional coverage columns.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">block_table</span><span class="p">(</span><span class="n">mask_dict</span><span class="p">,</span> <span class="n">c_</span><span class="o">=</span><span class="mf">0.99</span><span class="p">):</span>
     <span class="n">rows</span> <span class="o">=</span> <span class="p">{}</span>
     <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">mask_dict</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
@@ -298,18 +623,106 @@ EWMA filtered hist.     765       747    5.12     0.501  2.12e-09       1.3e-08 
             Student t                 0       2.5    0.0247         1        0.0802            0.108
             EWMA normal               4       2.5     0.384     0.718         0.642            0.528
             EWMA filtered hist.       3       2.5     0.763     0.787         0.921            0.739</pre></div>
-<p>In 2008 the unfiltered models have 26 to 37 exceedances in 253 days instead of 2.5; EWMA normal has 7 (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.020</mn></mrow></math></span>) and filtered historical 4 (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.39</mn></mrow></math></span>). In 2020 the unfiltered ones have 14 to 19, EWMA normal 12, filtered 4. In calm 2017 the historical and t models have no exceedance and Kupiec rejects them for being too safe (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.025</mn></mrow></math></span>). A long window is too conservative in calm years and too bold in crises. A Monte Carlo <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>-value of 0.0002 means that none of the simulated samples was as extreme.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Method</th>
+<th style="text-align:right">Hits in 2008</th>
+<th style="text-align:right">Hits in 2020</th>
+<th style="text-align:right">Hits in calm 2017</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Historical</td>
+<td style="text-align:right">26</td>
+<td style="text-align:right">14</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">37</td>
+<td style="text-align:right">19</td>
+<td style="text-align:right">1</td>
+</tr>
+<tr>
+<td>Student t</td>
+<td style="text-align:right">32</td>
+<td style="text-align:right">18</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>EWMA normal</td>
+<td style="text-align:right">7</td>
+<td style="text-align:right">12</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>EWMA filtered historical</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">3</td>
+</tr>
+</tbody>
+</table></div>
+<p>The expectation was about 2.5 per year. In 2008 the EWMA normal and filtered historical rate p-values were 0.0203 and 0.392 respectively. In calm 2017, zero hits gave historical and t a rate p-value of about 0.025. The long window can keep thresholds high through calm periods and adjust slowly in a crisis.</p>
+<p>In 2008, EWMA normal's combined p-value moves from 0.0554 with chi-square to 0.0178 with simulation, crossing the 5% threshold. A Monte Carlo p-value of 0.0002 in this table means none of the 5,000 simulations reached the observed score.</p>
+<p>If hits cluster, the independence assumption behind the coverage reference fails. Use the nominal p-values as descriptive diagnostics in that case. A fixed hit count across calendar years also compares unequal exposures, including partial years. It cannot substitute for a standard fixed-window review.</p>
+<p>Now count how often a separate yearly review would raise a flag. <code>yy</code> has one p-value per year and method. <code>yy &lt; .05</code> marks each rate rejection. The final printed count includes years with exactly five hits, the start of the yellow zone in the 250-day traffic-light example below.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">years</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">yr</span><span class="p">)</span>
 <span class="n">yy</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="n">k</span><span class="p">:</span> <span class="p">[</span><span class="n">kupiec</span><span class="p">(</span><span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">yr</span> <span class="o">==</span> <span class="n">y</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="p">(</span><span class="n">yr</span> <span class="o">==</span> <span class="n">y</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="mf">.01</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span> <span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="n">years</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">models</span><span class="p">},</span> <span class="n">index</span><span class="o">=</span><span class="n">years</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"years in which the Kupiec test rejects at 5% (99% VaR), out of"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">years</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"rejected"</span><span class="p">:</span> <span class="p">(</span><span class="n">yy</span> <span class="o">&lt;</span> <span class="mf">.05</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="s2">"years with zero exceedances"</span><span class="p">:</span> <span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">yr</span> <span class="o">==</span> <span class="n">y</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="n">years</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">models</span><span class="p">]})</span><span class="o">.</span><span class="n">T</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"years with exceedances above 5 (Basel 'yellow' or worse):"</span><span class="p">,</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">yr</span> <span class="o">==</span> <span class="n">y</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">&gt;=</span> <span class="mi">5</span> <span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="n">years</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">models</span><span class="p">})</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"calendar years with at least five exceedances (including partial years):"</span><span class="p">,</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">yr</span> <span class="o">==</span> <span class="n">y</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">&gt;=</span> <span class="mi">5</span> <span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="n">years</span><span class="p">))</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">models</span><span class="p">})</span>
 </code></pre><pre class='out'>years in which the Kupiec test rejects at 5% (99% VaR), out of 60
                              historical  normal  Student t  EWMA normal  EWMA filtered hist.
 rejected                             32      33         30           14                    7
 years with zero exceedances          20      13         20            1                    7
-years with exceedances above 5 (Basel &#x27;yellow&#x27; or worse): {&#x27;historical&#x27;: 17, &#x27;normal&#x27;: 27, &#x27;Student t&#x27;: 17, &#x27;EWMA normal&#x27;: 29, &#x27;EWMA filtered hist.&#x27;: 7}</pre></div>
-<p>Tested year by year over 60 calendar years, Kupiec at 5% rejects the historical model in 32 years, the normal in 33, the t in 30, EWMA normal in 14 and the filtered historical in 7. A correct model would be rejected in roughly 3 to 6 years by chance (nominal 5%, but 9.5% at this length). Years with at least 5 exceedances (Basel yellow zone or worse): 17, 27, 17, 29 and 7.</p>
+calendar years with at least five exceedances (including partial years): {&#x27;historical&#x27;: 17, &#x27;normal&#x27;: 27, &#x27;Student t&#x27;: 17, &#x27;EWMA normal&#x27;: 29, &#x27;EWMA filtered hist.&#x27;: 7}</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Method</th>
+<th style="text-align:right">Rate rejections</th>
+<th style="text-align:right">Years with zero hits</th>
+<th style="text-align:right">Years with at least five hits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Historical</td>
+<td style="text-align:right">32</td>
+<td style="text-align:right">20</td>
+<td style="text-align:right">17</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">33</td>
+<td style="text-align:right">13</td>
+<td style="text-align:right">27</td>
+</tr>
+<tr>
+<td>Student t</td>
+<td style="text-align:right">30</td>
+<td style="text-align:right">20</td>
+<td style="text-align:right">17</td>
+</tr>
+<tr>
+<td>EWMA normal</td>
+<td style="text-align:right">14</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">29</td>
+</tr>
+<tr>
+<td>EWMA filtered historical</td>
+<td style="text-align:right">7</td>
+<td style="text-align:right">7</td>
+<td style="text-align:right">7</td>
+</tr>
+</tbody>
+</table></div>
+<p>Across 60 calendar years, even a correct model could draw roughly three to six rate flags if you use the nominal and actual test sizes as benchmarks. The exact expectation depends on the number of forecasts in each year. A count of yearly flags also hides whether the same model runs too high in calm years and too low in crises.</p>
+<p>In the next plot, each circle marks a daily loss above its method's VaR. Compare how quickly the two thresholds move once large losses begin.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">m08</span> <span class="o">=</span> <span class="n">yr</span> <span class="o">==</span> <span class="mi">2008</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mf">3.8</span><span class="p">))</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="n">m08</span><span class="p">],</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">L</span><span class="p">[</span><span class="n">m08</span><span class="p">],</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"daily loss"</span><span class="p">)</span>
@@ -317,15 +730,18 @@ years with exceedances above 5 (Basel &#x27;yellow&#x27; or worse): {&#x27;histo
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="n">m08</span><span class="p">],</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">V</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">m08</span><span class="p">],</span> <span class="n">color</span><span class="o">=</span><span class="n">col</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="sa">f</span><span class="s2">"99% VaR, </span><span class="si">{</span><span class="n">k</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
     <span class="n">hh</span> <span class="o">=</span> <span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">m08</span><span class="p">]</span> <span class="o">==</span> <span class="mi">1</span>
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">idx</span><span class="p">][</span><span class="n">m08</span><span class="p">][</span><span class="n">hh</span><span class="p">],</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">L</span><span class="p">[</span><span class="n">m08</span><span class="p">][</span><span class="n">hh</span><span class="p">],</span> <span class="s2">"o"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">col</span><span class="p">,</span> <span class="n">ms</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">mfc</span><span class="o">=</span><span class="s2">"none"</span><span class="p">,</span> <span class="n">mew</span><span class="o">=</span><span class="mf">1.5</span><span class="p">)</span>
-<span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">xlabel</span><span class="o">=</span><span class="s2">"date (2008)"</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">"loss or VaR (</span><span class="si">% o</span><span class="s2">f portfolio value)"</span><span class="p">,</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">xlabel</span><span class="o">=</span><span class="s2">"date (2008)"</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">"log loss or VaR (100 × log units)"</span><span class="p">,</span>
        <span class="n">title</span><span class="o">=</span><span class="s2">"2008: filtered VaR rises with the crisis, historical VaR lags (circles: exceedances)"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper left"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"exceedances in 2008:"</span><span class="p">,</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">H</span><span class="p">[</span><span class="n">k</span><span class="p">][</span><span class="mf">0.99</span><span class="p">][</span><span class="n">m08</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"historical"</span><span class="p">,</span> <span class="s2">"EWMA filtered hist."</span><span class="p">]})</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/20-value-at-risk-25-0.png' alt='Chart produced by the code above'></figure><pre class='out'>exceedances in 2008: {&#x27;historical&#x27;: 26, &#x27;EWMA filtered hist.&#x27;: 4}</pre></div>
-<p>In 2008 the historical VaR is a flat line that follows the crisis a step behind; the filtered VaR rises before the large losses (26 exceedances against 4).</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/20-value-at-risk-27-0.png' alt='Chart produced by the code above'></figure><pre class='out'>exceedances in 2008: {&#x27;historical&#x27;: 26, &#x27;EWMA filtered hist.&#x27;: 4}</pre></div>
+<p>The historical threshold moves slowly, while filtered VaR rises as large returns feed the volatility estimate. In 2008 the two methods record 26 and 4 hits respectively.</p>
 <h2 id='power-what-250-days-can-tell-you'>Power: what 250 days can tell you</h2>
-<p>If the true exceedance rate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> and the model claims 1%, the Kupiec power is the probability that <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span> lands in the rejection region. It can be computed exactly from the binomial and checked by simulation (first column).</p>
+<h3>Can the test catch the wrong rate?</h3>
+<p><strong>Power</strong> is the probability of rejection under a specific alternative. Keep the claimed probability at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.01</mn></mrow></math></span> and let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> be the true probability. In the binomial experiment, hits still arrive independently. First find the counts the test rejects under <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>. Then add up the probabilities of those same counts under <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span>.</p>
+<p>For example, take four independent days and suppose a toy rule flags exactly three or four hits. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span>, each ordered sequence has probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mn>16</mn></mrow></math></span>. Four sequences have exactly three hits and one has four, so the power is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>5</mn><mo>&#x0002F;</mo><mn>16</mn></mrow></math></span>.</p>
+<p>In the next cell, <code>rej</code> marks rejected counts. <code>grid[None, :]</code> gives a row of counts and <code>np.atleast_1d(q)[:, None]</code> gives a column of true rates. NumPy applies the binomial function to every row–column combination. Read across the 2% row to see how a longer review changes your chance of detecting the problem.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
 <span class="n">crit1</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mf">.95</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
 
@@ -352,7 +768,42 @@ true rate 2.0%               0.242    0.243    0.544     0.782     0.985
 true rate 3.0%               0.624    0.625    0.933     0.997     1.000
 true rate 5.0%               0.970    0.969    1.000     1.000     1.000
 days needed for 80% power against a true rate of 2% (VaR understated by roughly a quarter): about 1070</pre></div>
-<p>At 250 days a VaR that is wrong by a factor two (true rate 2%) is detected 24% of the time; a true rate of 1.5% is detected 11% of the time, hardly more than the 9.5% false-alarm rate of a correct model. The power against 2% is 54% at 500 days, 78% at 1,000 and 98% at 2,500; about 1,070 days give 80%. Simulation and exact calculation agree (24.2% against 24.3%).</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>True rate</th>
+<th style="text-align:right">250 days</th>
+<th style="text-align:right">500 days</th>
+<th style="text-align:right">1,000 days</th>
+<th style="text-align:right">2,500 days</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1% (size)</td>
+<td style="text-align:right">9.5%</td>
+<td style="text-align:right">7.1%</td>
+<td style="text-align:right">5.5%</td>
+<td style="text-align:right">4.4%</td>
+</tr>
+<tr>
+<td>1.5%</td>
+<td style="text-align:right">10.8%</td>
+<td style="text-align:right">22.7%</td>
+<td style="text-align:right">33.6%</td>
+<td style="text-align:right">62.0%</td>
+</tr>
+<tr>
+<td>2%</td>
+<td style="text-align:right">24.3%</td>
+<td style="text-align:right">54.4%</td>
+<td style="text-align:right">78.2%</td>
+<td style="text-align:right">98.5%</td>
+</tr>
+</tbody>
+</table></div>
+<p>At a true rate of 2%, the 250-day simulation gives 24.2%, close to the exact 24.3%. The search in steps of ten days reaches 80% power at about 1,070 days. At a true rate of 1.5%, the short exam rejects only slightly more often than it does under a correct model.</p>
+<p>Plot the same calculation over a range of true rates. Read the curve at the claimed rate to get size, and away from it to get power.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">7.2</span><span class="p">,</span> <span class="mf">3.8</span><span class="p">))</span>
 <span class="n">qg</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">0.002</span><span class="p">,</span> <span class="mf">0.05</span><span class="p">,</span> <span class="mi">120</span><span class="p">)</span>
 <span class="k">for</span> <span class="n">n_</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">([</span><span class="mi">250</span><span class="p">,</span> <span class="mi">500</span><span class="p">,</span> <span class="mi">1000</span><span class="p">,</span> <span class="mi">2500</span><span class="p">],</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">magenta</span><span class="p">]):</span>
@@ -362,8 +813,18 @@ days needed for 80% power against a true rate of 2% (VaR understated by roughly 
        <span class="n">title</span><span class="o">=</span><span class="s2">"At 250 days a VaR that is wrong by a factor 2 is caught one time in four"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">title</span><span class="o">=</span><span class="s2">"forecast days"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/20-value-at-risk-29-0.png' alt='Chart produced by the code above'></figure></div>
-<p>The minimum of each curve sits near 1% and equals the size of the test. Independence needs separate treatment. The next simulation keeps the marginal hit rate at 1% and makes hits cluster, with probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C0;</mi><mrow><mn>11</mn></mrow></msub></mrow></math></span> of a hit after a hit.</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/20-value-at-risk-31-0.png' alt='Chart produced by the code above'></figure></div>
+<p>At the vertical line, the heights differ across sample sizes because the allowed counts are discrete. On the low-rate side the rule can also flag a threshold that is too conservative.</p>
+<p><strong>Quick check.</strong> If the true hit probability doubles, should you multiply VaR by two?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The change needed in the loss threshold depends on the shape of the loss distribution near its tail. A probability ratio does not specify a loss ratio.</p>
+</div></details>
+<h3>Can the test catch clustered hits?</h3>
+<p>Keep the overall hit probability at 1%, but raise the chance of a hit immediately after a hit. To compensate, lower the chance after a day with no hit. This experiment isolates a timing problem while preserving the average rate.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>In a stationary sequence the probability of a hit stays <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> at every day. It satisfies <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><mo stretchy="false">&#x00029;</mo><msub><mi>p</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0002B;</mo><mi>p</mi><msub><mi>p</mi><mrow><mn>11</mn></mrow></msub></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mn>01</mn></mrow></msub></mrow></math></span> is the probability of a hit after a quiet day and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mn>11</mn></mrow></msub></mrow></math></span> after a hit. Solving gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0003D;</mo><mi>p</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><msub><mi>p</mi><mrow><mn>11</mn></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. The first simulated day already draws a hit with probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>. Each later column uses the previous column to select its probability with <code>np.where</code>.</p>
+</div></details>
+<p>Run the simulation and compare the row where <code>P(hit | hit)</code> is 0.30 with the first row. The first row has identical probabilities after either state, so it measures size.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">markov_hits</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">p11</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">g</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Hit sequences with marginal probability p and P(hit | hit yesterday) = p11, started in the stationary law."""</span>
     <span class="n">p01</span> <span class="o">=</span> <span class="n">p</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">p11</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">p</span><span class="p">)</span>
@@ -391,7 +852,52 @@ P(hit | hit)
 0.20                             0.275                       0.160               0.174                      0.680                        0.626                0.111
 0.30                             0.385                       0.263               0.222                      0.847                        0.821                0.156
 0.50                             0.458                       0.384               0.360                      0.916                        0.968                0.282</pre></div>
-<p>At 250 days a strong clustering (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C0;</mi><mrow><mn>11</mn></mrow></msub><mo>&#x0003D;</mo><mn>0.30</mn></mrow></math></span>, thirty times the base rate) is found by the independence test 38% of the time and by conditional coverage 26%. At 1,000 days the figures are 85% and 82%. Kupiec alone sees it only 16% of the time at 1,000 days, because the marginal rate is right. At 250 days the null row shows the conservative size again (1.3% and 0.8%).</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Days</th>
+<th>Statistic</th>
+<th style="text-align:right">Rejection with independent hits</th>
+<th style="text-align:right">Rejection with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mn>11</mn></mrow></msub><mo>&#x0003D;</mo><mn>0.30</mn></mrow></math></span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">250</td>
+<td>Independence</td>
+<td style="text-align:right">1.3%</td>
+<td style="text-align:right">38.5%</td>
+</tr>
+<tr>
+<td style="text-align:right">250</td>
+<td>Conditional coverage</td>
+<td style="text-align:right">0.8%</td>
+<td style="text-align:right">26.3%</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td>Independence</td>
+<td style="text-align:right">2.0%</td>
+<td style="text-align:right">84.7%</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td>Conditional coverage</td>
+<td style="text-align:right">3.0%</td>
+<td style="text-align:right">82.1%</td>
+</tr>
+<tr>
+<td style="text-align:right">1,000</td>
+<td>Kupiec</td>
+<td style="text-align:right">5.6%</td>
+<td style="text-align:right">15.6%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Kupiec sees only the total count. Clustering changes the variability of that count even when the marginal rate is right, so some clustered histories get flagged. Retain the timing test to see evidence about sequence order.</p>
+<h3>What does green mean?</h3>
+<p>The Basel <strong>traffic light</strong> used here converts the 250-day count into a category: green for zero to four hits, yellow for five to nine, and red for ten or more. In the exercise you derive the boundaries using the cumulative distribution function, or CDF, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>X</mi><mo>&#x02264;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> under the target binomial model.</p>
+<p>Use <code>stats.binom.cdf</code> to add the probabilities through the given count. Subtract the CDF at four from the CDF at nine to get the yellow probability. Run the code for three true rates.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># What the regulator's traffic light says: 250 days at 99%</span>
 <span class="k">for</span> <span class="n">q</span> <span class="ow">in</span> <span class="p">[</span><span class="mf">0.01</span><span class="p">,</span> <span class="mf">0.02</span><span class="p">,</span> <span class="mf">0.03</span><span class="p">]:</span>
     <span class="n">pg</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="mi">250</span><span class="p">,</span> <span class="n">q</span><span class="p">);</span> <span class="n">py</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">250</span><span class="p">,</span> <span class="n">q</span><span class="p">)</span> <span class="o">-</span> <span class="n">pg</span>
@@ -401,9 +907,43 @@ P(hit | hit)
 true rate 2%: green (0-4 exceedances) 0.44, yellow (5-9) 0.53, red (10+) 0.03
 true rate 3%: green (0-4 exceedances) 0.13, yellow (5-9) 0.65, red (10+) 0.22
 cumulative probability at 4 and 9 exceedances under the null: [0.8922 0.9997]</pre></div>
-<p>The Basel traffic light turns this into zones. With a true rate of 1% a correct model is green 89% of the time and yellow 11%. At 2% it is green 44%, yellow 53%, red 3%. At 3% it is still green 13% of the time. The zones are built to avoid punishing correct models, so they miss many bad ones.</p>
-<h2 id='when-the-model-is-refitted-estimation-error'>When the model is refitted: estimation error</h2>
-<p>The tests assume the VaR is known. It is estimated, and estimation noise raises the exceedance rate even when the model family is exactly right. Simulate iid normal returns, estimate VaR on a rolling window and run the 250-day exam.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">True rate</th>
+<th style="text-align:right">Green</th>
+<th style="text-align:right">Yellow</th>
+<th style="text-align:right">Red</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">89%</td>
+<td style="text-align:right">11%</td>
+<td style="text-align:right">0% (rounded)</td>
+</tr>
+<tr>
+<td style="text-align:right">2%</td>
+<td style="text-align:right">44%</td>
+<td style="text-align:right">53%</td>
+<td style="text-align:right">3%</td>
+</tr>
+<tr>
+<td style="text-align:right">3%</td>
+<td style="text-align:right">13%</td>
+<td style="text-align:right">65%</td>
+<td style="text-align:right">22%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The rule limits how often it flags correct models, so moderate errors can stay green. With twice the target hit rate you still get green 44% of the time. Use the category alongside the plots and statistical tests.</p>
+<h3>When the model is refitted: estimation error</h3>
+<p>What happens when you choose the correct distribution family but still have to estimate its parameters? Draw fresh independent normal returns, refit on each rolling window and score the next observation. The forecasts vary because the training samples vary. Overlapping windows can also make their errors related.</p>
+<p>The next cell compares normal and historical forecasts on those generated returns. Read the mean hit rate and test rejection rate against the ideal line at the end.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Each row of <code>X</code> is one simulated return history containing training and forecast days. A difference of two cumulative sums gives the sum over the preceding window. Apply the same operation to the squared returns to obtain the rolling variance. The historical function instead creates a window axis and takes the quantile over that axis. Both align each forecast with the next observation.</p>
+</div></details>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># Truth: iid normal returns. Model: normal VaR with mean and sd estimated on the last W days, then 250 forecasts. B series each.</span>
 <span class="n">g</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">zc</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mf">0.01</span><span class="p">)</span>
@@ -432,12 +972,133 @@ cumulative probability at 4 and 9 exceedances under the null: [0.8922 0.9997]</p
 historical, W=250                   1.298                  0.042                 0.008
 historical, W=500                   1.264                  0.095                 0.045
 (truth is exactly the model&#x27;s family. Ideal: rate 1.00 %, rejection 0.095 (the exact size at n = 250), zero hits 0.081)</pre></div>
-<p>Even with the right family, a normal VaR fitted on 250 days has an exceedance rate of 1.06% and a historical VaR on 250 days has 1.30% (a quantile from 250 points is noisy). Both are far below the real-data excess: 1.46% (historical) and 2.19% (normal). Estimation error does not explain the failures.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Forecast</th>
+<th style="text-align:right">Window</th>
+<th style="text-align:right">Mean hit rate</th>
+<th style="text-align:right">Rate-test rejection</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fixed ideal threshold</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">1.000%</td>
+<td style="text-align:right">9.5%</td>
+</tr>
+<tr>
+<td>Estimated normal</td>
+<td style="text-align:right">250</td>
+<td style="text-align:right">1.064%</td>
+<td style="text-align:right">7.9%</td>
+</tr>
+<tr>
+<td>Estimated normal</td>
+<td style="text-align:right">500</td>
+<td style="text-align:right">1.059%</td>
+<td style="text-align:right">7.6%</td>
+</tr>
+<tr>
+<td>Estimated normal</td>
+<td style="text-align:right">1,000</td>
+<td style="text-align:right">1.027%</td>
+<td style="text-align:right">9.0%</td>
+</tr>
+<tr>
+<td>Estimated historical</td>
+<td style="text-align:right">250</td>
+<td style="text-align:right">1.298%</td>
+<td style="text-align:right">4.2%</td>
+</tr>
+<tr>
+<td>Estimated historical</td>
+<td style="text-align:right">500</td>
+<td style="text-align:right">1.264%</td>
+<td style="text-align:right">9.5%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Estimation can move the hit rate and the size of the exam in different directions. With the same 1,000-day window as the market normal forecast, the simulation gives 1.027% hits versus 2.19% on market data. That simulation produces a much smaller gap under ideal normal returns. It does not measure how much of the market historical model's gap comes from estimation, since this cell uses shorter historical windows.</p>
 <h2 id='expected-shortfall-coherence-and-what-you-sign'>Expected shortfall, coherence and what you sign</h2>
-<p>A risk measure is coherent if it is monotone, translation invariant, positively homogeneous and subadditive. VaR is not subadditive, so diversification can raise it; ES is coherent. ES is harder to backtest: there is no exceedance count, only the ratio of realised tail losses to the forecast, the last column of the table.</p>
-<p>A risk manager who signs a VaR model should be able to state: the window and method; the out-of-sample exceedances with Kupiec and Christoffersen p-values from the simulated null; the Basel zone; the ES ratio; the results in the two worst regimes; and the power of the exam (&quot;250 days cannot tell 1% from 1.5%&quot;). Here only the filtered historical model passes the rate test, and it still fails independence.</p>
+<h3>Does splitting a position change the risk you report?</h3>
+<p>A <strong>coherent risk measure</strong> turns a loss distribution into a reported loss and obeys four rules. Use amounts in dollars so you can check the units.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>What you can check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Monotonicity</td>
+<td>If one position loses at least as much in every scenario, its reported risk is at least as large.</td>
+</tr>
+<tr>
+<td>Translation invariance</td>
+<td>Add a certain $2 loss in every scenario and reported risk rises by $2.</td>
+</tr>
+<tr>
+<td>Positive homogeneity</td>
+<td>Double a position and its losses, and reported risk doubles.</td>
+</tr>
+<tr>
+<td>Subadditivity</td>
+<td>Combine two positions and the reported risk can be no greater than the sum of their separate risks.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Consider five equally likely scenarios. Position A loses $10 only in the first and position B loses $10 only in the second. Each position's 80% VaR is $0 because four of its five outcomes are zero. Together only three outcomes are zero, so combined VaR is $10. VaR fails subadditivity in this example. For ES, average the worst fifth. Each position has ES of $10 and the combination also has ES of $10, which is below the sum of $20. ES satisfies all four rules when tail means exist.</p>
+<p>ES answers a severity question and depends on observations far out in the tail. In the market comparison you measured severity with the mean loss-to-ES ratio on hit days. That ratio is worth reporting alongside the frequency test. An ES backtest needs a reference for the joint behavior of realised tail losses and forecasts.</p>
+<p><strong>Quick check.</strong> Two methods have the same hit count. What would you inspect before treating them as equally useful?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Check the dates and the sizes of the losses. One method may miss in runs during crises or forecast too little severity when it misses.</p>
+</div></details>
+<h3>What would you sign?</h3>
+<p>Choose filtered historical as the strongest candidate on these data. Its full-period 99% hit rate is closest to target, and its losses on hit days were closest to its own ES in the severity comparison. Its independence result still calls for further review. Record the lookback and forecast cutoff, the rate and timing p-values with their references, the traffic-light category for the standard window, the ES diagnostic and the crisis results. Explain that a short review has little ability to distinguish a true hit rate of 1.5% from 1%.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Too many or too few hits</td>
+<td>Kupiec rate score with a reference suited to the sample size</td>
+</tr>
+<tr>
+<td>Runs of hits</td>
+<td>Christoffersen timing score and a timeline</td>
+</tr>
+<tr>
+<td>A possible problem with rate or timing</td>
+<td>Conditional coverage and its two component scores</td>
+</tr>
+<tr>
+<td>Large losses on hit days</td>
+<td>Loss-to-ES ratios and a separate ES assessment</td>
+</tr>
+<tr>
+<td>A short window with a green result</td>
+<td>Power at the departures that matter to the decision</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>VaR marks where the tail starts. ES measures the losses in the tail.</li>
+<li>Forecast each day with data that would have been available before it.</li>
+<li>Count hits, check their order and examine their size.</li>
+<li>Use size and power to qualify what a pass or a failure tells you.</li>
+</ul>
 <h2 id='exercises'>Exercises</h2>
-<p><strong>Exercise 20.1.</strong> Write the Kupiec proportion-of-failures statistic: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><msub><mi>R</mi><mrow><mi>u</mi><mi>c</mi></mrow></msub><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>2</mn><mi>ln</mi><mfrac><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>n</mi><mo>&#x02212;</mo><mi>x</mi></mrow></msup><msup><mi>p</mi><mi>x</mi></msup></mrow><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>n</mi><mo>&#x02212;</mo><mi>x</mi></mrow></msup><msup><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><mi>x</mi></msup></mrow></mfrac></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>p</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mi>x</mi><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span>, and its p-value from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>1</mn><mn>2</mn></msubsup></mrow></math></span>. It must work for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>.</p>
+<p><strong>Exercise 20.1.</strong> Write <code>kupiec_lr</code> for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span> hits in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> days at target rate <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>. Return the likelihood-ratio score comparing <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> with the fitted <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span>, and its <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>1</mn><mn>2</mn></msubsup></mrow></math></span> p-value. Check the boundary case <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Compute the two log likelihoods separately. At a fitted rate of zero, only the no-hit term contributes. With every day a hit, only the hit term contributes.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-20.1'><p class='exn'>Exercise 20.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">kupiec_lr</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">p</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Return (LR, p-value) for x exceedances in n forecasts with nominal exceedance probability p."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -458,7 +1119,10 @@ historical, W=500                   1.264                  0.095                
     <span class="n">lr</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">ll0</span> <span class="o">-</span> <span class="n">ll1</span><span class="p">),</span> <span class="mf">0.0</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">lr</span><span class="p">,</span> <span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">lr</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 20.2.</strong> Write the Christoffersen independence statistic for one 0/1 hit sequence. Count transitions <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></mrow></math></span> (from state <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> yesterday to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>j</mi></mrow></math></span> today), estimate <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>&#x003C0;</mi><mo>&#x0005E;</mo></mover><mrow><mn>01</mn></mrow></msub><mo>&#x0003D;</mo><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mrow><mn>00</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>&#x003C0;</mi><mo>&#x0005E;</mo></mover><mrow><mn>11</mn></mrow></msub><mo>&#x0003D;</mo><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mrow><mn>10</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003C0;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mrow><mn>01</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>n</mi><mrow><mn>11</mn></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>, and return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00028;</mo><msub><mi>&#x02113;</mi><mn>0</mn></msub><mo>&#x02212;</mo><msub><mi>&#x02113;</mi><mn>1</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Define <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mi>ln</mi><mn>0</mn><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>.</p>
+<p><strong>Exercise 20.2.</strong> Write <code>christoffersen_ind</code> for one sequence of zeros and ones. Use adjacent pairs to fit the pooled next-day hit probability and the two probabilities conditional on yesterday. Return twice the increase in log likelihood from using the two separate rates.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Align the two slices <code>h[:-1]</code> and <code>h[1:]</code>. Check the sum of the four counts before you compute any probabilities. It should be one less than the number of days. Use zero for any log-likelihood term with zero count.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-20.2'><p class='exn'>Exercise 20.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">christoffersen_ind</span><span class="p">(</span><span class="n">h</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""LR statistic for independence of a 0/1 hit sequence against a first-order Markov chain."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -493,7 +1157,10 @@ historical, W=500                   1.264                  0.095                
     <span class="n">l0</span> <span class="o">=</span> <span class="n">xl</span><span class="p">(</span><span class="n">n00</span> <span class="o">+</span> <span class="n">n10</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">pi</span><span class="p">)</span> <span class="o">+</span> <span class="n">xl</span><span class="p">(</span><span class="n">n01</span> <span class="o">+</span> <span class="n">n11</span><span class="p">,</span> <span class="n">pi</span><span class="p">)</span>
     <span class="k">return</span> <span class="nb">max</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">l0</span> <span class="o">-</span> <span class="n">l1</span><span class="p">),</span> <span class="mf">0.0</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 20.3.</strong> Write a historical-simulation VaR forecaster that cannot look ahead: the forecast for day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> is minus the empirical <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>c</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> quantile (<code>np.quantile</code>, default method) of the <code>window</code> returns before day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>. Return one forecast for each day from index <code>window</code> to the end.</p>
+<p><strong>Exercise 20.3.</strong> Write <code>rolling_hist_var</code> to return one forecast for every day from index <code>window</code> onward. For day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, take the negative of the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>c</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> sample quantile of the preceding <code>window</code> returns. Use the default <code>np.quantile</code> method.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Start by writing the slice for the first forecast. Then slide both slice endpoints by one. The final forecast's training slice ends before the last return.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-20.3'><p class='exn'>Exercise 20.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">rolling_hist_var</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">window</span><span class="p">,</span> <span class="n">c</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Array of length len(r) - window; element i is the VaR for day window + i."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -512,7 +1179,10 @@ historical, W=500                   1.264                  0.095                
     <span class="n">r</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">r</span><span class="p">[</span><span class="n">i</span><span class="p">:</span><span class="n">i</span> <span class="o">+</span> <span class="n">window</span><span class="p">],</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">c</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">r</span><span class="p">)</span> <span class="o">-</span> <span class="n">window</span><span class="p">)])</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 20.4.</strong> The Basel traffic light for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> forecasts at confidence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span>: with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>X</mi><mi>&#x0007E;</mi><mtext>Binomial</mtext><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002C;</mo><mn>1</mn><mo>&#x02212;</mo><mi>c</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, the zone is green if <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>X</mi><mo>&#x02264;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003C;</mo><mn>0.95</mn></mrow></math></span>, yellow if it is below 0.9999, and red otherwise. Return the string.</p>
+<p><strong>Exercise 20.4.</strong> Write <code>basel_zone</code> to classify <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span> hits from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> forecasts at confidence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span>. Let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>X</mi></mrow></math></span> have the binomial distribution with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> trials and hit probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></math></span>. Return <code>&quot;green&quot;</code> if <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>X</mi><mo>&#x02264;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003C;</mo><mn>0.95</mn></mrow></math></span>, <code>&quot;yellow&quot;</code> if it is below 0.9999, and <code>&quot;red&quot;</code> otherwise.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Evaluate the CDF once at the observed count. Compare the cumulative probability with the thresholds in increasing order.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-20.4'><p class='exn'>Exercise 20.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">basel_zone</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">250</span><span class="p">,</span> <span class="n">c</span><span class="o">=</span><span class="mf">0.99</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""'green', 'yellow' or 'red' for x exceedances."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -530,7 +1200,13 @@ historical, W=500                   1.264                  0.095                
     <span class="n">cum</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">c</span><span class="p">)</span>
     <span class="k">return</span> <span class="s2">"green"</span> <span class="k">if</span> <span class="n">cum</span> <span class="o">&lt;</span> <span class="mf">0.95</span> <span class="k">else</span> <span class="p">(</span><span class="s2">"yellow"</span> <span class="k">if</span> <span class="n">cum</span> <span class="o">&lt;</span> <span class="mf">0.9999</span> <span class="k">else</span> <span class="s2">"red"</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 20.5.</strong> For a loss <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mo stretchy="false">&#x00028;</mo><mi>&#x003BC;</mi><mo>&#x0002B;</mo><mi>s</mi><mi>T</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi><mi>&#x0007E;</mi><msub><mi>t</mi><mi>&#x003BD;</mi></msub></mrow></math></span> (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003E;</mo><mn>1</mn></mrow></math></span>), the expected shortfall at level <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mi>&#x003BC;</mi><mo>&#x0002B;</mo><mi>s</mi><mspace width="0.167em" /><mfrac><mrow><msub><mi>f</mi><mi>&#x003BD;</mi></msub><mo stretchy="false">&#x00028;</mo><mi>q</mi><mo stretchy="false">&#x00029;</mo></mrow><mrow><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></mfrac><mspace width="0.167em" /><mfrac><mrow><mi>&#x003BD;</mi><mo>&#x0002B;</mo><msup><mi>q</mi><mn>2</mn></msup></mrow><mrow><mi>&#x003BD;</mi><mo>&#x02212;</mo><mn>1</mn></mrow></mfrac></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span>-quantile of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>t</mi><mi>&#x003BD;</mi></msub></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>f</mi><mi>&#x003BD;</mi></msub></mrow></math></span> its density. Write it.</p>
+<p><strong>Exercise 20.5.</strong> Write <code>es_student_t</code> for a loss <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mo stretchy="false">&#x00028;</mo><mi>&#x003BC;</mi><mo>&#x0002B;</mo><mi>s</mi><mi>T</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> is a standard Student t variable with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003E;</mo><mn>1</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi></mrow></math></span> is the return location and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> the scale. By symmetry, large losses use the upper tail of a standard t after the location shift and scaling. If <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> is the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span>-quantile and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>f</mi><mi>&#x003BD;</mi></msub></mrow></math></span> is the density, compute</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mrow><mi mathvariant="normal">E</mi><mi mathvariant="normal">S</mi></mrow><mi>c</mi></msub><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>&#x003BC;</mi><mo>&#x0002B;</mo><mi>s</mi><mspace width="0.167em" /><mfrac><mrow><msub><mi>f</mi><mi>&#x003BD;</mi></msub><mo stretchy="false">&#x00028;</mo><mi>q</mi><mo stretchy="false">&#x00029;</mo></mrow><mrow><mn>1</mn><mo>&#x02212;</mo><mi>c</mi></mrow></mfrac><mspace width="0.167em" /><mfrac><mrow><mi>&#x003BD;</mi><mo>&#x0002B;</mo><msup><mi>q</mi><mn>2</mn></msup></mrow><mrow><mi>&#x003BD;</mi><mo>&#x02212;</mo><mn>1</mn></mrow></mfrac><mo>&#x0002E;</mo></mrow></math>
+</div>
+<details><summary>Hint</summary><div class='fold'>
+<p>Use <code>stats.t.ppf</code> for the quantile and <code>stats.t.pdf</code> for the density there. For the check that ES exceeds VaR, compare both quantities on the loss scale.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-20.5'><p class='exn'>Exercise 20.5</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">es_student_t</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">nu</span><span class="p">,</span> <span class="n">mu</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">s</span><span class="o">=</span><span class="mf">1.0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Expected shortfall (as a positive loss) of a return mu + s * t_nu at confidence c."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -547,30 +1223,30 @@ historical, W=500                   1.264                  0.095                
     <span class="k">return</span> <span class="o">-</span><span class="n">mu</span> <span class="o">+</span> <span class="n">s</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">t</span><span class="o">.</span><span class="n">pdf</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="n">nu</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">c</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nu</span> <span class="o">+</span> <span class="n">q</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">nu</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>1. &quot;Back-test our VaR for the last two years and tell us if the regulator will be happy.&quot;</strong> Deliver the exceedance count with the traffic-light zone, Kupiec and Christoffersen with Monte Carlo p-values, a plot of VaR and losses with the exceedances marked, and one sentence on power: with 500 days the exam finds a doubling of the true rate about half the time.</p>
-<p><strong>2. &quot;Our model passed. Can we cut the capital buffer?&quot;</strong> No, without more evidence. Show the power curve, the regime table (calm years are not the test) and the clustering of hits.</p>
-<p><strong>3. &quot;Choose between historical simulation and a GARCH or EWMA model.&quot;</strong> Compare out of sample on the same days with the same tests; here volatility filtering cut 99% exceedances from 218 to 163 (expected 149) and the 2008 count from 26 to 4. State that it needs a volatility model to maintain.</p>
+<p><strong>1. &quot;Back-test our VaR for the last two years and tell us if the regulator will be happy.&quot;</strong> Deliver the hit count, the traffic-light result for the applicable window, rate and timing tests with Monte Carlo p-values, and a chart of daily losses with hits marked. Under independent hits, a 500-day rate test catches a doubling of the hit probability about half the time.</p>
+<p><strong>2. &quot;Our model passed. Can we cut the capital buffer?&quot;</strong> Keep the buffer decision open while you inspect the power curve, the crisis results and the dates of the hits. Explain which failures the test could miss.</p>
+<p><strong>3. &quot;Choose between historical simulation and a GARCH or EWMA model.&quot;</strong> Evaluate all candidates on the same forecast days. Here filtering reduced the overall hit count from 218 to 163 and the 2008 count from 26 to 4. Report the remaining timing problem and the work of monitoring the volatility model.</p>
 <h2 id='interview'>Interview</h2>
 <p><strong>A bank's 99% VaR had 7 exceedances in 250 days. Reject it?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Kupiec gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi><mi>R</mi><mo>&#x0003D;</mo><mn>5.50</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.019</mn></mrow></math></span>, so at 5% yes, but with 2.5 expected the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> approximation is poor and the test's true size at this length is 9.5%. Exact binomial: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>X</mi><mo>&#x02265;</mo><mn>7</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> is about 1.4%. The Basel zone is yellow. Look at the dates: seven hits in one month point to a missing volatility filter, seven spread over a year to a level problem.</p>
+<p>The chi-square Kupiec p-value is 0.019, so that 5% rule rejects. Its actual size here is 9.5%. The one-sided exact binomial probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>X</mi><mo>&#x02265;</mo><mn>7</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> is about 1.4% and answers how surprising seven or more hits would be. The traffic light is yellow. Inspect the dates to see if the problem concentrates in a short period or persists across the year.</p>
 </div></details>
 <p><strong>Why is a backtest with 250 days weak?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>With 2.5 expected events the count is nearly Poisson. Against a true rate of 2% the Kupiec test has 24% power, against 1.5% about 11%, and the statistic rejects a model with zero exceedances. About 1,070 days are needed for 80% power against a doubling.</p>
+<p>You expect only 2.5 hits. Under independent hits, the 5% Kupiec rule has about 24% power against a true rate of 2% and 11% against 1.5%. About 1,070 days give 80% power against a doubling in this calculation.</p>
 </div></details>
 <p><strong>Why is ES preferred to VaR in the Basel framework, and what is the cost?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>VaR ignores the size of losses beyond the quantile and is not subadditive; ES averages the tail and is coherent. The cost is estimation: ES depends on the far tail, where data are scarce, and its backtests are less direct. Here the normal model's realised tail losses were 1.30 times its ES.</p>
+<p>ES measures the size of losses in the tail and respects subadditivity, so combining positions cannot raise ES above the sum of their individual ES values. Estimates rely on scarce tail data, and backtesting requires information about severity as well as frequency. Among hits at 99%, the normal model's mean loss-to-ES ratio was 1.30.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p>Fit the GARCH(1,1)-t of the previous chapter in a rolling window (refit every 21 days) and add it as a sixth model. Does it match the filtered historical model? Then test the ES forecasts with the ratio test of McNeil and Frey, using a bootstrap null.</p>
+<p>Fit the <a href="19-returns.html">GARCH(1,1)-t model from Chapter 19</a> in a rolling window. Refit it every 21 days and compare it with filtered historical on matching dates. Then try the McNeil–Frey ES test, which compares realised tail losses with forecast severity using a bootstrap reference distribution obtained by resampling.</p>
 <p>References:</p>
 <ul>
 <li>Paul Kupiec, &quot;Techniques for verifying the accuracy of risk measurement models&quot;, Journal of Derivatives 3 (1995), 73-84.</li>
 <li>Peter Christoffersen, &quot;Evaluating interval forecasts&quot;, International Economic Review 39 (1998), 841-862.</li>
 <li>Alexander McNeil and Rudiger Frey, &quot;Estimation of tail-related risk measures for heteroscedastic financial time series&quot;, Journal of Empirical Finance 7 (2000), 271-300.</li>
 </ul>
-<div class='ends'><a href='19-returns.html'>Previous: Returns are not normal</a><a href='21-factors.html'>Next: Factors and portfolios</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#five-ways-to-forecast-a-quantile'>Five ways to forecast a quantile</a><a href='#what-the-exam-tests'>What the exam tests</a><a href='#out-of-sample-exceedances'>Out-of-sample exceedances</a><a href='#the-null-distributions-checked'>The null distributions, checked</a><a href='#regimes-and-years'>Regimes and years</a><a href='#power-what-250-days-can-tell-you'>Power: what 250 days can tell you</a><a href='#when-the-model-is-refitted-estimation-error'>When the model is refitted: estimation error</a><a href='#expected-shortfall-coherence-and-what-you-sign'>Expected shortfall, coherence and what you sign</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
+<div class='ends'><a href='19-returns.html'>Previous: Returns are not normal</a><a href='21-factors.html'>Next: Factors and portfolios</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#five-ways-to-forecast-a-quantile'>Five ways to forecast a quantile</a><a href='#what-the-exam-tests'>What the exam tests</a><a href='#out-of-sample-exceedances'>Out-of-sample exceedances</a><a href='#power-what-250-days-can-tell-you'>Power: what 250 days can tell you</a><a href='#expected-shortfall-coherence-and-what-you-sign'>Expected shortfall, coherence and what you sign</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

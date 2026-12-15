@@ -18,9 +18,16 @@
 <p>Thanks, Rodrigo</p>
 </div></details>
 <h2 id='what-you-have'>What you have</h2>
-<p>One table of 30,000 credit-card accounts, one row each: credit limit, six months of repayment status (-2 to 8, where positive numbers are months late), six monthly statement balances, six monthly payments, and whether the client missed the payment the following month. Demographic columns (sex, education, marital status, age) are there too.</p>
-<p>The data is real: it comes from a bank in Taiwan, April to September 2005 (UCI &quot;Default of credit card clients&quot;). The company and the manager are invented. Amounts are in New Taiwan dollars (NT$). Keep them in NT$ and do not convert them. The file has no dates per client and no recovery data, so you cannot know what a call brings in, only what was left unpaid.</p>
-<p>Budget: 14 to 18 hours. Deadline: Monday morning, so five working days.</p>
+<p>You have one row per credit-card account from a Taiwanese bank (UCI “Default of credit card clients”). The lender and manager in the message are fictional. The April to September 2005 history includes credit limits, statements, payments and repayment status. Positive status codes count months late. The label, the outcome you want to predict, is whether the account missed the following month's payment.</p>
+<p>Amounts are in New Taiwan dollars (NT$). Keep that currency throughout. The file gives a portfolio snapshot with no dates by account and no record of what a call changed. Budget 14 to 18 hours and deliver by Monday morning, five working days away.</p>
+<p>By the end you can</p>
+<ul>
+<li>estimate a probability for each account using a model that held that account out,</li>
+<li>check whether similar predicted probabilities match observed frequencies,</li>
+<li>compare four call lists under the same capacity limit,</li>
+<li>estimate net recovery under a stated assumption and design a way to test it.</li>
+</ul>
+<p>Review <a href="07-magic-signal-background.html">classification</a>, <a href="10-experiments.html">random assignment</a> and <a href="11-credit-risk.html">credit risk</a>. Run the cells in order. Start by checking whether an ID repeats, how often clients missed a payment and whether balances can be negative. In pandas, a mean of zero-or-one outcomes gives their share. <code>value_counts()</code> gives a separate count for each code.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.model_selection</span><span class="w"> </span><span class="kn">import</span> <span class="n">StratifiedKFold</span><span class="p">,</span> <span class="n">cross_val_predict</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.ensemble</span><span class="w"> </span><span class="kn">import</span> <span class="n">HistGradientBoostingClassifier</span>
@@ -40,39 +47,43 @@
 education codes: {0: 14, 1: 10585, 2: 14030, 3: 4917, 4: 123, 5: 280, 6: 51}
 repayment status last month: {-2: 2759, -1: 5686, 0: 14737, 1: 3688, 2: 2667, 3: 322, 4: 76, 5: 26, 6: 11, 7: 9, 8: 19}
 negative statement balances: 590 | mean balance: 51223</pre></div>
+<p><strong>Terms for the call list.</strong> Capacity means at most 500 distinct accounts in a month. A missed-payment probability is an estimated chance between zero and one. A held-out prediction comes from a model fitted on other accounts. The balance at stake is the latest statement balance floored at zero, since a negative balance represents a credit. Expected unpaid balance is that amount times the probability. Net recovery is any extra cash caused by calling after subtracting the cost of the calls.</p>
+<p>There are 30,000 accounts and no duplicated IDs. The missed-payment rate is 22.1%. Look at the 590 negative balances before deciding what amount to put at risk. Treat the undocumented education codes as unknown categories when interpreting the data. Keep the raw codes for the demographic comparison and omit the entire education field, along with sex, marital status and age, from the proposed policy.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>What does &quot;the money at stake&quot; mean here?</summary><div class='fold'>
-<p>A call is worth something when the client would otherwise not pay and the amount is large. The amount that can be lost is roughly what the client owes at the last statement. Probability times balance is an expected unpaid amount. The probability alone ignores whether the client owes 500 or 500,000.</p>
+<details><summary>What information will be available when the team calls?</summary><div class='fold'>
+<p>Use features, the inputs available at decision time, such as the latest statement balance and previous payments. Reserve next month's missed-payment flag for fitting and evaluating on historical rows. Using the flag as an input is leakage, the use of information that arrives after the decision.</p>
 </div></details>
-<details><summary>How do you test a ranking when you only have one month?</summary><div class='fold'>
-<p>Predict every account with a model that has not seen it (cross-validation: each account is predicted by a model trained on the other folds). Then, because the file says who really missed the payment, add up the unpaid balances among the 500 you would have called. That is the number the director will want, and it comes from outcomes, not from the model's opinion.</p>
+<details><summary>What should you do with demographic columns?</summary><div class='fold'>
+<p>Compare the same model with and without sex, education, marital status and age. Consider the questionable codes and whether the lender can justify their use. Leaving those fields out still leaves room for bias through other inputs.</p>
 </div></details>
-<details><summary>Are there columns that should stay out?</summary><div class='fold'>
-<p>Sex, marital status and age are in the file. A collections order built on them is hard to defend, and the codes are doubtful (education has values the documentation does not mention). Compare the model with and without them. If the gain is nothing, leave them out and say so.</p>
+<details><summary>What money can the file support?</summary><div class='fold'>
+<p>A missed payment tells you which accounts missed their payment. The latest positive statement balance gives you a proxy, an indirect measure of the amount at stake. Actual loss, cash already collected and extra cash caused by calling each require more evidence.</p>
 </div></details>
-<details><summary>What is missing for a real roll-out?</summary><div class='fold'>
-<p>There are no dates per client, so the model cannot be tested forward in time. There is no data on whether a call changed anything. Both limits belong in the memo, and the second one decides how you word the money.</p>
-</div></details>
-<details><summary>Why not just buy a bigger model?</summary><div class='fold'>
-<p>Check what a simple model gives first. Then check whether a better model moves the answer more than the choice of ranking does. In collections, the ranking rule usually matters more than the model.</p>
+<details><summary>How do you rehearse the decision?</summary><div class='fold'>
+<p>Use cross-validation, which rotates held-out groups called folds. Predict each account while its fold is held out. Build each 500-account list from those scores, then use the outcomes to compare lists. A later month would be needed to test how the chosen rule travels through time.</p>
 </div></details>
 <h2 id='deliverable'>Deliverable</h2>
+<p>Before opening the solution, sketch the path from past statements to scores, from scores to a list, and from the list to the money comparison. Keep the estimated balance at stake and the assumed recovery in separate columns.</p>
 <ol>
-<li><strong>The list</strong>: a CSV with the 500 accounts, in order, with the probability of missing the payment, the balance, the expected unpaid amount and one plain reason per row.</li>
-<li><strong>A one-page memo</strong> in plain language, starting with what to do on Monday, then the expected money with its assumptions and its range, then what is not known.</li>
-<li><strong>A comparison</strong> of at least three rules for choosing 500 accounts (by probability, by balance, by expected unpaid amount, and at random), judged on unpaid money among the accounts chosen.</li>
-<li><strong>The code</strong>, rerunnable from the raw file.</li>
+<li>Prepare a CSV with 500 rows in call order. Include ID, rank, missed-payment probability, balance, expected unpaid amount and a plain reason.</li>
+<li>Write a one-page memo that opens with Monday's action and gives a recovery range with its assumptions and evidence limits.</li>
+<li>Compare probability, balance, expected unpaid and a random list using the same capacity and the same outcome measure.</li>
+<li>Supply code that a reviewer can rerun on the source data.</li>
 </ol>
 <p>Scoring (10 points):</p>
 <ul>
-<li><strong>2</strong> Predictions come from models that did not see the account, and the ranking is judged by unpaid money, not only by AUC.</li>
-<li><strong>2</strong> The ranking by expected unpaid amount is compared with probability, balance and random, with an uncertainty range.</li>
-<li><strong>2</strong> Sensitive columns are handled on purpose and the choice is explained.</li>
-<li><strong>2</strong> Money is stated with its assumptions (share recovered by a call, cost per call) and a range.</li>
-<li><strong>2</strong> The memo is in plain language, starts with the action, and says what is not known (no dates, no call outcomes).</li>
+<li><strong>2</strong> Use held-out predictions and evaluate the money captured by each list.</li>
+<li><strong>2</strong> Compare expected unpaid with the other rules and quantify the uncertainty.</li>
+<li><strong>2</strong> Explain how and why you handled the demographic fields.</li>
+<li><strong>2</strong> Work through the recovery share and call cost under several assumptions.</li>
+<li><strong>2</strong> State the action, the single-snapshot limit and the absence of call outcomes.</li>
 </ul>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>First the model. Features are what the team could see on the day: limit, repayment status, balances and payments. The demographic columns are tested and then dropped. Every prediction comes from a model trained on the other four folds.</p>
+<h3>Can you trust the probability enough to multiply by money?</h3>
+<p>Suppose two accounts have predicted probabilities of 20% and both pay, while two with 80% both miss. The second pair ranks above the first. Their observed rates are 0% and 100%, which differ from the assigned probabilities. With so few accounts those gaps could be chance, but the example distinguishes the two questions.</p>
+<p>Recall <a href="07-magic-signal-background.html">ROC AUC and calibration</a>. AUC is the chance that a missed-payment account outranks a paying account, with a tie counting half. Calibration is agreement between predicted probabilities and observed event rates among accounts with similar scores.</p>
+<p>Read the cell in three passes. First, the lists build column names for the six months. <code>util</code> is the fraction of the credit limit used, and <code>pay_ratio</code> scales a payment by the prior balance, flooring the divisor at one. Next, <code>cross_val_predict</code> trains on the other folds and puts held-out predictions back in original row order. <code>[:, 1]</code> takes the missed-payment probability from the two class columns.</p>
+<p>Finally, <code>pd.qcut</code> makes ten groups of roughly equal account count, from low scores to high. <code>groupby</code> runs the two averages within each group. Compare the two columns row by row.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">pay</span> <span class="o">=</span> <span class="p">[</span><span class="sa">f</span><span class="s2">"pay_</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">7</span><span class="p">)];</span> <span class="n">bill</span> <span class="o">=</span> <span class="p">[</span><span class="sa">f</span><span class="s2">"bill_amt</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">7</span><span class="p">)];</span> <span class="n">paid</span> <span class="o">=</span> <span class="p">[</span><span class="sa">f</span><span class="s2">"pay_amt</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">7</span><span class="p">)]</span>
 <span class="n">d</span><span class="p">[</span><span class="s2">"util"</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">bill_amt1</span> <span class="o">/</span> <span class="n">d</span><span class="o">.</span><span class="n">limit_bal</span>
 <span class="n">d</span><span class="p">[</span><span class="s2">"pay_ratio"</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">pay_amt1</span> <span class="o">/</span> <span class="n">d</span><span class="o">.</span><span class="n">bill_amt2</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lower</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
@@ -100,7 +111,36 @@ bucket
 7            0.26    0.27
 8            0.41    0.42
 9            0.69    0.71</pre></div>
-<p>Now the money. The balance at the last statement is the amount that can go unpaid (negative balances are credit, counted as zero). Expected unpaid is probability times balance. Compare four ways to pick 500.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Model</th>
+<th style="text-align:right">ROC AUC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Logistic regression</td>
+<td style="text-align:right">0.720</td>
+</tr>
+<tr>
+<td>Gradient boosting</td>
+<td style="text-align:right">0.783</td>
+</tr>
+<tr>
+<td>Gradient boosting with demographic fields</td>
+<td style="text-align:right">0.784</td>
+</tr>
+</tbody>
+</table></div>
+<p>Keep the boosted model with account history only. The AUC gain from the added fields is small. In the highest score group, the predicted rate is 0.69 and the observed rate is 0.71. These groups check broad calibration on this snapshot. The selected list may have a different mix of balances and probabilities, so check its totals as well.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Logistic regression models log odds as a linear combination of inputs. The pipeline learns the input scaling inside each training fold. Gradient boosting adds small decision trees in sequence to improve the fit. The stratified split keeps roughly the same missed-payment share in each fold. These comparisons share the same folds used to choose the model, so they serve as exploratory checks rather than a fresh validation of the selected policy.</p>
+</div></details>
+<h3>Which account gets the last call?</h3>
+<p>In a hand example, account A has an 80% chance of missing on NT$500. Account B has a 40% chance on NT$3,000. The expected unpaid proxy is NT$400 for A and NT$1,200 for B. Give B the slot if your aim is to cover the larger expected balance at stake.</p>
+<p>Write the score as <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mi>B</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> is the missed-payment probability and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math></span> is the positive statement balance, set to zero for a credit. After the outcome is known, use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi><mi>B</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi></mrow></math></span> is one for a missed payment and zero otherwise. The second quantity counts the whole positive balance when a payment is missed. It is an unpaid balance proxy, so the amount of the missed instalment or the eventual loss could differ.</p>
+<p>In the cell, <code>clip(lower=0)</code> makes the positive balance. <code>nlargest</code> selects the highest rows for a named column. The random draw gives a reference list. Read the amount and the count side by side.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">d</span><span class="p">[</span><span class="s2">"exposure"</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">bill_amt1</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lower</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 <span class="n">d</span><span class="p">[</span><span class="s2">"expected"</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">pd</span> <span class="o">*</span> <span class="n">d</span><span class="o">.</span><span class="n">exposure</span>
 <span class="n">d</span><span class="p">[</span><span class="s2">"unpaid"</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">default</span> <span class="o">*</span> <span class="n">d</span><span class="o">.</span><span class="n">exposure</span>                     <span class="c1"># known only because this is past data</span>
@@ -124,13 +164,118 @@ at random                        106.0                  5.86                 0.0
 all 30,000 accounts: unpaid NT$ 322 million; the model expected 320 million
 top 500 by expected unpaid: model expected 309 defaults and NT$ 69.9 million; actual 313 and 72.3
 accounts chosen by both rankings: 40</pre></div>
-<p>How sure are we that the new ranking is better? Resample the clients, re-pick 500 each time, and look at the difference in unpaid money.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Selection rule</th>
+<th style="text-align:right">Missed payments</th>
+<th style="text-align:right">Unpaid balance proxy (NT$ million)</th>
+<th style="text-align:right">Share of portfolio proxy</th>
+<th style="text-align:right">Mean balance (NT$ thousand)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Probability</td>
+<td style="text-align:right">401</td>
+<td style="text-align:right">15.09</td>
+<td style="text-align:right">5%</td>
+<td style="text-align:right">39.04</td>
+</tr>
+<tr>
+<td>Balance</td>
+<td style="text-align:right">125</td>
+<td style="text-align:right">49.28</td>
+<td style="text-align:right">15%</td>
+<td style="text-align:right">387.93</td>
+</tr>
+<tr>
+<td>Expected unpaid</td>
+<td style="text-align:right">313</td>
+<td style="text-align:right">72.26</td>
+<td style="text-align:right">22%</td>
+<td style="text-align:right">244.10</td>
+</tr>
+<tr>
+<td>Random draw</td>
+<td style="text-align:right">106</td>
+<td style="text-align:right">5.86</td>
+<td style="text-align:right">2%</td>
+<td style="text-align:right">52.68</td>
+</tr>
+</tbody>
+</table></div>
+<p>This pooled out-of-fold comparison is an internal replay. Each account was scored by a model fitted on other accounts, but pooled outcomes informed the choice of model and ranking. Only 40 accounts appear on both the probability and expected-unpaid lists. The portfolio proxy totals NT$322 million against NT$320 million predicted. For the selected list, read the narrower check below.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Top 500 by expected unpaid</th>
+<th style="text-align:right">Predicted</th>
+<th style="text-align:right">Observed from labels and balances</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Missed payments</td>
+<td style="text-align:right">309</td>
+<td style="text-align:right">313</td>
+</tr>
+<tr>
+<td>Unpaid balance proxy (NT$ million)</td>
+<td style="text-align:right">69.9</td>
+<td style="text-align:right">72.3</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Quick check.</strong> Can a list find more missed payments and capture less money?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. Many small balances can add up to less than a smaller set of large balances. That is what happens when you compare the probability and expected-unpaid lists.</p>
+</div></details>
+<h3>Does the selection procedure hold up on unseen accounts?</h3>
+<p>Set aside one fifth of the accounts at a time in an outer holdout. Within the remaining accounts, use inner held-out scores to choose between the two account-history models by AUC and then choose the ranking by its unpaid balance proxy. Use the same call fraction as the original list, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>500</mn><mo>&#x0002F;</mo><mn>30</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn></mrow></math></span>. This gives 400 slots in each inner comparison and 100 distinct accounts per outer test fold. Refit the chosen model on all inner accounts before scoring the outer holdout. Each call decision within an outer test fold uses a model and ranking selected without that fold's outcomes.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">call_fraction</span> <span class="o">=</span> <span class="mi">500</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
+<span class="n">selected</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="k">for</span> <span class="n">train_idx</span><span class="p">,</span> <span class="n">hold_idx</span> <span class="ow">in</span> <span class="n">cv</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+    <span class="n">inner</span><span class="p">,</span> <span class="n">held</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">train_idx</span><span class="p">],</span> <span class="n">d</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">hold_idx</span><span class="p">]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">models</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"logistic regression"</span><span class="p">:</span> <span class="n">make_pipeline</span><span class="p">(</span><span class="n">StandardScaler</span><span class="p">(),</span> <span class="n">LogisticRegression</span><span class="p">(</span><span class="n">max_iter</span><span class="o">=</span><span class="mi">2000</span><span class="p">)),</span>
+              <span class="s2">"gradient boosting"</span><span class="p">:</span> <span class="n">hgb</span><span class="p">()}</span>
+    <span class="n">scores</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">name</span><span class="p">:</span> <span class="n">cross_val_predict</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">inner</span><span class="p">[</span><span class="n">base</span><span class="p">],</span> <span class="n">inner</span><span class="o">.</span><span class="n">default</span><span class="p">,</span> <span class="n">cv</span><span class="o">=</span><span class="n">cv</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"predict_proba"</span><span class="p">)[:,</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">model</span> <span class="ow">in</span> <span class="n">models</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+    <span class="p">}</span>
+    <span class="n">name</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">key</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">inner</span><span class="o">.</span><span class="n">default</span><span class="p">,</span> <span class="n">scores</span><span class="p">[</span><span class="n">key</span><span class="p">]))</span>
+    <span class="n">inner</span> <span class="o">=</span> <span class="n">inner</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">pd</span><span class="o">=</span><span class="n">scores</span><span class="p">[</span><span class="n">name</span><span class="p">],</span> <span class="n">expected</span><span class="o">=</span><span class="n">scores</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">*</span> <span class="n">inner</span><span class="o">.</span><span class="n">exposure</span><span class="p">)</span>
+    <span class="n">columns</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"pd"</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="s2">"expected"</span><span class="p">)</span>
+    <span class="n">rule</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">columns</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">col</span><span class="p">:</span> <span class="n">inner</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="nb">round</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">inner</span><span class="p">)</span> <span class="o">*</span> <span class="n">call_fraction</span><span class="p">),</span> <span class="n">col</span><span class="p">)</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
+
+    <span class="n">p</span> <span class="o">=</span> <span class="n">models</span><span class="p">[</span><span class="n">name</span><span class="p">]</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">inner</span><span class="p">[</span><span class="n">base</span><span class="p">],</span> <span class="n">inner</span><span class="o">.</span><span class="n">default</span><span class="p">)</span><span class="o">.</span><span class="n">predict_proba</span><span class="p">(</span><span class="n">held</span><span class="p">[</span><span class="n">base</span><span class="p">])[:,</span> <span class="mi">1</span><span class="p">]</span>
+    <span class="n">held</span> <span class="o">=</span> <span class="n">held</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">pd</span><span class="o">=</span><span class="n">p</span><span class="p">,</span> <span class="n">expected</span><span class="o">=</span><span class="n">p</span> <span class="o">*</span> <span class="n">held</span><span class="o">.</span><span class="n">exposure</span><span class="p">)</span>
+    <span class="n">slots</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">held</span><span class="p">)</span> <span class="o">*</span> <span class="n">call_fraction</span><span class="p">)</span>
+    <span class="n">chosen</span> <span class="o">=</span> <span class="n">held</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="n">slots</span><span class="p">,</span> <span class="n">rule</span><span class="p">)</span>
+    <span class="k">assert</span> <span class="n">chosen</span><span class="o">.</span><span class="n">id</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span> <span class="o">==</span> <span class="n">slots</span>
+    <span class="n">selected</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"model"</span><span class="p">:</span> <span class="n">name</span><span class="p">,</span> <span class="s2">"ranking column"</span><span class="p">:</span> <span class="n">rule</span><span class="p">,</span> <span class="s2">"calls"</span><span class="p">:</span> <span class="n">slots</span><span class="p">,</span>
+                     <span class="s2">"chosen rule"</span><span class="p">:</span> <span class="n">chosen</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="mf">1e6</span><span class="p">,</span>
+                     <span class="s2">"probability"</span><span class="p">:</span> <span class="n">held</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="n">slots</span><span class="p">,</span> <span class="s2">"pd"</span><span class="p">)</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="mf">1e6</span><span class="p">,</span>
+                     <span class="s2">"balance"</span><span class="p">:</span> <span class="n">held</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="n">slots</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">)</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="mf">1e6</span><span class="p">})</span>
+<span class="n">outer</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">selected</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">outer</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"Total unpaid proxy (NT$ millions):"</span><span class="p">,</span> <span class="n">outer</span><span class="p">[[</span><span class="s2">"chosen rule"</span><span class="p">,</span> <span class="s2">"probability"</span><span class="p">,</span> <span class="s2">"balance"</span><span class="p">]]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">to_dict</span><span class="p">())</span>
+</code></pre><pre class='out'>            model ranking column  calls  chosen rule  probability  balance
+gradient boosting       expected    100        12.92         2.52    10.48
+gradient boosting       expected    100        13.68         3.07     8.81
+gradient boosting       expected    100        14.13         2.43     8.18
+gradient boosting       expected    100        14.95         3.79     8.84
+gradient boosting       expected    100        16.60         2.33    12.37
+Total unpaid proxy (NT$ millions): {&#x27;chosen rule&#x27;: 72.28, &#x27;probability&#x27;: 14.14, &#x27;balance&#x27;: 48.67}</pre></div>
+<p>All five inner comparisons selected gradient boosting and the expected-unpaid ranking. Across the five outer test lists, the selected policy captured NT$72.28 million in unpaid balance proxy, compared with NT$14.14 million for probability and NT$48.67 million for balance. This evaluates the selection procedure within one portfolio at the same call fraction. It uses five 100-account lists. For a future month, freeze the policy in advance and test a single 500-account list on a later portfolio.</p>
+<h3>How stable is the comparison?</h3>
+<p>Use a <a href="02-probability-by-simulation.html">bootstrap</a>, which resamples accounts with replacement. In each resample, rebuild both lists and subtract their proxy totals. Using the same resample for both lists lets you compare them under the same change in account mix.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">diff</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">300</span><span class="p">):</span>
     <span class="n">s</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">))]</span>
     <span class="n">diff</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="mi">500</span><span class="p">,</span> <span class="s2">"expected"</span><span class="p">)</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">-</span> <span class="n">s</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="mi">500</span><span class="p">,</span> <span class="s2">"pd"</span><span class="p">)</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
 <span class="n">lo</span><span class="p">,</span> <span class="n">mid</span><span class="p">,</span> <span class="n">hi</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">percentile</span><span class="p">(</span><span class="n">diff</span><span class="p">,</span> <span class="p">[</span><span class="mf">2.5</span><span class="p">,</span> <span class="mi">50</span><span class="p">,</span> <span class="mf">97.5</span><span class="p">])</span> <span class="o">/</span> <span class="mf">1e6</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"expected-unpaid ranking minus probability ranking: NT$ </span><span class="si">{</span><span class="n">mid</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> million (95% interval </span><span class="si">{</span><span class="n">lo</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">hi</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"expected-unpaid ranking minus probability ranking: NT$ </span><span class="si">{</span><span class="n">mid</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> million (central 95% of row resamples </span><span class="si">{</span><span class="n">lo</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">hi</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
 
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="n">samp</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">sample</span><span class="p">(</span><span class="mi">6000</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
@@ -141,8 +286,15 @@ accounts chosen by both rankings: 40</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Probability alone picks small balances"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="mf">0.8</span><span class="p">,</span> <span class="mf">8e3</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">markerscale</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">loc</span><span class="o">=</span><span class="s2">"upper left"</span><span class="p">,</span> <span class="n">ncol</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre><pre class='out'>expected-unpaid ranking minus probability ranking: NT$ 56.5 million (95% interval 50.4 to 64.0)</pre><figure><img loading='lazy' src='img/B04-who-to-call-first-7-1.png' alt='Chart: Probability alone picks small balances'></figure></div>
-<p>What the calls could bring in depends on something the file does not contain: the share of the unpaid money a call recovers. Show a range, not one number.</p>
+</code></pre><pre class='out'>expected-unpaid ranking minus probability ranking: NT$ 56.5 million (central 95% of row resamples 50.4 to 64.0)</pre><figure><img loading='lazy' src='img/B04-who-to-call-first-9-1.png' alt='Chart: Probability alone picks small balances'></figure></div>
+<p>The original pooled lists differ by NT$57.17 million. The median difference across resamples is NT$56.5 million. The central 95% of resampled differences runs from NT$50.4 to 64.0 million. In the scatter plot, compare the vertical placement of the two sets of selected accounts. The logarithmic balance axis gives equal spacing to equal ratios.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>rng.integers</code> draws row positions, so <code>iloc</code> can select the same account more than once. <code>np.percentile</code> finds the lower, middle and upper cutoffs of the resulting differences. A repeated ID can take multiple slots in a resampled top 500. This is conditional row-resampling sensitivity with the original scores fixed. The outer check above uses unique IDs and refits models. Future portfolio performance needs a later snapshot, and the extra cash caused by calling needs a pilot.</p>
+</div></details>
+<h3>What would have to happen for calls to pay off?</h3>
+<p>Incremental recovery is the extra cash collected because a call was made. Suppose the historical proxy is NT$6,000 for two calls. At an assumed extra recovery share of 20% and NT$100 per call, the net scenario is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.20</mn><mo>&#x000D7;</mo><mn>6</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn><mo>&#x02212;</mo><mn>2</mn><mo>&#x000D7;</mo><mn>100</mn><mo>&#x0003D;</mo><mn>1</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn></mrow></math></span> NT$.</p>
+<p>For one account with a 20% chance of missing and NT$10,000 at stake, the expected unpaid proxy is NT$2,000. If calling adds cash equal to an assumed 10% of that proxy, the scenario gives NT$200 before cost and NT$100 net at NT$100 per call. The data estimate the missed-payment probability. The 10% recovery share is a scenario assumption.</p>
+<p>Use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi><mi>U</mi><mo>&#x02212;</mo><mi>n</mi><mi>c</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span> is the assumed extra recovery share, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>U</mi></mrow></math></span> is the historical proxy among the selected accounts, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> is the number of calls and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> is the cost per call. The illustration holds <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span> fixed across rankings. In the cell, <code>pivot</code> makes one row per assumed share and one column per ranking.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">COST</span> <span class="o">=</span> <span class="mi">100</span>                                                       <span class="c1"># assumed NT$ per call</span>
 <span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">share</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.10</span><span class="p">,</span> <span class="mf">0.20</span><span class="p">,</span> <span class="mf">0.30</span><span class="p">):</span>
@@ -150,7 +302,7 @@ accounts chosen by both rankings: 40</pre></div>
         <span class="n">rows</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">share</span><span class="p">,</span> <span class="n">k</span><span class="p">,</span> <span class="n">share</span> <span class="o">*</span> <span class="n">picks</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="o">.</span><span class="n">unpaid</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="mf">1e6</span> <span class="o">-</span> <span class="n">COST</span> <span class="o">*</span> <span class="mi">500</span> <span class="o">/</span> <span class="mf">1e6</span><span class="p">))</span>
 <span class="n">rec</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s2">"share recovered"</span><span class="p">,</span> <span class="s2">"ranking"</span><span class="p">,</span> <span class="s2">"net NT$ millions"</span><span class="p">])</span><span class="o">.</span><span class="n">pivot</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="s2">"share recovered"</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="s2">"ranking"</span><span class="p">,</span> <span class="n">values</span><span class="o">=</span><span class="s2">"net NT$ millions"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">rec</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"calls cost NT$ </span><span class="si">{</span><span class="n">COST</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">500</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> million for 500; the smallest account on the list is expected to leave NT$ </span><span class="si">{</span><span class="n">top</span><span class="o">.</span><span class="n">expected</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e3</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> thousand unpaid"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"calls cost NT$ </span><span class="si">{</span><span class="n">COST</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="mi">500</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> million for 500; the lowest-ranked account has an expected unpaid balance proxy of NT$ </span><span class="si">{</span><span class="n">top</span><span class="o">.</span><span class="n">expected</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e3</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> thousand"</span><span class="p">)</span>
 
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="n">order</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"at random"</span><span class="p">,</span> <span class="s2">"by probability"</span><span class="p">,</span> <span class="s2">"by balance"</span><span class="p">,</span> <span class="s2">"by expected unpaid"</span><span class="p">]</span>
@@ -163,8 +315,40 @@ share recovered
 0.1                             7.2             1.5
 0.2                            14.4             3.0
 0.3                            21.6             4.5
-calls cost NT$ 0.05 million for 500; the smallest account on the list is expected to leave NT$ 86 thousand unpaid</pre><figure><img loading='lazy' src='img/B04-who-to-call-first-9-1.png' alt='Chart: Choosing by expected unpaid money finds the most'></figure></div>
-<p>The list itself, with a reason per row that a supervisor can read.</p>
+calls cost NT$ 0.05 million for 500; the lowest-ranked account has an expected unpaid balance proxy of NT$ 86 thousand</pre><figure><img loading='lazy' src='img/B04-who-to-call-first-11-1.png' alt='Chart: Choosing by expected unpaid money finds the most'></figure></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Assumed extra recovery share</th>
+<th style="text-align:right">Expected-unpaid list net (NT$ million)</th>
+<th style="text-align:right">Probability list net (NT$ million)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10%</td>
+<td style="text-align:right">7.2</td>
+<td style="text-align:right">1.5</td>
+</tr>
+<tr>
+<td>20%</td>
+<td style="text-align:right">14.4</td>
+<td style="text-align:right">3.0</td>
+</tr>
+<tr>
+<td>30%</td>
+<td style="text-align:right">21.6</td>
+<td style="text-align:right">4.5</td>
+</tr>
+</tbody>
+</table></div>
+<p>The calls cost NT$0.05 million at the assumed price. The smallest score in the selected list is about NT$86 thousand. The chart shows the historical proxy before applying the recovery or cost assumptions.</p>
+<p><strong>Quick check.</strong> How would you estimate the share that comes from the call itself?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Within a comparable pool of eligible accounts, randomly assign a no-call group, for example 100 accounts, and keep the same follow-up window in both groups. Compare average cash collected from assigned-call and no-call accounts. Payments in the no-call group tell you how much cash could arrive without contact. The historical proxy alone tells you neither group's recovery.</p>
+</div></details>
+<h3>How does a supervisor use the list?</h3>
+<p><code>apply(..., axis=1)</code> passes one account row at a time to <code>reason</code>. The reason gives last month's status as context and shows the two inputs to the ordering score, positive balance and predicted missed-payment probability. Rank comes from multiplying those two inputs. The boosted probability combines many account-history features. The note provides no attribution for the model's prediction.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">reason</span><span class="p">(</span><span class="n">r</span><span class="p">):</span>
     <span class="n">late</span> <span class="o">=</span> <span class="p">{</span><span class="o">-</span><span class="mi">2</span><span class="p">:</span> <span class="s2">"no use last month"</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span> <span class="s2">"paid in full"</span><span class="p">,</span> <span class="mi">0</span><span class="p">:</span> <span class="s2">"revolving"</span><span class="p">}</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">pay_1</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">pay_1</span><span class="p">)</span><span class="si">}</span><span class="s2"> months late"</span><span class="p">)</span>
     <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">late</span><span class="si">}</span><span class="s2">; balance NT$ </span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">exposure</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e3</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2">k; </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">r</span><span class="o">.</span><span class="n">pd</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">% chance of missing"</span>
@@ -179,27 +363,22 @@ calls cost NT$ 0.05 million for 500; the smallest account on the list is expecte
     3   361 0.74    507726 377177.30 4 months late; balance NT$ 508k; 74% chance of missing
     4 10769 0.66    564757 371370.19 2 months late; balance NT$ 565k; 66% chance of missing
 repayment status among the 500: {-1: 1, 0: 34, 1: 47, 2: 374, 3: 17, 4: 11, 5: 4, 6: 2, 7: 4, 8: 6}</pre></div>
+<p>The first four rows are a preview. Check that the first row has rank one and the largest expected unpaid amount. The status counts show that most selected accounts were two months late. To export your full list from the notebook, use <code>call_list.to_csv(&quot;call_list.csv&quot;, index=False)</code>. The explicit rank column already provides the ordering.</p>
 <details><summary>Memo to the client (in Spanish)</summary><div class='fold'>
-<p><strong>Qué hacer el lunes.</strong> Llama a las 500 cuentas de la lista adjunta, en ese orden, en lugar de las 500 con mayor probabilidad. La lista multiplica la probabilidad de que cada cliente no pague por lo que debe en el último estado de cuenta. Empieza por el número 1.</p>
-<p><strong>Por qué.</strong> Con los datos de este mes, los 500 más probables deben en promedio 39 mil NT$; los 500 de la lista nueva, 244 mil. De estos últimos, 313 sí dejaron de pagar: 72.3 millones de NT$ sin pagar, contra 15.1 millones de la lista anterior (401 incumplimientos). Al azar serían 5.9 millones; llamando a los saldos más grandes, 49.3.</p>
-<p><strong>Cuánto dinero.</strong> El archivo dice lo que quedó sin pagar, no lo que recupera una llamada. Si recupera 20% (un supuesto), la lista nueva trae unos 14.4 millones de NT$ y la anterior unos 3.0, ya con 100 NT$ por llamada; con 10%, 7.2 millones; con 30%, 21.6. Dile a tu director que el 20% es una suposición, y mídelo dejando 100 cuentas sin llamar.</p>
-<p><strong>Lo que no sabemos.</strong> Probamos con una sola foto de la cartera (seis meses de historial, de abril a septiembre de 2005, y lo que pasó el mes siguiente), sin fechas por cliente. No sabemos cómo se comporta en otros meses ni si una llamada cambia quién paga. No usamos sexo, edad ni estado civil (AUC 0.784 con ellos, 0.783 sin ellos).</p>
+<p><strong>El lunes.</strong> Usa la lista ordenada por saldo en riesgo para un piloto. Empieza por las cuentas con mayor saldo multiplicado por probabilidad de no pagar. Reserva al azar un grupo comparable sin llamada y mide cuánto se cobra en ambos grupos durante el mismo plazo.</p>
+<p><strong>Qué encontramos.</strong> En la prueba histórica, la nueva lista concentró saldos por 72.3 millones de NT$ en cuentas que omitieron el pago. La lista por probabilidad concentró 15.1 millones. Estas cifras usan el saldo completo del estado de cuenta como aproximación.</p>
+<p><strong>Cuánto podría aportar.</strong> Si la llamada genera cobros adicionales equivalentes al 20% de ese saldo, la nueva lista daría unos 14.4 millones de NT$ netos y la anterior 3.0 millones. El cálculo descuenta 100 NT$ por llamada. Con supuestos de 10% a 30%, el rango para la nueva lista es de 7.2 a 21.6 millones.</p>
+<p><strong>Límites.</strong> La prueba usa una sola cartera histórica y el pago del mes siguiente. Faltan fechas por cuenta y resultados de llamadas. Excluimos sexo, educación, estado civil y edad de la lista.</p>
 </div></details>
 <details><summary>English version</summary><div class='fold'>
-<p><strong>What to do on Monday.</strong> Call the 500 accounts on the attached list, in that order, instead of the 500 with the highest probability. The list multiplies how likely each client is to miss the payment by what they owe at the last statement. Start at rank 1.</p>
-<p><strong>Why.</strong> In this month's data, the 500 most likely clients owe an average of 39 thousand NT$; the 500 on the new list, 244 thousand. Of the latter, 313 did miss the payment: 72.3 million NT$ unpaid, against 15.1 million for the old list (401 missed payments). At random it would be 5.9 million; calling the biggest balances, 49.3.</p>
-<p><strong>How much money.</strong> The file shows what was left unpaid, not what a call recovers. If a call recovers 20% (an assumption), the new list brings about 14.4 million NT$ and the old one about 3.0, after 100 NT$ per call; at 10%, 7.2 million; at 30%, 21.6. Tell your director the 20% is a guess, and measure it by leaving 100 accounts uncalled.</p>
-<p><strong>What we do not know.</strong> We tested on a single snapshot of the portfolio (six months of history, April to September 2005, and what happened the next month), with no dates per client. We do not know how it behaves in other months or whether a call changes who pays. We did not use sex, age or marital status (AUC 0.784 with them, 0.783 without).</p>
+<p><strong>Monday.</strong> Use the balance-at-risk order for a pilot. Start with accounts that rank highest by balance times chance of missing the payment. Randomly hold back a comparable no-call group and measure cash collected in both groups over the same time window.</p>
+<p><strong>What the replay found.</strong> The new list identified NT$72.3 million in statement balances on accounts that missed a payment. The probability list identified NT$15.1 million. These figures use full statement balances as a proxy for the money at stake.</p>
+<p><strong>Possible proceeds.</strong> At an assumed extra recovery share of 20%, the new list would net about NT$14.4 million against NT$3.0 million for the old list. Both deduct NT$100 per call. At assumed shares of 10% to 30%, the new list ranges from NT$7.2 to 21.6 million.</p>
+<p><strong>Limits.</strong> The replay uses a single historical snapshot and the following month's outcome. The file lacks account dates and call results. The list excludes sex, education, marital status and age.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These figures are assumptions to adapt, not market facts. For a consumer lender, 14 to 18 hours is about USD 900 to 1,500 (an assumption: hours x your rate), fixed, including the list for one month and the memo. A monthly refresh could be a small fixed fee, or a script their team runs. Offer to design the group that is not called; it is the only way to learn what calls bring in.</p>
-<p>Say no to:</p>
-<ul>
-<li><strong>A single number for the money.</strong> Give the range and write the recovery share down as an assumption, with who must confirm it.</li>
-<li><strong>Using sex, age or marital status</strong> to order the calls, even if the model improves a little.</li>
-<li><strong>&quot;Deep learning&quot;.</strong> The ranking rule changed the answer several times over. The model changed it by a few percent.</li>
-<li><strong>A promise that next month will look like this month.</strong> One file without dates cannot say that.</li>
-</ul>
+<p>A fixed quote of USD 900 to 1,500 for 14 to 18 hours is an assumption based on hours and rate. Include one month's list and memo. Price a monthly refresh or a script for the team separately, and scope the call experiment with the lender.</p>
+<p>Keep the quote tied to the evidence. Offer a range under stated recovery assumptions, omit sensitive demographic inputs and ask for a later portfolio snapshot before projecting next month's performance. A deeper model needs evidence of improved list value to justify additional work.</p>
 <div class='ends'><a href='B03-who-gets-the-email.html'>Previous: Who gets the e-mail?</a><a href='B05-bikes-next-week.html'>Next: How many bikes next week?</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

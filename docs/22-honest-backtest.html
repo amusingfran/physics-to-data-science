@@ -5,8 +5,44 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--quant)'><p class='facts'>Week 24, about 16 hours</p><h1>An honest backtest</h1><p>Test a trading rule without fooling yourself: one day of delay, costs, a standard error on the Sharpe ratio, the expected best of many tries, and a null distribution for &quot;just luck&quot;.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/22-honest-backtest.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/22-honest-backtest.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='22-honest-backtest'> Done</label></div></div><div class='wrap' style='--p:var(--quant)'><main><h2 id='the-problem'>The problem</h2>
-<p>A friend shows you a backtest: a simple rule that holds the US stock market when it is above its moving average and sits in cash otherwise, with a Sharpe ratio of 1.3. They found it after trying a couple of hundred variants, and asks whether to trust it. The decision is yours to make about the evidence: is the number measuring the rule or the way it was measured, and what survives delay, costs and the number of tries? This chapter is about method and honest verdicts. It is education, not investment advice, and it never says what to trade.</p>
+<p>A colleague says a rule earned a Sharpe ratio of 1.3 in a backtest, a replay of past decisions. The rule holds the US stock market when its value is above its recent average and holds cash otherwise. Your colleague picked it after trying hundreds of variants. Would you sign off on the evidence?</p>
+<p>By the end you can</p>
+<ul>
+<li>trace which return a closing signal can earn and charge each change of position,</li>
+<li>estimate uncertainty in a Sharpe ratio, which measures average return above cash per unit of return volatility,</li>
+<li>compare a winning rule with what a search could find by chance under a stated model,</li>
+<li>test a selection process on later data and explain what evidence survives.</li>
+</ul>
+<p>Use <a href="19-returns.html">compounding and the cash benchmark</a>, <a href="21-factors.html">turnover and walk-forward evaluation</a>, and <a href="04-goodness-of-fit-1.html">null distributions</a>. The decision here is about evidence for a historical claim.</p>
 <h2 id='the-data'>The data</h2>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Table</th>
+<th>One row</th>
+<th>What you use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ff_factors</code>, Kenneth French Data Library</td>
+<td>One US trading day</td>
+<td><code>mkt_rf</code> is the market's excess return, its return above cash. The cash proxy <code>rf</code> is the risk-free rate for that day. Add them to recover the market's total return.</td>
+</tr>
+<tr>
+<td><code>ff_industries</code>, Kenneth French Data Library</td>
+<td>One US trading day</td>
+<td>Each of ten columns gives the return of an industry portfolio weighted by the market value of its companies. Average across those columns for a comparison portfolio with equal weights across industries each day.</td>
+</tr>
+<tr>
+<td><code>btc_hourly</code>, Binance public archive</td>
+<td>One hourly BTC/USDT price bar, timestamped at the start of the hour in UTC</td>
+<td>Use <code>close</code>, the price at the end of the hour. Missing hours require a choice before taking daily closes.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Returns are decimals in the stock tables. The source loader converts the French library's missing-value codes to <code>NaN</code>, Python's missing numeric value. In the setup cell, first trace <code>merge(..., on=&quot;date&quot;)</code>, which keeps dates present in both stock tables. Then follow <code>mean(axis=1)</code> across the industry columns of each row.</p>
+<p>For Bitcoin, <code>reindex(full)</code> places the recorded prices on a complete hourly grid. <code>ffill()</code> carries the last known price into a gap. <code>resample(&quot;D&quot;).last()</code> groups by UTC day and takes the last available value on that grid. Read the date range and the missing-data counts before comparing performance.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -28,10 +64,81 @@
 </code></pre><pre class='out'>15940 days 1963-07-01 to 2026-10-30 | NaN in the columns used: 0
 bitcoin: 52577 hourly rows, 31 missing hours filled with the last price -&gt; 2192 daily closes
 annual excess return and Sharpe of the market, whole sample: 7.3%, 0.45</pre></div>
+<p>The stock sample contains 15,940 trading days, from July 1963 through October 2026. The columns used have no missing values after the join and date filter.</p>
+<p>Bitcoin starts with 52,577 recorded hours. The code fills 31 gaps, then constructs 2,192 daily closes. A filled price is a carry-forward assumption. Trades during those hours could have occurred at other prices.</p>
 <h2 id='the-same-rule-with-and-without-one-line-of-code'>The same rule, with and without one line of code</h2>
-<p>A rule computed from the close of day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> can be traded only after that close. If the backtest multiplies the signal of day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> by the return of day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, the rule earns the move that produced its own signal. The code looks innocent. In the physics lab it is the equivalent of letting the detector trigger on a signal that is recorded after the event.</p>
-<p>The table compares the same 200-day rule, a long position when the market index is above its 200-day average and cash at the risk-free rate otherwise, computed three ways, with buy and hold and an equal-weight mix of the ten industries (rebalanced daily, with no cost charged to it, which flatters it). Sharpe ratios are of daily excess returns, annualised, with block-bootstrap standard errors (21-day blocks). Costs are 5 basis points per unit of position change, an assumption.</p>
-<p>The same-day version earns a Sharpe of 1.33 and 14.1% a year in excess of cash. Delay it by one day and it is 0.61 and 6.5%, and with costs 0.58 and 6.2%, against 0.45 and 7.3% for buy and hold (standard errors 0.12 to 0.14 on every Sharpe ratio). The rule trades 5.6 times a year and is invested 74% of the time. The bug alone made 7.6 percentage points a year. Note also that the honest rule earns about a point less than holding (6.2% against 7.3%); its higher Sharpe ratio comes from a smaller risk, not a bigger return.</p>
+<h3>Which day's move can you earn?</h3>
+<p>A <strong>moving average</strong> is the mean of the latest prices in a window. Here you average the level of a total-return index, the value of reinvesting in the market starting from one unit. For three illustrative closes of 100, 102 and 104, the last three-close average is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>100</mn><mo>&#x0002B;</mo><mn>102</mn><mo>&#x0002B;</mo><mn>104</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>3</mn><mo>&#x0003D;</mo><mn>102</mn></mrow></math></span>. The close of 104 is above it, so the rule signals to hold the market.</p>
+<p>The <strong>signal</strong> is the decision computed at the close. The <strong>position</strong> is the exposure held over a return interval, here one for the market and zero for cash. In this model a signal at close <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> sets the position for the next close-to-close return. Applying it to the return ending at close <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> creates <strong>look-ahead</strong>, because the calculation uses information from the end of the interval to decide exposure for that same interval. The one-day alignment assumes you can act at the boundary between the two return intervals. Real fills can differ.</p>
+<p>Trace the five signals from exercise 22.1. The signal to leave at the third close takes effect over day four. Assume zero position before day one and a cost of 0.10% each time the position changes.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Day</th>
+<th style="text-align:right">Asset return</th>
+<th style="text-align:right">Signal at close</th>
+<th style="text-align:right">Position with one-day delay</th>
+<th style="text-align:right">Cost</th>
+<th style="text-align:right">Net return</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>2</td>
+<td style="text-align:right">−2%</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.10%</td>
+<td style="text-align:right">−2.10%</td>
+</tr>
+<tr>
+<td>3</td>
+<td style="text-align:right">3%</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">3%</td>
+</tr>
+<tr>
+<td>4</td>
+<td style="text-align:right">1%</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0.10%</td>
+<td style="text-align:right">−0.10%</td>
+</tr>
+<tr>
+<td>5</td>
+<td style="text-align:right">−1%</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.10%</td>
+<td style="text-align:right">−1.10%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mi>t</mi></msub></mrow></math></span> be the asset return above cash on day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mi>t</mi></msub></mrow></math></span> the signal at that close, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>w</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>s</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub></mrow></math></span> the position, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> the cost per unit of position change. The rule's net excess return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>y</mi><mi>t</mi></msub></mrow></math></span> is</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>y</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>w</mi><mi>t</mi></msub><msub><mi>x</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>c</mi><mo stretchy="false">&#x0007C;</mo><msub><mi>w</mi><mi>t</mi></msub><mo>&#x02212;</mo><msub><mi>w</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo stretchy="false">&#x0007C;</mo><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>The absolute change <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><msub><mi>w</mi><mi>t</mi></msub><mo>&#x02212;</mo><msub><mi>w</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo stretchy="false">&#x0007C;</mo></mrow></math></span> is the rule's <strong>turnover</strong>, the amount traded. On day four in the example, that change is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><mn>0</mn><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x0007C;</mo><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span>. You pay for leaving even though your market exposure that day is zero. One <strong>basis point</strong> (bp) is 0.01 percentage points, so the stock test's 5 bp is a cost fraction of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.0005</mn></mrow></math></span>.</p>
+<p><strong>Quick check.</strong> In the table, which positive return disappears if you use the same-day signal with zero costs?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Day three's 3% return disappears. The signal to leave was computed only after that return was recorded.</p>
+</div></details>
+<h3>What survives delay and costs?</h3>
+<p>Compare three versions of the 200-day rule. Read the next cell in passes. First, <code>np.cumprod(1 + r)</code> multiplies successive daily growth factors to get index levels. The moving average function <code>sma</code> inserts a zero before computing cumulative sums, then subtracts the sum just before a window from the sum at its end. The rule stays in cash until an average is available.</p>
+<p>Next, follow <code>backtest</code>. <code>np.r_</code> joins the initial cash positions and the lagged signals. <code>np.diff(..., prepend=0.0)</code> subtracts each previous position from the current one and measures the first move from cash. The function returns both the net excess returns and the positions so you can check alignment separately from costs.</p>
+<p>Recall the <a href="21-factors.html">Sharpe ratio</a>. The code estimates it as <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mi>P</mi></mrow></msqrt><mover><mi>x</mi><mo stretchy="true">&#x000AF;</mo></mover><mo>&#x0002F;</mo><mi>s</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover><mi>x</mi><mo stretchy="true">&#x000AF;</mo></mover></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> are the mean and sample standard deviation of daily excess returns, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo>&#x0003D;</mo><mn>252</mn></mrow></math></span> is the stock trading-day convention for one year. <code>ddof=1</code> divides the sum of squared deviations by the observation count minus one when computing the sample variance. Annual excess return in the table is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mover><mi>x</mi><mo stretchy="true">&#x000AF;</mo></mover></mrow></math></span>, converted to percent. This is a scaled mean. The growth chart compounds each day's total return.</p>
+<p>A <strong>standard error</strong> (SE) measures how much an estimate would vary across repetitions. In the <a href="19-returns.html">block bootstrap</a>, you assemble each repeat by drawing consecutive stretches of days with replacement to retain some local dependence. Here <code>block_idx</code> constructs 1,000 index paths from 21-day stretches, wrapping at the end and trimming each path to the sample length. <code>x[i]</code> gathers the returns for each path and <code>sharpe</code> reduces the last axis, days, to one estimate per path. Their spread gives the SE.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">idx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">r</span><span class="p">)</span>                                          <span class="c1"># market total-return index</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">sma</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">n</span><span class="p">):</span>
     <span class="n">cs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">));</span> <span class="n">out</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">);</span> <span class="n">out</span><span class="p">[</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:]</span> <span class="o">=</span> <span class="p">(</span><span class="n">cs</span><span class="p">[</span><span class="n">n</span><span class="p">:]</span> <span class="o">-</span> <span class="n">cs</span><span class="p">[:</span><span class="o">-</span><span class="n">n</span><span class="p">])</span> <span class="o">/</span> <span class="n">n</span>
@@ -66,6 +173,51 @@ annual excess return and Sharpe of the market, whole sample: 7.3%, 0.45</pre></d
       rule, one day later, no costs                6.49    0.61 0.14
 rule, one day later, 5 bp per trade                6.21    0.58 0.14
 position changes: 357 in 63 years = 5.6 a year; time invested 74%</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Version</th>
+<th style="text-align:right">Excess return (%/yr)</th>
+<th style="text-align:right">Sharpe</th>
+<th style="text-align:right">SE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Buy and hold the market</td>
+<td style="text-align:right">7.28</td>
+<td style="text-align:right">0.45</td>
+<td style="text-align:right">0.13</td>
+</tr>
+<tr>
+<td>Equal weight across industries</td>
+<td style="text-align:right">7.62</td>
+<td style="text-align:right">0.50</td>
+<td style="text-align:right">0.13</td>
+</tr>
+<tr>
+<td>Same-day signal</td>
+<td style="text-align:right">14.06</td>
+<td style="text-align:right">1.33</td>
+<td style="text-align:right">0.12</td>
+</tr>
+<tr>
+<td>One-day delay, before costs</td>
+<td style="text-align:right">6.49</td>
+<td style="text-align:right">0.61</td>
+<td style="text-align:right">0.14</td>
+</tr>
+<tr>
+<td>One-day delay, with costs</td>
+<td style="text-align:right">6.21</td>
+<td style="text-align:right">0.58</td>
+<td style="text-align:right">0.14</td>
+</tr>
+</tbody>
+</table></div>
+<p>Compare the same-day and delayed rows before costs. The gap is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>14.06</mn><mo>&#x02212;</mo><mn>6.49</mn><mo>&#x0003D;</mo><mn>7.57</mn></mrow></math></span> percentage points a year from alignment alone. Then compare the two delayed rows to isolate the assumed cost.</p>
+<p>The delayed rule changes position 357 times, or 5.6 times per year. It holds the market on 74% of trading days. The delayed rule with costs has less excess return than buy and hold and a higher Sharpe because its daily returns vary less. The equal-weight portfolio incurs no rebalancing charge in this comparison, which favors it.</p>
+<p>Run the plotting cell to see what the timing error does to compounded wealth. The code adds the cash return back before compounding. Follow the gap between the same-day and delayed paths on the log scale, where equal vertical steps represent equal growth factors.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">c</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">([</span><span class="s2">"rule, signal earns the same day"</span><span class="p">,</span> <span class="s2">"rule, one day later, 5 bp per trade"</span><span class="p">,</span> <span class="s2">"buy and hold (market)"</span><span class="p">,</span> <span class="s2">"equal weight, ten industries"</span><span class="p">],</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">]):</span>
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">d</span><span class="o">.</span><span class="n">date</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">cases</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">rf</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">c</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="n">k</span><span class="p">)</span>
@@ -73,9 +225,9 @@ position changes: 357 in 63 years = 5.6 a year; time invested 74%</pre></div>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/22-honest-backtest-5-0.png' alt='Chart produced by the code above'></figure></div>
 <h2 id='two-hundred-strategies'>Two hundred strategies</h2>
-<p>Now the second way to fool yourself. If you try <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> strategies that all have zero true Sharpe ratio and keep the best, the best is positive. How positive depends on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> and on how noisy a Sharpe ratio is. With ten years of daily data one Sharpe estimate has a standard deviation of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>10</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>0.32</mn></mrow></math></span>. Simulating 200 pure-noise strategies of ten years each, the best has a median Sharpe of 0.85, and a 95th percentile of 1.08. The formula for the expected maximum of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> standard normals, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mspace width="0.167em" /><mo stretchy="false">[</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003B3;</mi><mo stretchy="false">&#x00029;</mo><msup><mi>&#x003A6;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>N</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>&#x003B3;</mi><mspace width="0.167em" /><msup><mi>&#x003A6;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>N</mi><mi>e</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo><mo stretchy="false">]</mo></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B3;</mi></mrow></math></span> Euler's constant, gives 0.87; the cruder <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><msqrt><mrow><mn>2</mn><mi>ln</mi><mi>N</mi></mrow></msqrt></mrow></math></span> gives 1.03. A backtest with a Sharpe of 1 after 200 tries is what noise produces.</p>
-<p>Our family is 200 moving-average lengths from 5 to 403 days, over 63 years, with a one-day delay and 5 basis points. Their Sharpe ratios run from 0.47 to 0.70; the best is a 7-day average, 0.70, against 0.45 for buy and hold. These 200 strategies are far from independent (median correlation between columns 0.85, spread of Sharpe ratios only 0.04), so &quot;200 trials&quot; overstates the effective number, but how much is hard to say, and the safe move is to test the whole family.</p>
-<p>The deflated Sharpe ratio asks: given <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> trials, what is the probability that the best one's true Sharpe ratio is above what the best of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> zero-Sharpe strategies would show? With 63 years of data a single estimate has a standard deviation of only <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>63</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>0.13</mn></mrow></math></span> per year, so the luck threshold is small: 0.20 for 10 trials and 0.35 for 200 trials. The probability is 1.000 for one and ten trials and 0.997 for 200. By this measure the number of tries does not explain a Sharpe of 0.70. Long samples help.</p>
+<h3>How much can a search find in noise?</h3>
+<p>Imagine three rules with estimated Sharpe ratios of −0.3, 0 and 0.3 in one run. Selecting the largest reports 0.3. Even if the estimates are centered on zero over repeated runs, selecting the winner systematically favors unusually good observations. This is <strong>selection bias</strong>.</p>
+<p>Now simulate independent strategies with zero average return and the same amount of data per strategy. The array <code>z</code> has a repeat axis, a strategy axis and a day axis, in that order. <code>mean(-1)</code> and <code>std(-1)</code> summarize days, leaving one estimate per repeat and strategy. <code>max(1)</code> picks a fresh winner in each repeat. Compare the variation of one estimate with the distribution of those winners.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
 <span class="n">Nt</span> <span class="o">=</span> <span class="mi">200</span><span class="p">;</span> <span class="n">years</span> <span class="o">=</span> <span class="mi">10</span><span class="p">;</span> <span class="n">n</span> <span class="o">=</span> <span class="mi">252</span> <span class="o">*</span> <span class="n">years</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">best_of_noise</span><span class="p">(</span><span class="n">N</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">1000</span><span class="p">):</span>
@@ -92,6 +244,50 @@ position changes: 357 in 63 years = 5.6 a year; time invested 74%</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"formula: </span><span class="si">{</span><span class="n">expected_max_sharpe</span><span class="p">(</span><span class="n">Nt</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">years</span><span class="p">))</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; sqrt(2 ln N) x sd = </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">2</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">Nt</span><span class="p">))</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">years</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>200 strategies of pure noise, 10 years each: single-strategy Sharpe sd 0.32; best of 200: median 0.85, 95th percentile 1.08
 formula: 0.87; sqrt(2 ln N) x sd = 1.03</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Quantity for the independent-noise example</th>
+<th style="text-align:right">Annualised Sharpe scale</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Standard deviation of one estimate</td>
+<td style="text-align:right">0.32</td>
+</tr>
+<tr>
+<td>Median winning estimate</td>
+<td style="text-align:right">0.85</td>
+</tr>
+<tr>
+<td>95th percentile of the winning estimate</td>
+<td style="text-align:right">1.08</td>
+</tr>
+<tr>
+<td>Approximation to the mean winning estimate</td>
+<td style="text-align:right">0.87</td>
+</tr>
+<tr>
+<td>Rough large-search approximation to the mean</td>
+<td style="text-align:right">1.03</td>
+</tr>
+</tbody>
+</table></div>
+<p>These runs search 200 independent strategies with ten years of daily data each. A winner near a Sharpe of one fits within the range of this noise experiment. The median is the midpoint across repeat winners. The expected maximum averages their values and answers a different question.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>For independent daily returns with zero true Sharpe, the large-sample annualised standard error is approximately <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mo>&#x0003D;</mo><msqrt><mrow><mi>P</mi><mo>&#x0002F;</mo><mi>n</mi></mrow></msqrt><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mi>Y</mi></mrow></msqrt></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> is the number of observations, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math></span> the periods per year, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Y</mi><mo>&#x0003D;</mo><mi>n</mi><mo>&#x0002F;</mo><mi>P</mi></mrow></math></span> the sample length in years. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>10</mn></mrow></msqrt></mrow></math></span> rounds to 0.32.</p>
+<p>For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi><mo>&#x0003E;</mo><mn>1</mn></mrow></math></span> independent, approximately normal Sharpe estimates centered at zero, the expected maximum is approximately</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>&#x003C3;</mi><mo stretchy="false">[</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003B3;</mi><mo stretchy="false">&#x00029;</mo><msup><mi>&#x003A6;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>N</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>&#x003B3;</mi><msup><mi>&#x003A6;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>N</mi><mi>e</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo><mo stretchy="false">]</mo><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003A6;</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></msup></mrow></math></span> is the standard normal quantile function. In Python, <code>stats.norm.ppf(q)</code> returns the value with fraction <code>q</code> of the standard normal distribution below it. The approximation blends two upper quantiles using the Euler–Mascheroni constant <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B3;</mi></mrow></math></span>. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi></mrow></math></span> is the base of natural logarithms. A rougher large-<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> approximation is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><msqrt><mrow><mn>2</mn><mi>ln</mi><mi>N</mi></mrow></msqrt></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>ln</mi></mrow></math></span> denotes the natural logarithm. For one trial the expected maximum is its mean, zero.</p>
+<p>Exercise 22.3 uses the large-sample standard error for independent, identically distributed Gaussian returns. Set <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi><mo>&#x0003D;</mo><mover><mi>x</mi><mo stretchy="true">&#x000AF;</mo></mover><mo>&#x0002F;</mo><mi>s</mi></mrow></math></span> on the original time scale, then compute <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msup><mi>a</mi><mn>2</mn></msup><mo>&#x0002F;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>n</mi></mrow></msqrt><msqrt><mrow><mi>P</mi></mrow></msqrt></mrow></math></span> for the annualised SE. With illustrative returns of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>1</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>3</mn><mi>&#x00025;</mi></mrow></math></span>, the mean is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mi>&#x00025;</mi></mrow></math></span> and the sample standard deviation is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mo stretchy="false">&#x00028;</mo><msup><mn>2</mn><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mn>0</mn><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mn>2</mn><mn>2</mn></msup><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>2</mn><mi>&#x00025;</mi></mrow></math></span>. Thus <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span> and the formula at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msup><mn>0.5</mn><mn>2</mn></msup><mo>&#x0002F;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>3</mn></mrow></msqrt><mo>&#x02248;</mo><mn>0.61</mn></mrow></math></span>. The tiny example shows the arithmetic. It is too short to rely on the approximation.</p>
+<p>Andrew Lo discusses Sharpe uncertainty and serial dependence in &quot;The statistics of Sharpe ratios&quot;, <em>Financial Analysts Journal</em> 58 (2002).</p>
+</div></details>
+<h3>How alike are the actual rules?</h3>
+<p>Now search the stock data using 200 lengths from 5 to 403 trading days. Read the arrays from top to bottom. <code>column_stack</code> makes each candidate signal one column and each date one row. <code>SIG[:-1]</code> drops the last row so that adding an initial cash row places every decision one day later in <code>POS</code>. The column <code>mrf[:, None]</code> has one return per date, which NumPy applies across all positions that day. Subtract <code>CS</code>, the costs, to get <code>EX</code>.</p>
+<p><code>EX.T</code> puts days last for <code>sharpe</code>, and <code>argmax()</code> returns the column number of the best estimate. Read the overall range and correlation now. Save the cost and era lines for the next section.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">lens</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span> <span class="mi">405</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>                                     <span class="c1"># 200 moving-average lengths: the strategy family</span>
 <span class="n">SIG</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">nan_to_num</span><span class="p">((</span><span class="n">idx</span> <span class="o">&gt;</span> <span class="n">sma</span><span class="p">(</span><span class="n">idx</span><span class="p">,</span> <span class="n">L</span><span class="p">))</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">))</span> <span class="k">for</span> <span class="n">L</span> <span class="ow">in</span> <span class="n">lens</span><span class="p">])</span>
 <span class="n">POS</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">200</span><span class="p">)),</span> <span class="n">SIG</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]])</span>                   <span class="c1"># one day of delay</span>
@@ -111,8 +307,17 @@ trades per year for the best: 47.0
 best rule, Sharpe by cost per unit of position change (bp): {0: 0.93, 5: 0.7, 10: 0.48, 25: -0.2, 50: -1.3}
 best rule vs buy and hold by era (5 bp): {&#x27;1963-1979&#x27;: (1.92, 0.18), &#x27;1980-1999&#x27;: (1.2, 0.73), &#x27;2000-2012&#x27;: (-0.35, 0.11), &#x27;2013-2026&#x27;: (0.33, 0.78)}
 spread of the 200 Sharpe ratios: 0.04; neighbouring lengths are almost the same strategy (median correlation between columns 0.85)</pre></div>
+<p>The individual Sharpes range from 0.47 to 0.70. The winner is the 7-day average. Buy and hold scores 0.45 over the same period.</p>
+<p>The median correlation between strategy returns is 0.85. Correlation measures how closely two series move together. The spread of their Sharpe estimates is 0.04. Counting related lengths as independent trials overstates the number of distinct chances to get lucky within this family.</p>
+<p><strong>Quick check.</strong> If you add an exact copy of a rule to the search, what happens to the winning Sharpe in any repeat?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It stays the same. Both copies always earn the same returns, so the extra column gives the search no new chance to find a larger score.</p>
+</div></details>
+<h3>How high is the benchmark for the winner?</h3>
+<p>The <strong>deflated Sharpe ratio</strong> is an approximate score comparing a selected Sharpe estimate with a benchmark adjusted for multiple trials. Here that benchmark is the expected winner from independent zero-Sharpe trials. Over about 63 years the independent zero-Sharpe standard error on the annualised scale is about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>63</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>0.13</mn></mrow></math></span>. The threshold from the search rises with more trials and falls as individual estimates become more precise.</p>
+<p>In the code, <code>args</code> is a dictionary of named function inputs. <code>**args</code> passes those inputs by name. The calculation uses daily Sharpe units internally and converts the printed threshold to the annual scale. Watch how the score changes as you vary the trial count.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">deflated_sharpe</span><span class="p">(</span><span class="n">sr</span><span class="p">,</span> <span class="n">n_trials</span><span class="p">,</span> <span class="n">sr_sd</span><span class="p">,</span> <span class="n">n_obs</span><span class="p">,</span> <span class="n">skew</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">kurt</span><span class="o">=</span><span class="mf">3.0</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""Probability that the true Sharpe exceeds what the best of n_trials zero-Sharpe strategies would show.</span>
+<span class="w">    </span><span class="sd">"""Approximate score against a benchmark for the best of n_trials zero-Sharpe strategies.</span>
 <span class="sd">    sr, sr_sd are per-period (not annualised); kurt is the ordinary kurtosis (3 for a normal)."""</span>
     <span class="n">sr0</span> <span class="o">=</span> <span class="n">expected_max_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="p">,</span> <span class="n">sr_sd</span><span class="p">)</span>
     <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">cdf</span><span class="p">((</span><span class="n">sr</span> <span class="o">-</span> <span class="n">sr0</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">n_obs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">skew</span> <span class="o">*</span> <span class="n">sr</span> <span class="o">+</span> <span class="p">(</span><span class="n">kurt</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">sr</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)))</span>
@@ -120,14 +325,50 @@ spread of the 200 Sharpe ratios: 0.04; neighbouring lengths are almost the same 
 <span class="n">args</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">sr</span><span class="o">=</span><span class="n">x</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">n_obs</span><span class="o">=</span><span class="n">T</span><span class="p">,</span> <span class="n">skew</span><span class="o">=</span><span class="n">stats</span><span class="o">.</span><span class="n">skew</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">kurt</span><span class="o">=</span><span class="n">stats</span><span class="o">.</span><span class="n">kurtosis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">fisher</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
 <span class="n">sd_indep</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">T</span><span class="p">)</span>                                        <span class="c1"># sd of one per-day Sharpe estimate when the true value is zero</span>
 <span class="k">for</span> <span class="n">nt</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">200</span><span class="p">]:</span>
-    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"trials counted = </span><span class="si">{</span><span class="n">nt</span><span class="si">:</span><span class="s2">3d</span><span class="si">}</span><span class="s2">: luck threshold </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">expected_max_sharpe</span><span class="p">(</span><span class="n">nt</span><span class="p">,</span><span class="w"> </span><span class="n">sd_indep</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> (annualised), probability the true Sharpe is above it = </span><span class="si">{</span><span class="n">deflated_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="o">=</span><span class="n">nt</span><span class="p">,</span><span class="w"> </span><span class="n">sr_sd</span><span class="o">=</span><span class="n">sd_indep</span><span class="p">,</span><span class="w"> </span><span class="o">**</span><span class="n">args</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</code></pre><pre class='out'>trials counted =   1: luck threshold 0.00 (annualised), probability the true Sharpe is above it = 1.000
-trials counted =  10: luck threshold 0.20 (annualised), probability the true Sharpe is above it = 1.000
-trials counted = 200: luck threshold 0.35 (annualised), probability the true Sharpe is above it = 0.997</pre></div>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"trials counted = </span><span class="si">{</span><span class="n">nt</span><span class="si">:</span><span class="s2">3d</span><span class="si">}</span><span class="s2">: luck threshold </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">expected_max_sharpe</span><span class="p">(</span><span class="n">nt</span><span class="p">,</span><span class="w"> </span><span class="n">sd_indep</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> (annualised), deflated score = </span><span class="si">{</span><span class="n">deflated_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="o">=</span><span class="n">nt</span><span class="p">,</span><span class="w"> </span><span class="n">sr_sd</span><span class="o">=</span><span class="n">sd_indep</span><span class="p">,</span><span class="w"> </span><span class="o">**</span><span class="n">args</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</code></pre><pre class='out'>trials counted =   1: luck threshold 0.00 (annualised), deflated score = 1.000
+trials counted =  10: luck threshold 0.20 (annualised), deflated score = 1.000
+trials counted = 200: luck threshold 0.35 (annualised), deflated score = 0.997</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Trials counted</th>
+<th style="text-align:right">Annualised benchmark</th>
+<th style="text-align:right">Deflated Sharpe score</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.00</td>
+<td style="text-align:right">1.000</td>
+</tr>
+<tr>
+<td style="text-align:right">10</td>
+<td style="text-align:right">0.20</td>
+<td style="text-align:right">1.000</td>
+</tr>
+<tr>
+<td style="text-align:right">200</td>
+<td style="text-align:right">0.35</td>
+<td style="text-align:right">0.997</td>
+</tr>
+</tbody>
+</table></div>
+<p>Interpret it as approximate evidence against a Sharpe at or below the benchmark under the calculation's assumptions. A printed 1.000 reflects rounding. The calculation illustrates the effect of sample length, but its independent-trials benchmark and sampling assumptions give limited guidance for this related family on one market history.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The code passes the daily Sharpe estimate <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math></span>, benchmark <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>a</mi><mn>0</mn></msub></mrow></math></span>, and sample count <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> into the standard normal cumulative distribution function, <code>stats.norm.cdf</code>. Its argument is</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mo stretchy="false">&#x00028;</mo><mi>a</mi><mo>&#x02212;</mo><msub><mi>a</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo><msqrt><mrow><mi>n</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msqrt><mo>&#x0002F;</mo><msqrt><mrow><mn>1</mn><mo>&#x02212;</mo><msub><mi>g</mi><mn>1</mn></msub><mi>a</mi><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>g</mi><mn>2</mn></msub><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><msup><mi>a</mi><mn>2</mn></msup><mo>&#x0002F;</mo><mn>4</mn></mrow></msqrt><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>g</mi><mn>1</mn></msub></mrow></math></span> is skewness, a measure of asymmetry, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>g</mi><mn>2</mn></msub></mrow></math></span> is kurtosis, the fourth standardized moment with normal value three. The correction allows these moments of an individual return series to differ from the Gaussian values. Serial dependence between days and the dependence among candidate rules remain outside this calculation.</p>
+</div></details>
 <h2 id='is-it-just-luck-a-null-distribution'>Is it just luck? A null distribution</h2>
-<p>The deflated Sharpe ratio assumes the trials are independent and the returns normal. A null distribution that needs neither: keep every position series exactly as it is, so trading frequency and costs do not change, and slide the market's return series around the 63 years by a random number of days, at least one year. Timing skill is now destroyed, but the autocorrelation of positions, the fat tails and the equity premium (positions are long 74% of the time) are kept. Take the best of the 200 rules on each shifted version. If the observed best is within that distribution, it is what a search over this family gives for free.</p>
-<p>It is not. The shifted-return null has a median of 0.43 and a 95th percentile of 0.55; the observed best is 0.70, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.001</mn></mrow></math></span> (1500 shifts, so the smallest possible p is about 0.0007). Buy and hold on this scale is 0.45, right in the middle of the null. A significant p-value says the timing is not luck. It does not say the rule is a strategy. Two checks follow.</p>
-<p>How sensitive is it to costs? The best rule trades 47 times a year. Its Sharpe is 0.93 with no costs, 0.70 at 5 basis points, 0.48 at 10, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.20</mn></mrow></math></span> at 25 and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1.30</mn></mrow></math></span> at 50. It is below buy and hold from about 11 basis points. The 5 basis points are a guess for every era, and the effect lives in the 1960s to 1990s, when trading was plausibly dearer; I did not measure that. By era the rule's Sharpe (with 5 basis points) against buy and hold is 1.92 against 0.18 in 1963-1979, 1.20 against 0.73 in 1980-1999, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.35</mn></mrow></math></span> against 0.11 in 2000-2012 and 0.33 against 0.78 in 2013-2026.</p>
+<h3>What if you kept the trading schedule and changed the timing?</h3>
+<p>Use the idea from <a href="04-goodness-of-fit-1.html">Chapter 4</a>. A <strong>null distribution</strong> describes scores you would see if the model under test held and you repeated the analysis. Here the reference asks how well the whole search can do when the recorded positions meet market history at different alignments. A <strong>circular shift</strong> moves values by a fixed offset and wraps entries displaced at one end around to the other.</p>
+<p>For a hand example, take returns of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>1</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>3</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>0</mn><mi>&#x00025;</mi></mrow></math></span>. A left shift of one gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>3</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>0</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>2</mn><mi>&#x00025;</mi></mrow></math></span>. A position pattern of cash, market, cash, market earns <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>0</mn><mi>&#x00025;</mi></mrow></math></span> on its invested days in the original alignment and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mi>&#x00025;</mi><mo>&#x0002C;</mo><mn>2</mn><mi>&#x00025;</mi></mrow></math></span> in the shifted alignment. Its trades and fees have stayed fixed. Repeat the shift against every candidate position pattern together, then pick the best score on that alignment.</p>
+<p>The shifts preserve the return values, their sequence up to the wrap, and the dependence among candidate position patterns. They retain the positive average market return and allow a long position to benefit from it. The reference assumes substantially displaced alignments are suitable comparisons for timing. Returns and trading rules derived from those returns may behave differently in different eras, so the shift test is conditional on that choice of reference.</p>
+<p>Read the cell in three parts. First, the generator samples 1,500 shifts with at least 252 trading days of separation around the circle. Next, <code>best_under_shifts</code> uses the same displaced returns for all columns on each repeat. The statistic uses a net mean but approximates the variance with a gross second moment, the average squared return before fees. Finally, compare the observed maximum with the shifted maxima using the same score.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">23</span><span class="p">)</span>
 <span class="n">M</span> <span class="o">=</span> <span class="mi">1500</span>
 <span class="n">shifts</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">252</span><span class="p">,</span> <span class="n">T</span> <span class="o">-</span> <span class="mi">252</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="n">M</span><span class="p">)</span>
@@ -146,10 +387,43 @@ trials counted = 200: luck threshold 0.35 (annualised), probability the true Sha
 <span class="n">obs_stat</span> <span class="o">=</span> <span class="p">(</span><span class="k">lambda</span> <span class="n">m</span><span class="p">,</span> <span class="n">s2</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span><span class="p">)</span> <span class="o">*</span> <span class="n">m</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">s2</span> <span class="o">-</span> <span class="n">m</span> <span class="o">**</span> <span class="mi">2</span><span class="p">))((</span><span class="n">mrf</span> <span class="o">@</span> <span class="n">POS</span> <span class="o">-</span> <span class="n">cost_tot</span><span class="p">)</span> <span class="o">/</span> <span class="n">T</span><span class="p">,</span> <span class="p">((</span><span class="n">mrf</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">@</span> <span class="n">POS</span><span class="p">)</span> <span class="o">/</span> <span class="n">T</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
 <span class="n">null</span> <span class="o">=</span> <span class="n">best_under_shifts</span><span class="p">(</span><span class="n">mrf</span><span class="p">,</span> <span class="n">POS</span><span class="p">,</span> <span class="n">cost_tot</span><span class="p">)</span>
 <span class="n">p</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">null</span> <span class="o">&gt;=</span> <span class="n">obs_stat</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">null</span><span class="p">))</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"observed best-of-200 statistic </span><span class="si">{</span><span class="n">obs_stat</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; shifted-return null: median </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">null</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, 95th percentile </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; p = </span><span class="si">{</span><span class="n">p</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"observed best-of-200 statistic </span><span class="si">{</span><span class="n">obs_stat</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; shifted-return null: median </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">null</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, 95th percentile </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; reference tail fraction = </span><span class="si">{</span><span class="n">p</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"for reference, buy and hold has the same statistic of </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">mrf</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">((</span><span class="n">mrf</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">mrf</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</code></pre><pre class='out'>observed best-of-200 statistic 0.70; shifted-return null: median 0.43, 95th percentile 0.55; p = 0.001
+</code></pre><pre class='out'>observed best-of-200 statistic 0.70; shifted-return null: median 0.43, 95th percentile 0.55; reference tail fraction = 0.001
 for reference, buy and hold has the same statistic of 0.45</pre></div>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The matrix <code>Rm</code> has one row per shift in the current batch. <code>Rm @ P</code> sums the returns earned by each position column for each shift. Subtracting <code>costs_total</code> and dividing by the number of days gives the net daily mean <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span>.</p>
+<p>Since the positions are zero or one, <code>(Rm ** 2) @ P</code> sums squared gross returns for each rule. Dividing by the day count gives the gross second moment <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span>. The approximate variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x02212;</mo><msup><mi>m</mi><mn>2</mn></msup></mrow></math></span>. An exact variance of net returns would square returns after subtracting each day's fee. The code limits work to batches of 250 shifts to keep the matrices smaller and takes the maximum along the rule axis.</p>
+</div></details>
+<p>The <strong>reference tail fraction</strong> here measures the upper-tail frequency under the shift reference. If <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math></span> is the number of shifts and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi></mrow></math></span> counts shifted maxima at least as large as the observed maximum, the code uses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>b</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. For example, if the observed score is 6 and the shifted maxima are 2, 4, 6 and 9, the estimate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>4</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>3</mn><mo>&#x0002F;</mo><mn>5</mn></mrow></math></span>. Count ties. For the actual simulation the floor is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>1500</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>, about 0.0007.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Comparison on the shift statistic</th>
+<th style="text-align:right">Score</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Median best shifted rule</td>
+<td style="text-align:right">0.43</td>
+</tr>
+<tr>
+<td>95th percentile of best shifted rule</td>
+<td style="text-align:right">0.55</td>
+</tr>
+<tr>
+<td>Observed best rule</td>
+<td style="text-align:right">0.70</td>
+</tr>
+<tr>
+<td>Buy and hold</td>
+<td style="text-align:right">0.45</td>
+</tr>
+</tbody>
+</table></div>
+<p>The fraction rounds to 0.001. The observed alignment need not be exchangeable with these restricted shifts, so this is a descriptive comparison. On this history, the observed family winner is unusual relative to the chosen displaced alignments. The inference covers this family and this reference. It gives no estimate of future performance or of what another search would find.</p>
+<p>Plot the shifted maxima and locate the line for the observed winner. Buy and hold, which has no timing switch, lies near the middle of the reference distribution.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="n">null</span><span class="p">,</span> <span class="n">bins</span><span class="o">=</span><span class="mi">40</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">.7</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"best of 200 rules, returns slid by a random shift"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">axvline</span><span class="p">(</span><span class="n">obs_stat</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="sa">f</span><span class="s2">"observed best rule: </span><span class="si">{</span><span class="n">obs_stat</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
@@ -157,10 +431,80 @@ for reference, buy and hold has the same statistic of 0.45</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">xlabel</span><span class="o">=</span><span class="s2">"annualised Sharpe ratio of the best rule"</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">"shifts (of 1500)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"The best of 200 rules lies outside what shuffled timing delivers"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/22-honest-backtest-15-0.png' alt='Chart produced by the code above'></figure></div>
+<p><strong>Quick check.</strong> Why compare with the best shifted rule even if you already know the real winner?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The observed score benefited from searching every length. Each shifted repeat needs the same chance to pick a winner. Keeping only the original winner would answer a different question.</p>
+</div></details>
+<h3>How much depends on fees and the era?</h3>
+<p>Return to the cost and era lines from the moving-average search. The 7-day winner changes position 47 times per year. Vary the cost while keeping that rule fixed. The rates are assumptions applied equally across eras.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Cost per position change (bp)</th>
+<th style="text-align:right">Sharpe of the 7-day rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0.93</td>
+</tr>
+<tr>
+<td style="text-align:right">5</td>
+<td style="text-align:right">0.70</td>
+</tr>
+<tr>
+<td style="text-align:right">10</td>
+<td style="text-align:right">0.48</td>
+</tr>
+<tr>
+<td style="text-align:right">25</td>
+<td style="text-align:right">−0.20</td>
+</tr>
+<tr>
+<td style="text-align:right">50</td>
+<td style="text-align:right">−1.30</td>
+</tr>
+</tbody>
+</table></div>
+<p>Buy and hold scores 0.45. The rule is slightly above that at 10 bp. Straight-line interpolation between the 10 and 25 bp rows gives a crossing near <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>10</mn><mo>&#x0002B;</mo><mn>15</mn><mo stretchy="false">&#x00028;</mo><mn>0.48</mn><mo>&#x02212;</mo><mn>0.45</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>0.48</mn><mo>&#x0002B;</mo><mn>0.20</mn><mo stretchy="false">&#x00029;</mo><mo>&#x02248;</mo><mn>11</mn></mrow></math></span> bp. Treat that as a rough guide from rounded values. The code tested only the listed fees.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Era</th>
+<th style="text-align:right">Fixed 7-day rule at 5 bp</th>
+<th style="text-align:right">Buy and hold</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1963–1979</td>
+<td style="text-align:right">1.92</td>
+<td style="text-align:right">0.18</td>
+</tr>
+<tr>
+<td>1980–1999</td>
+<td style="text-align:right">1.20</td>
+<td style="text-align:right">0.73</td>
+</tr>
+<tr>
+<td>2000–2012</td>
+<td style="text-align:right">−0.35</td>
+<td style="text-align:right">0.11</td>
+</tr>
+<tr>
+<td>2013–2026</td>
+<td style="text-align:right">0.33</td>
+<td style="text-align:right">0.78</td>
+</tr>
+</tbody>
+</table></div>
+<p>The strongest results come before 2000. Earlier trading may have been dearer, but this test contains no measurements of historical execution costs. These era scores describe a rule chosen with the whole sample in view. The next test makes the choice anew using only earlier data.</p>
 <h2 id='walk-forward-and-the-verdict'>Walk-forward, and the verdict</h2>
-<p>A walk-forward test follows the process an analyst could actually have followed. Every year from 1973, choose the best of the 200 lengths by Sharpe ratio over the previous ten years and trade it for the next year only. Out of sample, after 5 basis points of cost: Sharpe 0.73 (SE 0.14), against 0.45 for buy and hold, a difference of +0.28 with a standard error of 0.10. Equal weight of the ten industries is 0.49, only 0.04 above buy and hold (SE 0.03). The median chosen length is 7 days, the range 5 to 353, and the choice changes in 42% of years.</p>
-<p>The by-era result is the important one. In 1973-1999 the walk-forward Sharpe is 1.14, against 0.51 for buy and hold and 0.53 for equal weight. In 2000-2012 it is 0.25 against 0.11 and 0.25. In 2013-2026 it is 0.60 against 0.78 and 0.74: below both. Most of the out-of-sample gain is in the first era.</p>
-<p>On bitcoin, daily data, the same family with lengths 5 to 204 days and 10 basis points per position change: the best length on 2020-2022 is 110 days with an in-sample Sharpe of 1.53. On 2023-2025 it earns 1.32 (SE 0.54), buy and hold 1.42 (SE 0.55). Only 12% of the lengths beat buy and hold out of sample, and the median Sharpe over all lengths is 1.21. The rule neither failed nor beat the market, and the standard error of 0.54 dwarfs the difference of 0.10.</p>
+<h3>What would you have selected at the time?</h3>
+<p>In <a href="21-factors.html">walk-forward evaluation</a>, you repeat selection on past observations and score on the following unseen period. Suppose candidates A and B have training Sharpes of 0.6 and 0.4 and later Sharpes of 0.1 and 0.7. Select A and record 0.1 for the later period. If you pick B because of the 0.7, you have used the evaluation period for selection.</p>
+<p>The stock test starts in 1973. For test year <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi></mrow></math></span>, <code>train</code> is a Boolean mask, an array of true or false values selecting rows from years <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi><mo>&#x02212;</mo><mn>10</mn></mrow></math></span> through <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>. A second mask, <code>test</code>, selects year <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi></mrow></math></span>. The code scores every column on <code>train</code>, keeps the winning column, then copies that column's <code>test</code> returns into <code>wf</code>. Returns measured on those later rows are <strong>out of sample</strong> for that year's choice. The choice of the family and the evaluation procedure can still reflect earlier research on the same history.</p>
+<p>Read the first table as a comparison on matching days. The rows use the same bootstrap seed to draw the same stretches for each strategy and the market. The SE of a Sharpe difference comes from subtracting the two scores within each repeat. This <strong>paired</strong> calculation lets the estimates move together when the same stretches are drawn.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">years_idx</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">year</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
 <span class="n">wf</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">T</span><span class="p">);</span> <span class="n">chosen</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1973</span><span class="p">,</span> <span class="mi">2027</span><span class="p">):</span>
@@ -185,6 +529,94 @@ walk-forward rule (choose on 10 years, trade next year)         8.25    0.73 0.1
   2000-2012: walk-forward Sharpe 0.25, buy and hold 0.11, equal weight 0.25
   2013-2026: walk-forward Sharpe 0.60, buy and hold 0.78, equal weight 0.74
 lengths chosen, median and range: 7 (5, 353) | share of years the choice differs from the previous year: 0.42</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Strategy, 1973 through October 2026</th>
+<th style="text-align:right">Excess return (%/yr)</th>
+<th style="text-align:right">Sharpe</th>
+<th style="text-align:right">SE</th>
+<th style="text-align:right">Difference from holding</th>
+<th style="text-align:right">SE of difference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Walk-forward, 5 bp</td>
+<td style="text-align:right">8.25</td>
+<td style="text-align:right">0.73</td>
+<td style="text-align:right">0.14</td>
+<td style="text-align:right">+0.28</td>
+<td style="text-align:right">0.10</td>
+</tr>
+<tr>
+<td>Buy and hold</td>
+<td style="text-align:right">7.69</td>
+<td style="text-align:right">0.45</td>
+<td style="text-align:right">0.14</td>
+<td style="text-align:right">0.00</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td>Equal weight across industries</td>
+<td style="text-align:right">7.97</td>
+<td style="text-align:right">0.49</td>
+<td style="text-align:right">0.14</td>
+<td style="text-align:right">+0.04</td>
+<td style="text-align:right">0.03</td>
+</tr>
+</tbody>
+</table></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Test era</th>
+<th style="text-align:right">Walk-forward Sharpe</th>
+<th style="text-align:right">Buy and hold</th>
+<th style="text-align:right">Equal weight</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1973–1999</td>
+<td style="text-align:right">1.14</td>
+<td style="text-align:right">0.51</td>
+<td style="text-align:right">0.53</td>
+</tr>
+<tr>
+<td>2000–2012</td>
+<td style="text-align:right">0.25</td>
+<td style="text-align:right">0.11</td>
+<td style="text-align:right">0.25</td>
+</tr>
+<tr>
+<td>2013–2026</td>
+<td style="text-align:right">0.60</td>
+<td style="text-align:right">0.78</td>
+<td style="text-align:right">0.74</td>
+</tr>
+</tbody>
+</table></div>
+<p>The full-period walk-forward advantage is concentrated in the first era. In the most recent era it trails both comparisons. The chosen length has a median of 7 days and a range from 5 to 353. The choice changes in 42% of year-to-year comparisons.</p>
+<p>At a year boundary the precomputed daily cost in <code>EX</code> assumes you previously held the new rule's position. Your actual position came from the old rule. Stitching the returns can therefore miss a trade or charge for one that did not happen. The first training window also starts in July 1963, so the first calendar year is partial.</p>
+<p>Start in cash and carry the actual position across each year boundary. Use the same chosen lengths so the only change is the fee calculation.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">actual_pos</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">T</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">year</span><span class="p">,</span> <span class="n">length</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">chosen</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">1973</span><span class="p">):</span>
+    <span class="n">rows_year</span> <span class="o">=</span> <span class="n">years_idx</span> <span class="o">==</span> <span class="n">year</span>
+    <span class="n">actual_pos</span><span class="p">[</span><span class="n">rows_year</span><span class="p">]</span> <span class="o">=</span> <span class="n">POS</span><span class="p">[</span><span class="n">rows_year</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">lens</span> <span class="o">==</span> <span class="n">length</span><span class="p">)[</span><span class="mi">0</span><span class="p">]]</span>
+<span class="n">actual_net</span> <span class="o">=</span> <span class="n">actual_pos</span> <span class="o">*</span> <span class="n">mrf</span> <span class="o">-</span> <span class="mf">0.0005</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">actual_pos</span><span class="p">,</span> <span class="n">prepend</span><span class="o">=</span><span class="mf">0.0</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"days changed:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">actual_net</span><span class="p">[</span><span class="n">span</span><span class="p">],</span> <span class="n">wf</span><span class="p">[</span><span class="n">span</span><span class="p">])))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"Sharpe charging actual trades:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">sharpe</span><span class="p">(</span><span class="n">actual_net</span><span class="p">[</span><span class="n">span</span><span class="p">]),</span> <span class="mi">2</span><span class="p">))</span>
+</code></pre><pre class='out'>days changed: 3
+Sharpe charging actual trades: 0.73</pre></div>
+<p>Three daily returns change, while the Sharpe still rounds to 0.73. An unchanged rounded summary can hide incorrect daily charges. The Bitcoin replay below also inherits its rule’s previous position. A fresh account starting in cash would need to pay for opening that position.</p>
+<p><strong>Quick check.</strong> The old rule ends December in cash. The new rule would have been long on the last day of December and is also long on the first trading day of January. What fee does the stitched result miss?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It misses the entry into the market. The precomputed new-rule column sees a position of one on both days. The actual position goes from zero to one.</p>
+</div></details>
+<h3>Does the result carry over to Bitcoin?</h3>
+<p>Use the same decision pattern on daily Bitcoin returns. Search lengths from 5 to 204 days, fit on 2020–2022 and freeze the choice for 2023–2025. <code>pct_change()</code> computes each close divided by its preceding close minus one, and the first return is filled with zero because it has no previous close in the sample. The code uses cash at zero and a cost of 10 bp per unit of position change.</p>
+<p>Follow <code>tr</code> and <code>te</code>, the training and testing masks, before looking at <code>kb</code>, the winning column index. Bitcoin trades every day, so the Sharpe scale uses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>365</mn></mrow></msqrt></mrow></math></span>. A separate bootstrap uses 14-day blocks. Compare the frozen winner with holding on the same unseen days.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># the same family on bitcoin, daily: choose on 2020-2022, trade 2023-2025</span>
 <span class="n">bx</span> <span class="o">=</span> <span class="n">bd</span><span class="o">.</span><span class="n">pct_change</span><span class="p">()</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">();</span> <span class="n">bidx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">bx</span><span class="p">)</span>
 <span class="n">Lb</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span> <span class="mi">205</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
@@ -203,15 +635,75 @@ lengths chosen, median and range: 7 (5, 353) | share of years the choice differs
 </code></pre><pre class='out'>bitcoin, 200 lengths, 10 bp per trade: best in 2020-2022 is L = 110, Sharpe 1.53 in sample
 2023-2025 (out of sample): rule Sharpe 1.32 (SE 0.54); buy and hold 1.42 (SE 0.55)
 median out-of-sample Sharpe over all lengths: 1.21; share of lengths that beat buy and hold: 0.12</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Period</th>
+<th>Strategy or quantity</th>
+<th style="text-align:right">Sharpe</th>
+<th style="text-align:right">SE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2020–2022</td>
+<td>Winning length of 110 days</td>
+<td style="text-align:right">1.53</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td>2023–2025</td>
+<td>Frozen 110-day rule</td>
+<td style="text-align:right">1.32</td>
+<td style="text-align:right">0.54</td>
+</tr>
+<tr>
+<td>2023–2025</td>
+<td>Buy and hold</td>
+<td style="text-align:right">1.42</td>
+<td style="text-align:right">0.55</td>
+</tr>
+<tr>
+<td>2023–2025</td>
+<td>Median across all lengths</td>
+<td style="text-align:right">1.21</td>
+<td style="text-align:right">—</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only 12% of lengths beat buy and hold in the test period. The frozen rule trails by 0.10, small relative to the uncertainty in the individual estimates. Those SEs describe the two estimates separately. Estimating the uncertainty of the gap would require a paired comparison, as in the stock test.</p>
 <h2 id='the-verdict-written-down'>The verdict, written down</h2>
-<p>Write it so that someone who skips the rest can still act on it.</p>
-<p><strong>Claim:</strong> a moving-average rule on the US market has a Sharpe ratio of 1.3.
-<strong>Finding:</strong> the number comes from trading the signal on the day it was computed. With one day of delay it is 0.6, after 5 basis points of cost 0.58 against 0.45 for buy and hold.
-<strong>Luck:</strong> the best of 200 lengths has a Sharpe of 0.70 and the best-of-200 shifted-return null reaches 0.55 at the 95th percentile (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.001</mn></mrow></math></span>); deflation for 200 tries leaves 0.997. It is not luck, as a statement about 1963-2026 as a whole.
-<strong>But:</strong> it falls below buy and hold at about 10 basis points and is negative by 25, and in 2013-2026 the walk-forward rule trails both holding and equal weight. The effect is in the 1960s to the 1990s.
-<strong>What we do not know:</strong> real costs in each era, whether the post-2000 decay is a regime or an effect that was always partly an artefact, and anything about next year.</p>
+<p>You can reproduce the claimed stock Sharpe of 1.33 by letting the closing signal earn the move that produced it. With a one-day delay and 5 bp per position change, the same 200-day rule earns 0.58.</p>
+<p>The family winner beats most circular-shift winners on the full history under the stated reference. Its advantage depends on the assumed fees and is concentrated in the early eras. The recent stock comparison and the Bitcoin test give no clear case for persistent outperformance. Real historical costs and the cause of the later decline remain open.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Do this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Signal uses the close of the return interval</td>
+<td>Trace position and return dates by hand before measuring performance.</td>
+</tr>
+<tr>
+<td>A rule wins a large search</td>
+<td>Repeat the whole search under a stated null.</td>
+</tr>
+<tr>
+<td>A long-run average hides recent weakness</td>
+<td>Compare eras and freeze choices before scoring later data.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Recap.</strong> Delay the signal to match the information available. Charge changes in held positions. Compare search winners with search winners. Keep the later test separate from selection.</p>
 <h2 id='exercises'>Exercises</h2>
-<p>Four exercises. 22.1: a backtest with an explicit lag and costs, then see the bug. 22.2: the expected best of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> noise strategies. 22.3: the Sharpe ratio and its standard error. 22.4: the shifted-return p-value for the best of many columns.</p>
+<h3>22.1 · Align a trade and charge its cost</h3>
+<p>Implement <code>backtest_returns</code> and use the five-day table to trace the sign and cost of each return. For this exercise take the delay to be an integer from zero to the number of observations. Try zero lag to see how the same-day signal changes exposure.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Build the position array before calculating returns. Prepend cash when taking differences so that an opening trade counts. Handle zero lag by using the signal directly.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-22.1'><p class='exn'>Exercise 22.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">backtest_returns</span><span class="p">(</span><span class="n">ret</span><span class="p">,</span> <span class="n">signal</span><span class="p">,</span> <span class="n">cost</span><span class="p">,</span> <span class="n">lag</span><span class="o">=</span><span class="mi">1</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Net daily returns of a rule that holds `signal` (0 or 1) times the asset. The position on day t is</span>
 <span class="sd">    the signal of day t - lag (position 0 for the first `lag` days). Each unit change of position costs `cost`</span>
@@ -237,6 +729,11 @@ median out-of-sample Sharpe over all lengths: 1.21; share of lengths that beat b
     <span class="n">pos</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">lag</span><span class="p">),</span> <span class="n">signal</span><span class="p">[:</span><span class="nb">len</span><span class="p">(</span><span class="n">signal</span><span class="p">)</span> <span class="o">-</span> <span class="n">lag</span><span class="p">]]</span> <span class="k">if</span> <span class="n">lag</span> <span class="k">else</span> <span class="n">signal</span>
     <span class="k">return</span> <span class="n">pos</span> <span class="o">*</span> <span class="n">ret</span> <span class="o">-</span> <span class="n">cost</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">prepend</span><span class="o">=</span><span class="mf">0.0</span><span class="p">))</span>
 </code></pre></div></details></div>
+<h3>22.2 · Approximate the best Sharpe from noise</h3>
+<p>Implement the expected maximum in the folded derivation. Take the trial count and the standard deviation of one estimate on the same scale as your desired output.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Return zero for a single trial before asking for normal quantiles. For more trials, compute the two probabilities first, then pass them to <code>stats.norm.ppf</code>.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-22.2'><p class='exn'>Exercise 22.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">expected_best_sharpe</span><span class="p">(</span><span class="n">n_trials</span><span class="p">,</span> <span class="n">sr_sd</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Expected maximum of n_trials independent Sharpe ratios whose true value is zero and whose</span>
 <span class="sd">    estimation standard deviation is sr_sd. Use the approximation</span>
@@ -259,6 +756,11 @@ median out-of-sample Sharpe over all lengths: 1.21; share of lengths that beat b
     <span class="n">g</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">euler_gamma</span>
     <span class="k">return</span> <span class="n">sr_sd</span> <span class="o">*</span> <span class="p">((</span><span class="mi">1</span> <span class="o">-</span> <span class="n">g</span><span class="p">)</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">n_trials</span><span class="p">)</span> <span class="o">+</span> <span class="n">g</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_trials</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">e</span><span class="p">)))</span>
 </code></pre></div></details></div>
+<h3>22.3 · Report a Sharpe and its standard error</h3>
+<p>Use the Gaussian approximation in the folded example. Return the annualised ratio and the annualised SE for the supplied number of periods per year.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Use the sample standard deviation to get the per-period ratio. Use that ratio inside the SE formula, and multiply both estimates by the square root of the annual period count at the end.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-22.3'><p class='exn'>Exercise 22.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">sharpe_se_iid</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">periods</span><span class="o">=</span><span class="mi">252</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Annualised Sharpe ratio and its large-sample standard error for independent returns x:</span>
 <span class="sd">    SE = sqrt((1 + SR_p**2 / 2) / n) * sqrt(periods), with SR_p the per-period Sharpe ratio. Return (sharpe, se)."""</span>
@@ -280,6 +782,11 @@ median out-of-sample Sharpe over all lengths: 1.21; share of lengths that beat b
     <span class="n">spp</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">spp</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">periods</span><span class="p">)),</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">((</span><span class="mi">1</span> <span class="o">+</span> <span class="n">spp</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">periods</span><span class="p">))</span>
 </code></pre></div></details></div>
+<h3>22.4 · Test the best of a family under circular shifts</h3>
+<p>Use a matrix with days in rows and one already delayed position series per column. This exercise works without fees and uses the ordinary sample Sharpe for every column. Use that same statistic on the original returns and on each circular shift.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p><code>np.roll</code> moves entries and wraps them around. Shape the return vector as <code>excess[:, None]</code> before multiplying it by the positions. Take the maximum over columns each time and count ties in the upper tail.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-22.4'><p class='exn'>Exercise 22.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">shift_pvalue</span><span class="p">(</span><span class="n">excess</span><span class="p">,</span> <span class="n">positions</span><span class="p">,</span> <span class="n">n_shifts</span><span class="o">=</span><span class="mi">500</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Is the best of the columns of `positions` (T x K, values 0/1, already lagged) luck?</span>
 <span class="sd">    statistic = largest annualised (252) Sharpe ratio of positions[:, k] * excess over k.</span>
@@ -313,30 +820,29 @@ median out-of-sample Sharpe over all lengths: 1.21; share of lengths that beat b
     <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">obs</span><span class="p">),</span> <span class="nb">float</span><span class="p">((</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">null</span> <span class="o">&gt;=</span> <span class="n">obs</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">n_shifts</span><span class="p">))</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>&quot;Our analyst backtested a rule and got a Sharpe of 1.8. Can we use it?&quot;</strong> A good answer asks for the code line that aligns signal and return, repeats the test with a one-period delay, includes costs from a stated assumption, and asks how many variants were tried. It reports the result as a Sharpe with a standard error and a comparison with buy and hold and equal weight.</p>
-<p><strong>&quot;How many years of data do we need?&quot;</strong> A good answer says a Sharpe ratio of 0.5 has a standard error of about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mtext>years</mtext></mrow></msqrt></mrow></math></span>, so to separate 0.5 from 0 at two standard errors you need about 16 years, and to separate two strategies that differ by 0.3 many more; it then offers a longer or a cross-sectional sample.</p>
-<p><strong>&quot;We want to test 40 ideas this quarter.&quot;</strong> A good answer registers the list and the evaluation rule in advance, uses a shifted-return or block-bootstrap null for the best of the family, and keeps the last period untouched until one idea is chosen.</p>
+<p><strong>&quot;Our analyst backtested a rule and got a Sharpe of 1.8. Can we use it?&quot;</strong> Ask to see a dated signal, the earliest possible fill and the return the code assigns to it. Replay the rule with that alignment and stated fees. Report the Sharpe, its uncertainty, the search size and both comparison portfolios.</p>
+<p><strong>&quot;How many years of data do we need?&quot;</strong> For independent observations and a small per-period Sharpe, the annualised SE is roughly <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mi>Y</mi></mrow></msqrt></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Y</mi></mrow></math></span> years. To place an estimate of 0.5 two standard errors above zero, solve <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002F;</mo><msqrt><mrow><mi>Y</mi></mrow></msqrt><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span> to get <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Y</mi><mo>&#x0003D;</mo><mn>16</mn></mrow></math></span>. A gap of 0.3 calls for a paired SE based on how the two strategies move together. More years or data from additional markets can help if they add relevant evidence.</p>
+<p><strong>&quot;We want to test 40 ideas this quarter.&quot;</strong> Record the family and scoring rule before looking at the results. Use a reference that repeats the full search and preserves the dependence that matters, such as shifting returns against fixed positions or resampling blocks under an explicit null. Reserve a final period for testing the selected candidate once.</p>
 <h2 id='interview'>Interview</h2>
 <p><strong>You test a rule and the Sharpe ratio is 1.5. What do you check first?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>That position at time <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> uses only information up to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>: delay the signal by one period and see what remains. Here the same-day Sharpe was 1.33 and the delayed one 0.58 (after costs). Then costs, then the number of variants tried, then the comparison with buy and hold.</p>
+<p>Trace the information available when exposure was set. If a signal uses a daily close, the first daily return it can earn in this model begins at that close. Once the dates line up, add costs, count the variants tried and compare the result with holding.</p>
 </div></details>
 <p><strong>You tried 200 variants and the best has Sharpe 0.7 over 63 years. Is it luck?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Compare it with the best of 200 under a null that destroys timing but keeps everything else, for example circular shifts of returns against positions. Here the null's 95th percentile was 0.55 and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.001</mn></mrow></math></span>, so it is not luck. The expected best of 200 noise strategies with a 10-year sample is 0.85, so the same Sharpe in a short sample would say little. Length of the sample matters as much as the count.</p>
+<p>Specify which chance mechanism you are testing. The best shifted rule reaches 0.55 at the 95th percentile and the observed result has a shift p-value of 0.001. That comparison is conditional on the search family and the displaced alignments. In the shorter independent-noise experiment the median winner was 0.85, so sample length and dependence matter.</p>
 </div></details>
-<p><strong>The rule is not luck. Why not trade it?</strong></p>
+<p><strong>The winner is unusual under the shift reference. Would you sign off on its trading evidence?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Not luck is not the same as profitable. The edge fell below buy and hold above about 10 basis points of cost for the best length, and out of sample it was concentrated before 2000 (walk-forward Sharpe 1.14 then, 0.60 in 2013-2026 against 0.78 for buy and hold). A significant p-value over a long sample can hide an effect that has decayed.</p>
+<p>Check costs and the most recent unseen period. The full-sample fixed winner loses its advantage near 11 bp in the cost sensitivity comparison. In 2013–2026 the walk-forward result is 0.60 versus 0.78 for holding. A whole-history p-value leaves both questions open.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p><strong>Extension.</strong> Replace the single-asset rule by a cross-sectional one: each month hold the three industries with the best past return, skipping the last month. Use the same machinery: one-day delay, costs on turnover, the walk-forward, and a null by shifting the industry labels in time.</p>
+<p><strong>Extension.</strong> At each month end, rank the industries by past return, skipping the most recent month, and hold the top three. This is a cross-sectional rule because you rank assets at the same time. Delay entry, charge turnover on the weights you hold and choose settings on earlier periods. For a timing reference, circularly offset the realised industry-return panel relative to the dated industry assignments. Move the return columns together to preserve their same-day dependence.</p>
 <p><strong>References.</strong></p>
 <ul>
 <li>Marcos López de Prado, <em>Advances in Financial Machine Learning</em> (Wiley, 2018). Chapters on backtesting and the deflated Sharpe ratio.</li>
 <li>David Bailey and Marcos López de Prado, &quot;The deflated Sharpe ratio: correcting for selection bias, backtest overfitting and non-normality&quot;, <em>Journal of Portfolio Management</em> 40 (2014).</li>
 <li>Halbert White, &quot;A reality check for data snooping&quot;, <em>Econometrica</em> 68 (2000).</li>
-<li>Andrew Lo, &quot;The statistics of Sharpe ratios&quot;, <em>Financial Analysts Journal</em> 58 (2002).</li>
 </ul>
 <div class='ends'><a href='21-factors.html'>Previous: Factors and portfolios</a><a href='23-black-scholes.html'>Next: Optional: Black-Scholes is the heat equation</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#the-same-rule-with-and-without-one-line-of-code'>The same rule, with and without one line of code</a><a href='#two-hundred-strategies'>Two hundred strategies</a><a href='#is-it-just-luck-a-null-distribution'>Is it just luck? A null distribution</a><a href='#walk-forward-and-the-verdict'>Walk-forward, and the verdict</a><a href='#the-verdict-written-down'>The verdict, written down</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>

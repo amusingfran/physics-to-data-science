@@ -5,9 +5,18 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--satellite)'><p class='facts'>Week 18, about 22 hours</p><h1>Extreme rain and insurance</h1><p>Fit a generalised extreme value and a Pareto tail to 86 years of daily rain, test whether the tails hold with a parametric bootstrap, give return levels with honest error bars, and price a rain-trigger insurance policy knowing that the data smooth the very storms you insure.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/17-extreme-rain.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/17-extreme-rain.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='17-extreme-rain'> Done</label></div></div><div class='wrap' style='--p:var(--satellite)'><main><h2 id='the-problem'>The problem</h2>
-<p>A cement company has plants in Monterrey and wants a policy that pays USD 1 million, quickly and without a loss adjuster, whenever one day of rain at the site is extreme enough to stop the plant. A reinsurer asks two things: how often does that happen, and how sure are you? &quot;Once every ten years&quot; and &quot;once every thirty&quot; differ by a factor of three in the premium.</p>
-<p>You have 86 years of daily rain from a reanalysis. That is enough to see the rare days but not enough to pin down their rate, and the very rare days are the ones the contract pays for. This chapter fits the tail of the distribution in the two standard ways, tests whether the fit holds with a bootstrap that is honest about fitted parameters, puts error bars on return levels, asks whether the climate (or the data) changed during the 86 years, and prices the policy while saying what a smoothed data set does to the price.</p>
+<p>A cement company in Monterrey wants a policy that pays USD 1 million if daily rain reaches a trigger. The payment depends on the recorded rainfall index, so the insurer can pay without sending a loss adjuster to assess damage. This is <strong>parametric insurance</strong>, introduced in <a href="15-reservoir-from-space.html">Chapter 15</a>. Which rainfall record should define the trigger, and how much should the insurer charge?</p>
+<p>By the end, you can:</p>
+<ul>
+<li>Build a sample of annual maxima and a sample of storm peaks.</li>
+<li>Estimate a rainfall level for a specified annual exceedance probability.</li>
+<li>Check tail fit by simulation and assess sensitivity to the threshold and the period of record.</li>
+<li>Price the trigger and explain how the price depends on what measures the rain.</li>
+</ul>
+<p>Bring the survival function and maximum likelihood from <a href="02-probability-by-simulation.html">Chapter 02</a>, simulation with refitting from <a href="04-goodness-of-fit-1.html">Chapter 04</a>, and the weather-data context from <a href="16-solar-and-weather.html">Chapter 16</a>.</p>
 <h2 id='the-data'>The data</h2>
+<p>Each row gives total precipitation in millimetres for a city and day. The source is ERA5, a <strong>reanalysis</strong> that reconstructs past weather by combining observations with a weather model. The value represents a grid area near the city. Local storms can be more intense than the grid value suggests.</p>
+<p>Load the daily table and extract the calendar year with <code>r.date.dt.year</code>. Group by city and year and take the largest observed daily value. <code>unstack(0)</code> moves the city labels into columns, leaving one row per year in <code>am</code>.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span><span class="p">,</span> <span class="n">optimize</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -37,23 +46,101 @@ Villahermosa        50.9          1678.2               52.5        316.3
  Mexico City 1976-10-08               61.1
    Monterrey 1943-09-24              185.3
 Villahermosa 1973-08-21              316.3</pre></div>
-<p>Monterrey is the dry one: rain falls on 22.6% of days, 587 mm a year, against 41% and 1604 mm in Acapulco and 51% and 1678 mm in Villahermosa. Its median annual maximum is 51 mm. The four missing values are the same day, 1 January 1940, one per city. What surprised me: the largest day of each city is in 1943 (Monterrey, 185 mm) or between 1973 and 1976 (the other three). None is recent. Keep that in mind for the stationarity section.</p>
+<p>Try two years by hand. If the first has recorded daily amounts of 0, 10 and 40 mm and the second has 5, 25 and 30 mm, the annual maxima are 40 and 30 mm. If a day is missing, the maximum of the observed days is a lower bound on the true maximum for that year.</p>
+<p>The output covers 1940–2025. All four cities are missing 1 January 1940. The code skips that day in the maximum and uses all recorded rows in the wet-day denominator. A <strong>wet day</strong> here has at least 1 mm of rain.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>City</th>
+<th style="text-align:right">Wet days (%)</th>
+<th style="text-align:right">Mean annual rain (mm)</th>
+<th style="text-align:right">Median annual maximum (mm)</th>
+<th style="text-align:right">Largest recorded day (mm)</th>
+<th>Date</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Acapulco</td>
+<td style="text-align:right">41.3</td>
+<td style="text-align:right">1603.7</td>
+<td style="text-align:right">106.6</td>
+<td style="text-align:right">306.2</td>
+<td>1974-06-27</td>
+</tr>
+<tr>
+<td>Mexico City</td>
+<td style="text-align:right">38.3</td>
+<td style="text-align:right">932.6</td>
+<td style="text-align:right">29.0</td>
+<td style="text-align:right">61.1</td>
+<td>1976-10-08</td>
+</tr>
+<tr>
+<td>Monterrey</td>
+<td style="text-align:right">22.6</td>
+<td style="text-align:right">586.9</td>
+<td style="text-align:right">51.2</td>
+<td style="text-align:right">185.3</td>
+<td>1943-09-24</td>
+</tr>
+<tr>
+<td>Villahermosa</td>
+<td style="text-align:right">50.9</td>
+<td style="text-align:right">1678.2</td>
+<td style="text-align:right">52.5</td>
+<td style="text-align:right">316.3</td>
+<td>1973-08-21</td>
+</tr>
+</tbody>
+</table></div>
+<p>Monterrey is the driest city in this table. Its record day was early in the series. You will check later whether the early record changes the answer.</p>
 <h2 id='block-maxima-and-the-gev'>Block maxima and the GEV</h2>
-<p>The maximum of many independent values, suitably scaled, follows a generalised extreme value (GEV) distribution, whatever the parent distribution. It has a location <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi></mrow></math></span>, a scale <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi></mrow></math></span> and a shape <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span>:</p>
+<h3>How high must the trigger be for a given annual probability?</h3>
+<p>A <strong>block maximum</strong> is the largest observation in a fixed span, here one calendar year. The <strong>return level</strong> <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>T</mi></msub></mrow></math></span> is the amount with annual exceedance probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi></mrow></math></span>, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> is its <strong>return period</strong> in years. A 10-year level has a 10% chance of being exceeded in any one year under a stable model. Even with independent years, the chance of two successive exceedances is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.1</mn><mo>&#x000D7;</mo><mn>0.1</mn><mo>&#x0003D;</mo><mn>0.01</mn></mrow></math></span>.</p>
+<p>With maxima of 30, 40, 60 and 90 mm, only one exceeds 60 mm, so the observed exceedance fraction there is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mn>4</mn></mrow></math></span>. To estimate smaller probabilities than the record resolves directly, fit a distribution and solve <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>z</mi><mi>T</mi></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi></mrow></math></span>, where the <strong>cumulative distribution function</strong> (CDF) <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>F</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> is the probability that the annual maximum is at most <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span>. Its complement <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> is the survival function.</p>
+<p>You want to estimate a level that even the wettest year in your record might never have reached. As you take maxima over longer blocks, their distribution can approach a stable shape after shifting and scaling. A nondegenerate limit means the spread survives that transformation instead of collapsing to one point.</p>
+<p>The <strong>generalised extreme value</strong> family (GEV) describes possible nondegenerate limits of suitably rescaled maxima under tail conditions and independence or suitable weak dependence. Its use for a finite annual block is an approximation. The fitted model here treats the annual maxima as independent draws from a common distribution.</p>
 <div class="math block">
-<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>F</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>exp</mi><mrow><mo stretchy="true" fence="true" form="prefix">&#x0007B;</mo><mo>&#x02212;</mo><msup><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003BE;</mi><mspace width="0.167em" /><mfrac><mrow><mi>z</mi><mo>&#x02212;</mo><mi>&#x003BC;</mi></mrow><mrow><mi>&#x003C3;</mi></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">]</mo></mrow><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>&#x003BE;</mi></mrow></msup><mo stretchy="true" fence="true" form="postfix">&#x0007D;</mo></mrow></mrow></math>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>F</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>exp</mi><mrow><mo stretchy="true" fence="true" form="prefix">&#x0007B;</mo><mo>&#x02212;</mo><msup><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003BE;</mi><mfrac><mrow><mi>z</mi><mo>&#x02212;</mo><mi>&#x003BC;</mi></mrow><mrow><mi>&#x003C3;</mi></mrow></mfrac><mo stretchy="true" fence="true" form="postfix">]</mo></mrow><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>&#x003BE;</mi></mrow></msup><mo stretchy="true" fence="true" form="postfix">&#x0007D;</mo></mrow><mo>&#x0002E;</mo></mrow></math>
 </div>
-<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span> is a heavy tail with no upper limit, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> is the Gumbel case (a tail like the exponential) and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003C;</mo><mn>0</mn></mrow></math></span> has a finite upper end. The <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span>-year return level is the value exceeded with probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi></mrow></math></span> in a year, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>T</mi></msub><mo>&#x0003D;</mo><mi>&#x003BC;</mi><mo>&#x0002B;</mo><mfrac><mrow><mi>&#x003C3;</mi></mrow><mrow><mi>&#x003BE;</mi></mrow></mfrac><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi><mo stretchy="false">&#x00029;</mo><msup><mo stretchy="false">&#x00029;</mo><mrow><mo>&#x02212;</mo><mi>&#x003BE;</mi></mrow></msup><mo>&#x02212;</mo><mn>1</mn><mo stretchy="true" fence="true" form="postfix">]</mo></mrow></mrow></math></span>. The blocks here are calendar years. The first day of the file (1 January 1940) is missing in all four cities, which is harmless for a maximum.</p>
-<aside class='note'><strong>Sign of the shape</strong>
-<p>scipy's <code>genextreme</code> uses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>&#x003BE;</mi></mrow></math></span>. The textbook shape and the one reported by R's <code>evd</code> or <code>extRemes</code> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span>. If you forget, a heavy tail looks like a bounded one. The block below checks the sign three ways: against our own likelihood written with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span>, against <code>nnlf</code> at the fit, and on simulated data with a known <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mo>&#x0002B;</mo><mn>0.3</mn></mrow></math></span>. For the Pareto distribution of the next section scipy's <code>genpareto</code> uses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi><mo>&#x0003D;</mo><mi>&#x003BE;</mi></mrow></math></span>, so the two conventions meet in the same script.</p>
-</aside>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> is daily rainfall in mm, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi></mrow></math></span> is a location in mm, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span> sets the scale in mm, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span> is the dimensionless shape. The <strong>support</strong>, the range where the model can assign density, requires <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003BE;</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo>&#x02212;</mo><mi>&#x003BC;</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>&#x003C3;</mi><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span> when <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x02260;</mo><mn>0</mn></mrow></math></span>.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Shape</th>
+<th>Upper tail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span></td>
+<td>Heavy tail, with no upper limit and polynomial decay</td>
+</tr>
+<tr>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span></td>
+<td>Gumbel limit, with exponential decay in the upper tail</td>
+</tr>
+<tr>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003C;</mo><mn>0</mn></mrow></math></span></td>
+<td>Finite upper endpoint <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi><mo>&#x02212;</mo><mi>&#x003C3;</mi><mo>&#x0002F;</mo><mi>&#x003BE;</mi></mrow></math></span></td>
+</tr>
+</tbody>
+</table></div>
+<p>Solving for the return level gives
+<div class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>z</mi><mi>T</mi></msub><mo>&#x0003D;</mo><mi>&#x003BC;</mi><mo>&#x0002B;</mo><mfrac><mrow><mi>&#x003C3;</mi></mrow><mrow><mi>&#x003BE;</mi></mrow></mfrac><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi><mo stretchy="false">&#x00029;</mo><msup><mo stretchy="false">&#x00029;</mo><mrow><mo>&#x02212;</mo><mi>&#x003BE;</mi></mrow></msup><mo>&#x02212;</mo><mn>1</mn><mo stretchy="true" fence="true" form="postfix">]</mo></mrow><mo>&#x0002E;</mo></mrow></math></div>
+At <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>, the limit is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi><mo>&#x02212;</mo><mi>&#x003C3;</mi><mi>ln</mi><mo stretchy="false">[</mo><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi><mo stretchy="false">&#x00029;</mo><mo stretchy="false">]</mo></mrow></math></span>. For a Gumbel model with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi><mo>&#x0003D;</mo><mn>40</mn></mrow></math></span> mm, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi><mo>&#x0003D;</mo><mn>10</mn></mrow></math></span> mm and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi><mo>&#x0003D;</mo><mn>10</mn></mrow></math></span> years, this is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>40</mn><mo>&#x02212;</mo><mn>10</mn><mi>ln</mi><mo stretchy="false">[</mo><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.9</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">]</mo><mo>&#x02248;</mo><mn>62.5</mn></mrow></math></span> mm.</p>
+<p>Fit the Monterrey annual maxima by maximum likelihood, choosing parameters that give the observed sample the highest joint density. <code>fit</code> returns SciPy's shape <code>c</code>, then location and scale. In <code>genextreme</code>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>&#x003BE;</mi></mrow></math></span>. Read the sign after converting it.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">x</span> <span class="o">=</span> <span class="n">am</span><span class="p">[</span><span class="s2">"Monterrey"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>                     <span class="c1"># 86 annual maxima, mm</span>
 <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
 <span class="n">c</span><span class="p">,</span> <span class="n">loc</span><span class="p">,</span> <span class="n">scale</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
 <span class="n">xi</span> <span class="o">=</span> <span class="o">-</span><span class="n">c</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"scipy: c = </span><span class="si">{</span><span class="n">c</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, loc = </span><span class="si">{</span><span class="n">loc</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, scale = </span><span class="si">{</span><span class="n">scale</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">  -&gt;  shape xi = -c = </span><span class="si">{</span><span class="n">xi</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-
-<span class="k">def</span><span class="w"> </span><span class="nf">nll</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>                                      <span class="c1"># GEV negative log likelihood in the usual xi convention</span>
+</code></pre><pre class='out'>scipy: c = -0.286, loc = 41.86, scale = 18.27  -&gt;  shape xi = -c = 0.286</pre></div>
+<p>The fitted shape is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0.286</mn></mrow></math></span>, which suggests a heavy tail.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Check the sign with a direct negative log-likelihood and a simulation. The negative log-likelihood adds the negative log densities, so minimizing it is equivalent to maximizing likelihood. The optimizer assigns infinite cost to parameter values that put data outside the support. <code>nnlf</code> evaluates SciPy’s negative log-likelihood at its fit.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">nll</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>                                      <span class="c1"># GEV negative log likelihood in the usual xi convention</span>
     <span class="n">xi_</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">sg</span> <span class="o">=</span> <span class="n">p</span>
     <span class="k">if</span> <span class="n">sg</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span> <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
     <span class="n">z</span> <span class="o">=</span> <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="n">mu</span><span class="p">)</span> <span class="o">/</span> <span class="n">sg</span>
@@ -67,10 +154,30 @@ Villahermosa 1973-08-21              316.3</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"own ML:"</span><span class="p">,</span> <span class="n">opt</span><span class="o">.</span><span class="n">x</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span> <span class="s2">"| nll"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">opt</span><span class="o">.</span><span class="n">fun</span><span class="p">,</span> <span class="mi">4</span><span class="p">),</span> <span class="s2">"| scipy nnlf at its fit"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">nnlf</span><span class="p">((</span><span class="n">c</span><span class="p">,</span> <span class="n">loc</span><span class="p">,</span> <span class="n">scale</span><span class="p">),</span> <span class="n">x</span><span class="p">),</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">sim</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">rvs</span><span class="p">(</span><span class="o">-</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">loc</span><span class="o">=</span><span class="mi">50</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mi">15</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="mi">5000</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"simulated with xi = +0.3 (c = -0.3): scipy refit gives c ="</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">sim</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"| the maximum is"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">sim</span><span class="o">.</span><span class="n">max</span><span class="p">()),</span> <span class="s2">"mm against"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">sim</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">+</span> <span class="mi">6</span> <span class="o">*</span> <span class="n">sim</span><span class="o">.</span><span class="n">std</span><span class="p">()),</span> <span class="s2">"for a normal six sigma"</span><span class="p">)</span>
-</code></pre><pre class='out'>scipy: c = -0.286, loc = 41.86, scale = 18.27  -&gt;  shape xi = -c = 0.286
-own ML: [ 0.286 41.856 18.273] | nll 399.5865 | scipy nnlf at its fit 399.5865
+</code></pre><pre class='out'>own ML: [ 0.286 41.856 18.273] | nll 399.5865 | scipy nnlf at its fit 399.5865
 simulated with xi = +0.3 (c = -0.3): scipy refit gives c = -0.279 | the maximum is 743 mm against 262 for a normal six sigma</pre></div>
-<p>Monterrey has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0.286</mn></mrow></math></span>, a heavy tail. Our likelihood and scipy's agree to four decimals, and the simulation recovers <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>0.279</mn></mrow></math></span> for a true <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.3</mn></mrow></math></span>, with a maximum of 743 mm in 5000 draws where a normal curve would stop near 262. The fits for the four cities, with a robust standard error for the shape (half the 16-84% range of 100 parametric-bootstrap refits; a few refits run away, so the plain standard deviation would be misleading):</p>
+<p>The two implementations give the same negative log-likelihood to four decimal places. For a simulated <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0.3</mn></mrow></math></span>, SciPy gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>0.279</mn></mrow></math></span>.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Upper-tail illustration</th>
+<th style="text-align:right">Rainfall (mm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Largest of 5,000 simulated GEV draws</td>
+<td style="text-align:right">743</td>
+</tr>
+<tr>
+<td>Simulation mean plus six simulation standard deviations</td>
+<td style="text-align:right">262</td>
+</tr>
+</tbody>
+</table></div>
+<p>The six-standard-deviation value is a Gaussian-style benchmark built from the simulation, with no role as a physical upper bound.</p>
+</div></details>
+<p>How much could the fitted shape move with another record? In a <strong>parametric bootstrap</strong>, you simulate a fresh sample from the fitted model and refit it, as in <a href="04-goodness-of-fit-1.html">Chapter 04</a>. Repeat at the original record length for each city. The central 68% span divided by two gives a robust estimate of the spread of fitted shapes. <code>isf</code> inverts the survival function to find an amount for a given upper-tail probability.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">gev_fit</span><span class="p">(</span><span class="n">v</span><span class="p">):</span>
     <span class="n">cc</span><span class="p">,</span> <span class="n">l</span><span class="p">,</span> <span class="n">s</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">v</span><span class="p">)</span>
     <span class="k">return</span> <span class="o">-</span><span class="n">cc</span><span class="p">,</span> <span class="n">l</span><span class="p">,</span> <span class="n">s</span>                                 <span class="c1"># xi, mu, sigma</span>
@@ -88,9 +195,60 @@ Acapulco      0.07   0.10  94.35  47.07  352.53    306.2
 Mexico City   0.13   0.09  27.46   6.59   69.23     61.1
 Monterrey     0.29   0.11  41.86  18.27  216.33    185.3
 Villahermosa  0.62   0.13  46.84  16.58  479.13    316.3</pre></div>
-<p>The robust standard errors are all about 0.1, so each shape is uncertain by roughly plus or minus 0.2 at 95%. Mexico City (0.13) and Monterrey (0.29) look like moderately heavy tails, Acapulco (0.07) like an exponential one. Villahermosa's 0.62 is the odd one: its 100-year level of 479 mm is 1.5 times its largest day in 86 years (316 mm), and I would not price anything with it. The robust measure also hides something that the return-level section shows: some refits run away.</p>
+<p>Read <code>se_xi</code> as typical sampling variation under the fitted model. The spreads are around 0.1. Twice that is a rough uncertainty scale of 0.2, with no guarantee of 95% coverage. Extreme refits can be hidden by a central spread.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>City</th>
+<th style="text-align:right">Fitted shape</th>
+<th style="text-align:right">100-year level (mm)</th>
+<th style="text-align:right">Largest observed day (mm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Acapulco</td>
+<td style="text-align:right">0.07</td>
+<td style="text-align:right">353</td>
+<td style="text-align:right">306</td>
+</tr>
+<tr>
+<td>Mexico City</td>
+<td style="text-align:right">0.13</td>
+<td style="text-align:right">69</td>
+<td style="text-align:right">61</td>
+</tr>
+<tr>
+<td>Monterrey</td>
+<td style="text-align:right">0.29</td>
+<td style="text-align:right">216</td>
+<td style="text-align:right">185</td>
+</tr>
+<tr>
+<td>Villahermosa</td>
+<td style="text-align:right">0.62</td>
+<td style="text-align:right">479</td>
+<td style="text-align:right">316</td>
+</tr>
+</tbody>
+</table></div>
+<p>Acapulco's shape is close to the Gumbel case on this uncertainty scale. Villahermosa's extrapolation is large relative to its record and needs more evidence before you use it to price a policy.</p>
+<p><strong>Quick check.</strong> SciPy reports a positive <code>c</code> for a GEV. Does its upper tail have an endpoint?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. A positive <code>c</code> gives negative <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span>, so the upper endpoint is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi><mo>&#x02212;</mo><mi>&#x003C3;</mi><mo>&#x0002F;</mo><mi>&#x003BE;</mi></mrow></math></span>.</p>
+</div></details>
 <h2 id='above-a-threshold-the-pareto-tail'>Above a threshold: the Pareto tail</h2>
-<p>Annual maxima waste data: a wet year has several large storms and only one counts. The peaks-over-threshold method keeps every storm above a threshold <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span>. The excesses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi><mo>&#x0003D;</mo><mi>x</mi><mo>&#x02212;</mo><mi>u</mi></mrow></math></span> follow a generalised Pareto distribution with the same <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span> as the GEV and a scale <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover></mrow></math></span>. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math></span> storms per year, the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span>-year level is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0002B;</mo><mfrac><mrow><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover></mrow><mrow><mi>&#x003BE;</mi></mrow></mfrac><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mo stretchy="false">&#x00028;</mo><mi>&#x003BB;</mi><mi>T</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>&#x003BE;</mi></mrow></msup><mo>&#x02212;</mo><mn>1</mn><mo stretchy="true" fence="true" form="postfix">]</mo></mrow></mrow></math></span>. Days of one storm are not independent, so a run of consecutive days above <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> counts as one storm, represented by its largest day (declustering). The choice of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> is a trade of bias against variance: low and the Pareto form is wrong, high and few storms remain. Look at how the answer moves.</p>
+<h3>How can you keep several large storms from one year?</h3>
+<p>Use <strong>peaks over threshold</strong>, which keeps one peak per storm above a high cutoff. <strong>Declustering</strong> groups nearby exceedances into events. Here a storm is a run of consecutive days strictly above the cutoff. The resulting peaks are treated as approximately independent. A longer storm interrupted by a day below the cutoff could still be split, and missing days break runs in this analysis.</p>
+<p>Take daily values <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>31</mn><mo>&#x0002C;</mo><mn>40</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>35</mn></mrow></math></span> mm and cutoff <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0003D;</mo><mn>30</mn></mrow></math></span> mm. The run with 31 and 40 mm contributes just 40 mm. The isolated 35 mm contributes the second peak. Subtract <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> before fitting, giving excesses of 10 and 5 mm.</p>
+<p>The <strong>generalised Pareto distribution</strong> (GPD) approximates the high-threshold excess distribution. If <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span> is a storm peak, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi><mo>&#x0003D;</mo><mi>x</mi><mo>&#x02212;</mo><mi>u</mi><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span> is its excess. Its survival function is
+<div class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>Y</mi><mo>&#x0003E;</mo><mi>y</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003BE;</mi><mi>y</mi><mo>&#x0002F;</mo><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover><msup><mo stretchy="false">&#x00029;</mo><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>&#x003BE;</mi></mrow></msup><mo>&#x0002C;</mo></mrow></math></div>
+where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span> is the threshold-specific scale in mm. The support requires <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002B;</mo><mi>&#x003BE;</mi><mi>y</mi><mo>&#x0002F;</mo><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span>. The zero-shape limit is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>exp</mi><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mi>y</mi><mo>&#x0002F;</mo><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Under a common limiting extreme-value model the GPD and GEV share a shape, but separate estimates can differ.</p>
+<p>Let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math></span> be the observed number of storm peaks above <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> per year. For independent Poisson arrivals at a stable rate, the expected annual count above a higher level <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>&#x003BB;</mi><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>Y</mi><mo>&#x0003E;</mo><mi>z</mi><mo>&#x02212;</mo><mi>u</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. The probability of at least one is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><msup><mi>e</mi><mrow><mo>&#x02212;</mo><mi>m</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo></mrow></msup></mrow></math></span>, from the zero-event Poisson probability. For rare events this is close to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. For example an annual rate of 0.1 gives probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><msup><mi>e</mi><mrow><mo>&#x02212;</mo><mn>0.1</mn></mrow></msup><mo>&#x02248;</mo><mn>0.095</mn></mrow></math></span>.</p>
+<p>The code sets <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi></mrow></math></span>, giving the rare-event approximation
+<div class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>z</mi><mi>T</mi></msub><mo>&#x02248;</mo><mi>u</mi><mo>&#x0002B;</mo><mfrac><mrow><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover></mrow><mrow><mi>&#x003BE;</mi></mrow></mfrac><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mo stretchy="false">&#x00028;</mo><mi>&#x003BB;</mi><mi>T</mi><msup><mo stretchy="false">&#x00029;</mo><mi>&#x003BE;</mi></msup><mo>&#x02212;</mo><mn>1</mn><mo stretchy="true" fence="true" form="postfix">]</mo></mrow><mo>&#x0002E;</mo></mrow></math></div>
+At <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> this becomes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0002B;</mo><mover><mi>&#x003C3;</mi><mo stretchy="false">&#x0007E;</mo></mover><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mi>&#x003BB;</mi><mi>T</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. To use the exact annual probability under the Poisson model, set <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mo stretchy="false">&#x00028;</mo><mi>z</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mi>T</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> instead. These formulas target levels in the fitted tail.</p>
+<p>Scan consecutive true entries in <code>above</code> and keep each run's maximum. Fit <code>genpareto</code> to the excess array, with <code>floc=0</code> fixing the start at zero. Here SciPy's <code>c</code> equals <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span>. Repeat across thresholds and resample the observed excesses with replacement to estimate the spread of fitted shapes.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">peaks</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">u</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Maximum of each run of consecutive days above u (one storm = one peak)."""</span>
     <span class="n">v</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan_to_num</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">nan</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
@@ -132,7 +290,9 @@ u
 40     95  0.19  0.11  191.17
 50     58  0.18  0.19  189.45
 60     37  0.06  0.22  178.73</pre></div>
-<p>From 25 to 50 mm the shape is stable near 0.2 and the 100-year level sits between 189 and 192 mm. Below 25 mm the shape and the level rise (264 mm at 15 mm), the sign that the Pareto form no longer fits. Above 50 mm the interval on the shape is as wide as the estimate. I take <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0003D;</mo><mn>30</mn></mrow></math></span> mm, 167 storms, 1.94 per year. The GEV on annual maxima gives a shape of 0.29, higher than 0.20 but inside both intervals, and a 100-year level of 216 mm against 191 mm.</p>
+<p>In the table, <code>peaks</code> counts retained storms, <code>se</code> is the resampling standard deviation of shape, and <code>rl100</code> is the extrapolated level. From 25 to 50 mm the fitted shape stays near 0.2. Across that range, the 100-year level stays between 189 and 192 mm.</p>
+<p>At a cutoff of 15 mm the level is about 264 mm. This sensitivity is a reason to move the cutoff higher. At the high end, few storms remain and shape becomes much less precise.</p>
+<p>Plot the shape and return level against the cutoff. The error bars show about two resampling standard errors each side, using 1.96 as a normal approximation.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">errorbar</span><span class="p">(</span><span class="n">tabu</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">tabu</span><span class="o">.</span><span class="n">xi</span><span class="p">,</span> <span class="mf">1.96</span> <span class="o">*</span> <span class="n">tabu</span><span class="o">.</span><span class="n">se</span><span class="p">,</span> <span class="n">fmt</span><span class="o">=</span><span class="s2">"o"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">capsize</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"GPD shape, 95</span><span class="si">% i</span><span class="s2">nterval"</span><span class="p">)</span>
 <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">axhline</span><span class="p">(</span><span class="n">xi</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"GEV shape on annual maxima"</span><span class="p">)</span>
@@ -144,21 +304,32 @@ u
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"threshold u (mm per day)"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"100-year daily rain (mm)"</span><span class="p">)</span>
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"100-year level steadies near 190 mm above 25 mm"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/17-extreme-rain-9-0.png' alt='Chart: Shape near 0.2 from 25 mm up, then wide intervals; 100-year level steadies near 190 mm above 25 mm'></figure></div>
-<h2 id='do-the-tails-hold-goodness-of-fit'>Do the tails hold? Goodness of fit</h2>
-<p>The Anderson-Darling statistic is</p>
-<div class="math block">
-<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>n</mi><mo>&#x02212;</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mi>n</mi></mrow></mfrac><munder><mo>&#x02211;</mo><mi>i</mi></munder><mo stretchy="false">&#x00028;</mo><mn>2</mn><mi>i</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mi>ln</mi><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002B;</mo><mn>1</mn><mo>&#x02212;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo><mo stretchy="true" fence="true" form="postfix">]</mo></mrow></mrow></math>
-</div>
-<p>which weighs the tails more than KS does. Both go through the probability integral transform with the FITTED distribution. Their null distribution is not the textbook one, because the parameters were chosen to fit this very sample. So: simulate from the fit, refit on every simulated sample, recompute the statistic.</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/17-extreme-rain-11-0.png' alt='Chart: Shape near 0.2 from 25 mm up, then wide intervals; 100-year level steadies near 190 mm above 25 mm'></figure></div>
+<p>Choose 30 mm within the stable region. It retains 167 peaks, about 1.94 storms per year. The shape estimates from the two methods differ, but the difference is modest relative to their estimated spread.</p>
+<p><strong>Quick check.</strong> Your first storm peak was 40 mm and the cutoff was 30 mm. Which number goes into the GPD fit and which determines the event count?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The input to the fit is 10 mm. The original peak crosses 30 mm, so the storm adds one to the count.</p>
+</div></details>
+<h2 id='check-the-fit-and-the-extrapolation'>Check the fit and the extrapolation</h2>
+<h3>Would a record from the fitted tail look like this?</h3>
+<p>Use the probability integral transform from <a href="02-probability-by-simulation.html">Chapter 02</a>, applying the model CDF to observations. If the continuous model is correct and fixed in advance, the resulting probabilities are uniform. The <strong>Kolmogorov–Smirnov</strong> distance (KS) is the largest gap between the sample and model cumulative fractions. <strong>Anderson–Darling</strong> (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span>) emphasizes tail gaps, as in <a href="05-goodness-of-fit-2.html">Chapter 05</a>.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Sort the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> observations as <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></msub><mo>&#x0002C;</mo><mi>&#x02026;</mi><mo>&#x0002C;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo stretchy="false">&#x00029;</mo></mrow></msub></mrow></math></span>. With model CDF <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>F</mi></mrow></math></span>, pair the lower rank <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> with the upper rank <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0002B;</mo><mn>1</mn><mo>&#x02212;</mo><mi>i</mi></mrow></math></span>:
+<div class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>n</mi><mo>&#x02212;</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mi>n</mi></mrow></mfrac><munderover><mo>&#x02211;</mo><mrow><mi>i</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mi>n</mi></munderover><mo stretchy="false">&#x00028;</mo><mn>2</mn><mi>i</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mi>ln</mi><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002B;</mo><mn>1</mn><mo>&#x02212;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00029;</mo><mo stretchy="true" fence="true" form="postfix">]</mo></mrow><mo>&#x0002E;</mo></mrow></math></div>
+For sorted model probabilities <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.25</mn><mo>&#x0002C;</mo><mn>0.50</mn><mo>&#x0002C;</mo><mn>0.75</mn></mrow></math></span>, the pairs inside the logs are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>0.25</mn><mo>&#x0002C;</mo><mn>0.25</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>0.50</mn><mo>&#x0002C;</mo><mn>0.50</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>0.75</mn><mo>&#x0002C;</mo><mn>0.75</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>. The rank weights are 1, 3 and 5. In NumPy, <code>p[::-1]</code> reverses the array to form the upper-rank terms.</p>
+</div></details>
+<p>Fitting parameters to the observations helps the fitted distribution follow those observations. Use the same opportunity to fit in the reference experiment. Simulate records from the fitted model, refit each one, then score against its own fit. This gives an approximate <strong>null distribution</strong>, the distribution of the score under the fitted model and the same fitting procedure.</p>
+<p>Count scores at least as large as the observed one. If three simulated scores are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.1</mn><mo>&#x0002C;</mo><mn>0.3</mn><mo>&#x0002C;</mo><mn>0.4</mn></mrow></math></span> and the observed score is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.3</mn></mrow></math></span>, adding the observed score to numerator and denominator gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>3</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>0.75</mn></mrow></math></span>. In general, divide one plus the number of simulated scores at least as large by one plus the number of simulations.</p>
+<p>Define both scores using sorted model probabilities. In <code>ks_stat</code>, the empirical cumulative fraction jumps from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span> to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span> at rank <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span>, so check the distance on both sides of that jump.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">ad_stat</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">cdf</span><span class="p">):</span>
     <span class="n">p</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">cdf</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">v</span><span class="p">)));</span> <span class="n">m</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">v</span><span class="p">);</span> <span class="n">i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">m</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="o">-</span><span class="n">m</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">((</span><span class="mi">2</span> <span class="o">*</span> <span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">p</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">])))</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">ks_stat</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">cdf</span><span class="p">):</span>
     <span class="n">p</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">cdf</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">v</span><span class="p">)));</span> <span class="n">m</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">v</span><span class="p">);</span> <span class="n">i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">m</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="nb">max</span><span class="p">((</span><span class="n">i</span> <span class="o">/</span> <span class="n">m</span> <span class="o">-</span> <span class="n">p</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="p">(</span><span class="n">p</span> <span class="o">-</span> <span class="p">(</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">m</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
-
-<span class="k">def</span><span class="w"> </span><span class="nf">gev_gof</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">seed</span><span class="p">):</span>
+</code></pre></div>
+<p>These definitions produce no printed output. <code>ad_stat</code> combines the log terms described above. <code>ks_stat</code> checks the cumulative gaps just below and just above each observed value. Use both functions on the observations and on each simulated record.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">gev_gof</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">seed</span><span class="p">):</span>
     <span class="n">rg</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="n">seed</span><span class="p">)</span>
     <span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span> <span class="o">=</span> <span class="n">gev_fit</span><span class="p">(</span><span class="n">v</span><span class="p">)</span>
     <span class="n">obs</span> <span class="o">=</span> <span class="p">(</span><span class="n">ad_stat</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)),</span> <span class="n">ks_stat</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)))</span>
@@ -177,23 +348,48 @@ u
 <span class="n">tab</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="n">c_</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">A2</span><span class="o">=</span><span class="n">g</span><span class="p">[</span><span class="s2">"obs"</span><span class="p">][</span><span class="mi">0</span><span class="p">],</span> <span class="n">p_boot_AD</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"ad"</span><span class="p">]</span> <span class="o">&gt;=</span> <span class="n">g</span><span class="p">[</span><span class="s2">"obs"</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"ad"</span><span class="p">])),</span>
                              <span class="n">KS</span><span class="o">=</span><span class="n">g</span><span class="p">[</span><span class="s2">"obs"</span><span class="p">][</span><span class="mi">1</span><span class="p">],</span> <span class="n">p_boot_KS</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"ks"</span><span class="p">]</span> <span class="o">&gt;=</span> <span class="n">g</span><span class="p">[</span><span class="s2">"obs"</span><span class="p">][</span><span class="mi">1</span><span class="p">])</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"ks"</span><span class="p">])))</span> <span class="k">for</span> <span class="n">c_</span><span class="p">,</span> <span class="n">g</span> <span class="ow">in</span> <span class="n">res</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span><span class="o">.</span><span class="n">T</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">tab</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
-<span class="n">g</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="s2">"Monterrey"</span><span class="p">]</span>
+</code></pre><pre class='out'>                 A2  p_boot_AD     KS  p_boot_KS
+Monterrey     0.267      0.546  0.059      0.519
+Acapulco      0.313      0.464  0.064      0.470
+Villahermosa  0.531      0.119  0.079      0.119
+Mexico City   0.365      0.291  0.082      0.073</pre></div>
+<p>The table gives one observed score and bootstrap p-value for each test and city. The simulations also save their return levels for the uncertainty calculation below. For Monterrey, compare the fitted-model bootstrap with the fixed-parameter KS reference and with SciPy’s own refit procedure.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">g</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="s2">"Monterrey"</span><span class="p">]</span>
 <span class="n">naive_p</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">kstwo</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"ks"</span><span class="p">],</span> <span class="n">n</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Monterrey: naive KS p for the observed D = </span><span class="si">{</span><span class="n">stats</span><span class="o">.</span><span class="n">kstwo</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s1">'obs'</span><span class="p">][</span><span class="mi">1</span><span class="p">],</span><span class="w"> </span><span class="n">n</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, bootstrap p = </span><span class="si">{</span><span class="n">tab</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="s1">'Monterrey'</span><span class="p">,</span><span class="w"> </span><span class="s1">'p_boot_KS'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"under the fitted model, naive KS p-values fall below 0.05 in </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">naive_p</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">.05</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> % of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">naive_p</span><span class="p">)</span><span class="si">}</span><span class="s2"> simulated samples, and below 0.5 in </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">naive_p</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">.5</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> %"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"critical KS (95%): naive"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">kstwo</span><span class="o">.</span><span class="n">isf</span><span class="p">(</span><span class="mf">.05</span><span class="p">,</span> <span class="n">n</span><span class="p">),</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"| bootstrap"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">g</span><span class="p">[</span><span class="s2">"ks"</span><span class="p">],</span> <span class="mf">.95</span><span class="p">),</span> <span class="mi">3</span><span class="p">))</span>
 <span class="n">sg_chk</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">goodness_of_fit</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">known_params</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">statistic</span><span class="o">=</span><span class="s2">"ad"</span><span class="p">,</span> <span class="n">n_mc_samples</span><span class="o">=</span><span class="mi">150</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">3</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"scipy.stats.goodness_of_fit (150 refits): A2 = </span><span class="si">{</span><span class="n">sg_chk</span><span class="o">.</span><span class="n">statistic</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, p = </span><span class="si">{</span><span class="n">sg_chk</span><span class="o">.</span><span class="n">pvalue</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</code></pre><pre class='out'>                 A2  p_boot_AD     KS  p_boot_KS
-Monterrey     0.267      0.546  0.059      0.519
-Acapulco      0.313      0.464  0.064      0.470
-Villahermosa  0.531      0.119  0.079      0.119
-Mexico City   0.365      0.291  0.082      0.073
-Monterrey: naive KS p for the observed D = 0.910, bootstrap p = 0.519
+</code></pre><pre class='out'>Monterrey: naive KS p for the observed D = 0.910, bootstrap p = 0.519
 under the fitted model, naive KS p-values fall below 0.05 in 1.5 % of 400 simulated samples, and below 0.5 in 6 %
 critical KS (95%): naive 0.144 | bootstrap 0.088
 scipy.stats.goodness_of_fit (150 refits): A2 = 0.267, p = 0.60</pre></div>
-<p>Monterrey passes: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mn>0.267</mn></mrow></math></span> with bootstrap p = 0.55, KS with p = 0.52. The trap is in the naive KS. Its p-value for the observed distance is 0.91, because it compares the data with a curve fitted to them. Simulating from the fitted model, naive KS p-values fall below 0.05 in only 1.5% of 400 samples, not 5%, and below 0.5 in 6% of them, not 50%. The 95% critical distance is 0.144 for the naive table and 0.088 when the refit is included, so with the naive table you could reject nothing. <code>scipy.stats.goodness_of_fit</code> does the same refitting and agrees (p = 0.60 with 150 samples). The other cities pass too, with Villahermosa and Mexico City nearest to rejection (KS p = 0.12 and 0.07). That is eight tests without correction, and a small p-value for Mexico City is not a surprise given the next section.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Monterrey diagnostic</th>
+<th style="text-align:right">Fixed-parameter KS reference</th>
+<th style="text-align:right">Bootstrap with refits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Observed KS p-value</td>
+<td style="text-align:right">0.910</td>
+<td style="text-align:right">0.519</td>
+</tr>
+<tr>
+<td>KS cutoff for an upper 5% test</td>
+<td style="text-align:right">0.144</td>
+<td style="text-align:right">0.088</td>
+</tr>
+</tbody>
+</table></div>
+<p>In 400 repetitions the fixed-parameter KS p-value falls below 0.05 only 1.5% of the time. It falls below 0.5 only 6% of the time. Using the table here makes it harder to reject a poor fit.</p>
+<p>Monterrey's observed Anderson–Darling score is 0.267 with bootstrap p-value 0.546. The p-value is the estimated probability of seeing a score at least as large under the null experiment. The SciPy repetition gives p-value 0.60 with 150 refits. Different simulation draws can change the estimate.</p>
+<p>For the other cities, both tests give p-values above 0.05. Villahermosa and Mexico City have the smallest KS p-values, 0.119 and 0.073. These are individual diagnostics across eight tests with no multiplicity adjustment. Compatibility with observed maxima leaves open substantial uncertainty about unobserved extremes.</p>
+<p>A <strong>QQ plot</strong> pairs model quantiles with observed values of corresponding rank. Plot those pairs and an envelope from fixed-model simulations for each rank. Then plot estimated return levels against the return period, with intervals from fits to simulated samples.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span> <span class="o">=</span> <span class="n">g</span><span class="p">[</span><span class="s2">"fit"</span><span class="p">]</span>
 <span class="n">xs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">x</span><span class="p">);</span> <span class="n">pp</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">n</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mf">.5</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span>
 <span class="n">model_q</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="n">pp</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)</span>
@@ -215,9 +411,9 @@ scipy.stats.goodness_of_fit (150 refits): A2 = 0.267, p = 0.60</pre></div>
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_xscale</span><span class="p">(</span><span class="s2">"log"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"return period (years)"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"daily rain (mm)"</span><span class="p">)</span>
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Return level plot, Monterrey"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper left"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/17-extreme-rain-13-0.png' alt='Chart: QQ plot: the top point is the fit; Return level plot, Monterrey'></figure></div>
-<p>The QQ plot is the picture behind the numbers. The points follow the line to about 100 mm. The largest day, 185 mm, is far below the 257 mm that the fit gives for the top point, but still inside the band. A sample of 86 maxima from the fitted model often has a largest value much above or much below its expected value, which is why one extreme point cannot reject a heavy-tailed fit. The return level plot shows the same fit on a log scale for the return period.</p>
-<p>The threshold side gets the same treatment on the Pareto fit of the peaks above 30 mm, with refitting in every simulation:</p>
+</code></pre></div></details><figure><img loading='lazy' src='img/17-extreme-rain-19-0.png' alt='Chart: QQ plot: the top point is the fit; Return level plot, Monterrey'></figure></div>
+<p>In the QQ plot, the values track the diagonal up to about 100 mm. The largest observed value is about 185 mm, below the model quantile of about 257 mm for that rank, but inside the simulated envelope. This envelope describes variation at individual ranks. The return-level panel describes estimation uncertainty instead.</p>
+<p>Now repeat the Anderson–Darling refit check for the threshold excesses. In the code, the <code>lambda</code> expressions make short functions that evaluate a CDF at the parameters of the current fit.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">u0</span> <span class="o">=</span> <span class="mi">30</span>
 <span class="n">pk</span> <span class="o">=</span> <span class="n">peaks</span><span class="p">(</span><span class="n">mon</span><span class="p">,</span> <span class="n">u0</span><span class="p">);</span> <span class="n">exc</span> <span class="o">=</span> <span class="n">pk</span> <span class="o">-</span> <span class="n">u0</span><span class="p">;</span> <span class="n">xg</span><span class="p">,</span> <span class="n">sgg</span> <span class="o">=</span> <span class="n">gpd_fit</span><span class="p">(</span><span class="n">exc</span><span class="p">);</span> <span class="n">lam</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">pk</span><span class="p">)</span> <span class="o">/</span> <span class="n">yrs</span>
 <span class="n">cdf_g</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n">stats</span><span class="o">.</span><span class="n">genpareto</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="n">b</span><span class="p">)</span>
@@ -228,8 +424,13 @@ scipy.stats.goodness_of_fit (150 refits): A2 = 0.267, p = 0.60</pre></div>
     <span class="n">sa</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">ad_stat</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">cdf_g</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">a2_</span><span class="p">,</span> <span class="n">b2_</span><span class="p">)))</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">pk</span><span class="p">)</span><span class="si">}</span><span class="s2"> storms above </span><span class="si">{</span><span class="n">u0</span><span class="si">}</span><span class="s2"> mm (</span><span class="si">{</span><span class="n">lam</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> per year); GPD xi = </span><span class="si">{</span><span class="n">xg</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, sigma = </span><span class="si">{</span><span class="n">sgg</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> mm; A2 = </span><span class="si">{</span><span class="n">obs_ad</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, bootstrap p = </span><span class="si">{</span><span class="p">(</span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">sa</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">obs_ad</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">301</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>167 storms above 30 mm (1.94 per year); GPD xi = 0.197, sigma = 17.4 mm; A2 = 0.183, bootstrap p = 0.94</pre></div>
-<p>The Pareto fit passes with a p-value of 0.94, almost too good, which is what a test with 167 points and a flexible two-parameter family should give for a correct model about as often as any other value.</p>
-<h2 id='return-levels-with-honest-intervals'>Return levels with honest intervals</h2>
+<p>The GPD bootstrap p-value is 0.94. The observed score is small compared with most refitted simulations. A high p-value is compatible with the fitted model. It leaves uncertainty about assumed storm independence and the probabilities far beyond the data.</p>
+<p><strong>Quick check.</strong> Why estimate a new shape in each simulated record?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The observed score was computed after adjusting the shape to those observations. Repeating that adjustment makes the simulated scores comparable.</p>
+</div></details>
+<h3>How far beyond the record can you quote a level?</h3>
+<p>Read down the next table to compare more and less extreme targets. The 5th and 95th percentiles of the refitted levels form a central 90% bootstrap interval under the GEV procedure. The GPD column is a second set of point estimates, and the separate city table gives medians of the refitted GEV levels.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">Ts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">10</span><span class="p">,</span> <span class="mi">50</span><span class="p">,</span> <span class="mi">100</span><span class="p">,</span> <span class="mi">200</span><span class="p">])</span>
 <span class="n">lv</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">isf</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">Ts</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)</span>
 <span class="n">lo</span><span class="p">,</span> <span class="n">hi</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="s2">"Monterrey"</span><span class="p">][</span><span class="s2">"rl"</span><span class="p">],</span> <span class="p">[</span><span class="mf">.05</span><span class="p">,</span> <span class="mf">.95</span><span class="p">],</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
@@ -251,10 +452,85 @@ Monterrey       218  149       330
 Acapulco        355  275  94275912
 Villahermosa    498  271      1091
 Mexico City      69   56        87</pre></div>
-<p>The 100-year daily rain in Monterrey is 216 mm from the GEV, with a 90% interval of 149 to 330 mm, almost a factor of two. The GPD says 191 mm. The two methods agree inside the intervals, and the larger source of disagreement is the one the data cannot settle, the shape. The largest observed day, 185 mm in 1943 (Monterrey, 24 September), would be a 62-year event under this fit. An interval for 200 years is wide as well, 170 to 451 mm.</p>
-<p>The same calculation for the other cities gives, for the 100-year level, 69 mm in Mexico City (56 to 87), 498 in Villahermosa (271 to 1091) and 355 in Acapulco, whose upper bound is 94 million mm. That last number is not a forecast: some bootstrap refits ran to an enormous shape, and it tells you that the fit has no upper bound that the data can see. An interval that says &quot;anything&quot; is an honest report.</p>
-<h2 id='is-the-climate-the-same-all-along-stationarity-and-what-era5-is'>Is the climate the same all along? Stationarity and what ERA5 is</h2>
-<p>Return levels assume that every year is a draw from one distribution. Test it by letting the GEV location move linearly with time, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi><mo stretchy="false">&#x00028;</mo><mi>t</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><msub><mi>&#x003BC;</mi><mn>0</mn></msub><mo>&#x0002B;</mo><msub><mi>&#x003BC;</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><mi>t</mi><mo>&#x02212;</mo><mn>1983</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>10</mn></mrow></math></span>, and comparing the likelihoods with a <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>1</mn><mn>2</mn></msubsup></mrow></math></span> (the extra parameter is not on a boundary).</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Return period (years)</th>
+<th style="text-align:right">GEV level (mm)</th>
+<th style="text-align:right">GEV bootstrap interval (mm)</th>
+<th style="text-align:right">GPD level (mm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">10</td>
+<td style="text-align:right">100</td>
+<td style="text-align:right">85–118</td>
+<td style="text-align:right">100</td>
+</tr>
+<tr>
+<td style="text-align:right">50</td>
+<td style="text-align:right">173</td>
+<td style="text-align:right">128–240</td>
+<td style="text-align:right">159</td>
+</tr>
+<tr>
+<td style="text-align:right">100</td>
+<td style="text-align:right">216</td>
+<td style="text-align:right">149–330</td>
+<td style="text-align:right">191</td>
+</tr>
+<tr>
+<td style="text-align:right">200</td>
+<td style="text-align:right">269</td>
+<td style="text-align:right">170–451</td>
+<td style="text-align:right">228</td>
+</tr>
+</tbody>
+</table></div>
+<p>The GPD estimates fall within the displayed GEV intervals. As you go farther out, different fitted shapes translate into much larger spreads in rainfall. These intervals condition on the fitted model and omit uncertainty about the weather reconstruction.</p>
+<p>The record day of 185.3 mm corresponds to about a 62-year return period under the fitted GEV. That comparison comes from evaluating its survival probability and taking the reciprocal.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>City</th>
+<th style="text-align:right">100-year bootstrap median (mm)</th>
+<th style="text-align:right">Central 90% interval (mm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Acapulco</td>
+<td style="text-align:right">355</td>
+<td style="text-align:right">275–94,275,912</td>
+</tr>
+<tr>
+<td>Mexico City</td>
+<td style="text-align:right">69</td>
+<td style="text-align:right">56–87</td>
+</tr>
+<tr>
+<td>Monterrey</td>
+<td style="text-align:right">218</td>
+<td style="text-align:right">149–330</td>
+</tr>
+<tr>
+<td>Villahermosa</td>
+<td style="text-align:right">498</td>
+<td style="text-align:right">271–1091</td>
+</tr>
+</tbody>
+</table></div>
+<p>Treat the Acapulco interval as a diagnostic failure. Some Acapulco refits produced enormous shape estimates. With one default fit per sample, we cannot separate optimisation failures from sampling variation. Before using this interval or its fit tests, repeat those fits from several starting shapes, require positive scale and valid support for every observation, compare log likelihoods and report how often the estimated tail changes. The upper endpoint signals unstable extrapolation from this fitting procedure and has no credible interpretation as a rainfall forecast.</p>
+<h2 id='check-whether-the-annual-distribution-is-stable'>Check whether the annual distribution is stable</h2>
+<p><strong>Stationarity</strong> here means a common probability distribution across years. Could the typical annual maximum have shifted? Fit a second GEV in which only location changes with time. For a slope of 1 mm per decade, relative to its value in 1983, the location is 1 mm lower in 1973 and 1 mm higher in 1993.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>&#x003BC;</mi><mo stretchy="false">&#x00028;</mo><mi>t</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><msub><mi>&#x003BC;</mi><mn>0</mn></msub><mo>&#x0002B;</mo><msub><mi>&#x003BC;</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><mi>t</mi><mo>&#x02212;</mo><mn>1983</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>10</mn><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> is calendar year, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003BC;</mi><mn>0</mn></msub></mrow></math></span> is location in the reference year, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003BC;</mi><mn>1</mn></msub></mrow></math></span> is the location change in mm per decade. Compare twice the gain in maximized log-likelihood with an approximate chi-square distribution with one degree of freedom, for the one extra coefficient under regularity conditions. This is the likelihood-ratio test from <a href="05-goodness-of-fit-2.html">Chapter 05</a>. It only checks the specified location trend.</p>
+<p>Run the two fits for each city. Read the slope in mm per decade alongside the p-value, and use the split-period means as descriptive context.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The optimizer starts at the constant-location fit with zero slope, holds shape and scale common across years and checks positive support at each year. The trend likelihood as written uses nonzero shape. The chi-square approximation depends on regular likelihood behaviour, so a result from an unstable fit would warrant simulation and refitting before use.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">t_all</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1940</span><span class="p">,</span> <span class="mi">2026</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">nll_trend</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">t</span><span class="p">):</span>
     <span class="n">xi_</span><span class="p">,</span> <span class="n">m0</span><span class="p">,</span> <span class="n">m1</span><span class="p">,</span> <span class="n">sg</span> <span class="o">=</span> <span class="n">p</span>
@@ -280,8 +556,46 @@ Acapulco                    2.908   2.568  0.109       122.574     127.504  69.1
 Mexico City                 1.235  19.034  0.000        28.674      35.183   8.240    10.265
 Monterrey                   0.468   0.603  0.437        58.097      59.036  34.141    32.965
 Villahermosa                0.884   4.372  0.037        70.710      71.749  51.355    47.084</pre></div>
-<p>Monterrey shows nothing: a slope of 0.5 mm per decade, likelihood ratio 0.60, p = 0.44. Mexico City has a clear rise, 1.2 mm per decade, LR = 19.0, p below 0.001, with the mean annual maximum going from 28.7 mm before 1979 to 35.2 mm since. Villahermosa has p = 0.037 and Acapulco 0.11. With four cities tested, one p of 0.04 is not news.</p>
-<p>The Mexico City rise could be real (a larger city, a warmer atmosphere that holds more water), or it could be the data. ERA5 is a reanalysis: a weather model that absorbs observations. Before 1979 there were no satellite radiances, and the observations it absorbed changed over the decades, so the quality of the product, and its habit of smoothing storms, changed with them. A trend in a reanalysis extreme can be a trend in the number and kind of observations. I cannot separate the two with this file. What I can do is check how much it matters for Monterrey, and the answer is little.</p>
+</div></details>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>City</th>
+<th style="text-align:right">Location slope (mm per decade)</th>
+<th style="text-align:right">Likelihood-ratio score</th>
+<th style="text-align:right">Approximate p-value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Acapulco</td>
+<td style="text-align:right">2.908</td>
+<td style="text-align:right">2.568</td>
+<td style="text-align:right">0.109</td>
+</tr>
+<tr>
+<td>Mexico City</td>
+<td style="text-align:right">1.235</td>
+<td style="text-align:right">19.034</td>
+<td style="text-align:right">&lt;0.001</td>
+</tr>
+<tr>
+<td>Monterrey</td>
+<td style="text-align:right">0.468</td>
+<td style="text-align:right">0.603</td>
+<td style="text-align:right">0.437</td>
+</tr>
+<tr>
+<td>Villahermosa</td>
+<td style="text-align:right">0.884</td>
+<td style="text-align:right">4.372</td>
+<td style="text-align:right">0.037</td>
+</tr>
+</tbody>
+</table></div>
+<p>The Monterrey result provides little evidence for this trend. Mexico City's annual maxima average 28.7 mm before 1979 and 35.2 mm since. Its fitted location also rises. With four cities tested, a result like Villahermosa's deserves caution.</p>
+<p>A change in the atmosphere, urban development or the observations assimilated by ERA5 could contribute to a trend. The observing system changes over the record, including the availability of satellite radiances. The grid can also smooth local storms. The rainfall file alone cannot separate these explanations.</p>
+<p>Plot Monterrey and Mexico City through time. The straight lines summarize changes in the observed maxima by least squares. The dashed boundary marks the split used for the satellite-era comparison.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mf">3.8</span><span class="p">),</span> <span class="n">sharex</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="k">for</span> <span class="n">a_</span><span class="p">,</span> <span class="n">city</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">ax</span><span class="p">,</span> <span class="p">[</span><span class="s2">"Monterrey"</span><span class="p">,</span> <span class="s2">"Mexico City"</span><span class="p">],</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">]):</span>
     <span class="n">v</span> <span class="o">=</span> <span class="n">am</span><span class="p">[</span><span class="n">city</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
@@ -290,7 +604,8 @@ Villahermosa                0.884   4.372  0.037        70.710      71.749  51.3
     <span class="n">a_</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">t_all</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">poly1d</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">polyfit</span><span class="p">(</span><span class="n">t_all</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="mi">1</span><span class="p">))(</span><span class="n">t_all</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"straight line"</span><span class="p">)</span>
     <span class="n">a_</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="n">top</span><span class="o">=</span><span class="mf">1.5</span> <span class="o">*</span> <span class="n">v</span><span class="o">.</span><span class="n">max</span><span class="p">());</span> <span class="n">a_</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"year"</span><span class="p">);</span> <span class="n">a_</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"largest daily rain (mm)"</span><span class="p">);</span> <span class="n">a_</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">city</span><span class="si">}</span><span class="s2">: "</span> <span class="o">+</span> <span class="p">(</span><span class="s2">"no trend"</span> <span class="k">if</span> <span class="n">city</span> <span class="o">==</span> <span class="s2">"Monterrey"</span> <span class="k">else</span> <span class="s2">"a rise that is hard to trust"</span><span class="p">));</span> <span class="n">a_</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper center"</span><span class="p">,</span> <span class="n">ncol</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">7</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/17-extreme-rain-21-0.png' alt='Chart: {city}: '></figure></div>
+</code></pre></div></details><figure><img loading='lazy' src='img/17-extreme-rain-27-0.png' alt='Chart: {city}: '></figure></div>
+<p>Use the scatter around the lines to judge how much annual variation remains. Now fit Monterrey again using only the later years. Compare return levels and use the share of zero-rain days by decade as a separate check on whether the early record behaves differently.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">pos</span> <span class="o">=</span> <span class="p">(</span><span class="n">t_all</span> <span class="o">&gt;=</span> <span class="mi">1979</span><span class="p">)</span>
 <span class="n">xs_</span> <span class="o">=</span> <span class="n">am</span><span class="p">[</span><span class="s2">"Monterrey"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
 <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"all 86 years"</span><span class="p">,</span> <span class="n">xs_</span><span class="p">),</span> <span class="p">(</span><span class="s2">"1979-2025 only"</span><span class="p">,</span> <span class="n">xs_</span><span class="p">[</span><span class="n">pos</span><span class="p">])]:</span>
@@ -301,9 +616,36 @@ Villahermosa                0.884   4.372  0.037        70.710      71.749  51.3
 </code></pre><pre class='out'>Monterrey, all 86 years: xi = 0.29, 100-year level 216 mm, 20-year 127 mm
 Monterrey, 1979-2025 only: xi = 0.28, 100-year level 210 mm, 20-year 125 mm
 share of days with 0 mm by decade, Monterrey: {1940: 49, 1950: 59, 1960: 58, 1970: 53, 1980: 58, 1990: 58, 2000: 61, 2010: 59, 2020: 57}</pre></div>
-<p>Using only the satellite era moves the 100-year level for Monterrey from 216 to 210 mm and the 20-year level from 127 to 125 mm. The share of dry days is 49% in the 1940s against 53 to 61% in later decades, which is another small sign that the earliest years behave differently. For Monterrey I would use all 86 years and say that the interval is wider than it looks. For Mexico City I would not quote one fixed return level at all.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Monterrey sample</th>
+<th style="text-align:right">Shape</th>
+<th style="text-align:right">20-year level (mm)</th>
+<th style="text-align:right">100-year level (mm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full record</td>
+<td style="text-align:right">0.29</td>
+<td style="text-align:right">127</td>
+<td style="text-align:right">216</td>
+</tr>
+<tr>
+<td>1979–2025</td>
+<td style="text-align:right">0.28</td>
+<td style="text-align:right">125</td>
+<td style="text-align:right">210</td>
+</tr>
+</tbody>
+</table></div>
+<p>The later-only fit gives similar levels. Zero rainfall occurs on 49% of rows in the 1940s versus 53–61% in subsequent decades. Retain the full Monterrey record for the example, with uncertainty about changes in the underlying data in addition to the bootstrap spread. For Mexico City, investigate the source of the change before quoting a stationary return level.</p>
 <h2 id='a-rain-trigger-policy-and-its-price'>A rain-trigger policy and its price</h2>
-<p>A parametric (index) policy pays a fixed amount when the index crosses a trigger, without a loss adjuster. Suppose it pays USD 1,000,000 if the largest daily rain of the year in the Monterrey grid cell reaches 100 mm. The fair premium is the probability times the payout. The insurer adds a loading for risk and for the uncertainty it cannot remove.</p>
+<h3>What annual probability belongs in the price?</h3>
+<p>Assume an annual contract pays USD 1 million once if the annual maximum in the Monterrey grid cell reaches 100 mm. The <strong>fair premium</strong> is the expected payout, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mi>L</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> is the annual trigger probability and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>L</mi></mrow></math></span> is the fixed payout. A <strong>loading</strong> is an amount charged above the fair premium. With proportional loading <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math></span>, the charged price is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>a</mi><mo stretchy="false">&#x00029;</mo><mi>p</mi><mi>L</mi></mrow></math></span>.</p>
+<p>For example, a 10% chance of a USD 1,000 payout gives a fair premium of USD 100. With a 30% loading, the price is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.30</mn><mo>&#x000D7;</mo><mn>100</mn><mo>&#x0003D;</mo><mn>130</mn></mrow></math></span> dollars.</p>
+<p>Count years at or above the trigger and compare that observed fraction with the model survival function <code>sf</code>. For a continuous fit, reaching and strictly exceeding the trigger have the same probability. To see how estimation uncertainty affects the price, refit simulated records and compute the trigger probability for each refit.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">trig</span><span class="p">,</span> <span class="n">pay</span><span class="p">,</span> <span class="n">load</span> <span class="o">=</span> <span class="mf">100.0</span><span class="p">,</span> <span class="mi">1_000_000</span><span class="p">,</span> <span class="mf">0.30</span>
 <span class="n">emp</span> <span class="o">=</span> <span class="p">(</span><span class="n">x</span> <span class="o">&gt;=</span> <span class="n">trig</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
 <span class="n">p_hat</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trig</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)</span>
@@ -319,20 +661,112 @@ share of days with 0 mm by decade, Monterrey: {1940: 49, 1950: 59, 1960: 58, 197
   empirical      fair premium USD  116,279   with 30% loading USD  151,163
   GEV fit        fair premium USD   98,932   with 30% loading USD  128,611
   GEV upper 95%  fair premium USD  138,380   with 30% loading USD  179,894</pre></div>
-<p>In 10 of 86 years the maximum reached 100 mm: 11.6% empirically, 9.9% from the fit, with a 90% interval of 6.3 to 13.8%. The fair premium is USD 98,932 from the fit and USD 116,279 empirically. With a 30% loading (an assumption, as is everything about the payout), the fit gives USD 128,611 and the upper 95% bound USD 179,894. An insurer that charges for the uncertainty charges about 40% above the central price. Which number you quote is a business decision, not a statistical one, and the chapter's job is to let you see its range.</p>
-<p>Now the part that data cannot tell you. ERA5 is a grid-box average of about 25 km. A convective storm that drops 150 mm on one block may show as 80 mm in the box. If the contract is written on the ERA5 index and priced on the ERA5 distribution, price and payout are consistent, but the customer's flood and the index will not always match (basis risk). If instead the trigger is a number of millimetres at a rain gauge and you price it from ERA5, the probability is too low. Suppose a gauge reads <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> times what ERA5 shows on extreme days. I have no gauge to measure <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> here: the values are assumptions.</p>
+<p>The record reaches the trigger in 10 of 86 years.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Probability estimate</th>
+<th style="text-align:right">Annual probability (%)</th>
+<th style="text-align:right">Fair premium (USD)</th>
+<th style="text-align:right">With 30% loading (USD)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Observed fraction</td>
+<td style="text-align:right">11.6</td>
+<td style="text-align:right">116,279</td>
+<td style="text-align:right">151,163</td>
+</tr>
+<tr>
+<td>GEV fit</td>
+<td style="text-align:right">9.89</td>
+<td style="text-align:right">98,932</td>
+<td style="text-align:right">128,611</td>
+</tr>
+<tr>
+<td>GEV bootstrap 95th percentile</td>
+<td style="text-align:right">13.84</td>
+<td style="text-align:right">138,380</td>
+<td style="text-align:right">179,894</td>
+</tr>
+</tbody>
+</table></div>
+<p>The central 90% bootstrap interval for annual probability runs from 6.27% to 13.84%. Pricing at the upper endpoint lifts the loaded price by about 40% relative to pricing at the fitted probability. The loading and the choice of probability are business assumptions.</p>
+<h3>What changes when you replace the grid with a gauge?</h3>
+<p>ERA5 represents an area roughly 25 km across. As an illustration, a local storm that drops 150 mm at a plant could appear as 80 mm in the grid product. <strong>Basis risk</strong> is the risk that the index payout differs from the loss the customer experiences. A grid-index contract can be internally consistent and still miss a damaging local storm.</p>
+<p>Suppose a gauge reads <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> times the ERA5 value on extreme days. Then a gauge trigger <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span> is equivalent in this scenario to a grid trigger <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x0002F;</mo><mi>k</mi></mrow></math></span>. For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x0003D;</mo><mn>100</mn></mrow></math></span> mm and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>1.25</mn></mrow></math></span>, divide to get 80 mm, which is crossed more often. The values of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> are sensitivity assumptions because this file contains no collocated gauge record.</p>
+<p>Evaluate the survival function at the converted trigger. Read the last column as the price divided by the price for the ERA5-index contract with the same loading.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rows</span> <span class="o">=</span> <span class="p">{}</span>
 <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.2</span><span class="p">,</span> <span class="mf">1.4</span><span class="p">):</span>
     <span class="n">p</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trig</span> <span class="o">/</span> <span class="n">k</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)</span>
     <span class="n">rows</span><span class="p">[</span><span class="sa">f</span><span class="s2">"gauge reads </span><span class="si">{</span><span class="n">k</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> x ERA5"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">annual_prob_pct</span><span class="o">=</span><span class="mi">100</span> <span class="o">*</span> <span class="n">p</span><span class="p">,</span> <span class="n">fair_premium</span><span class="o">=</span><span class="n">p</span> <span class="o">*</span> <span class="n">pay</span><span class="p">,</span> <span class="n">premium_with_load</span><span class="o">=</span><span class="n">p</span> <span class="o">*</span> <span class="n">pay</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">load</span><span class="p">),</span> <span class="n">x_vs_ERA5_price</span><span class="o">=</span><span class="n">p</span> <span class="o">/</span> <span class="n">p_hat</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">rows</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"the same 100 mm trigger read as an ERA5 value, its 100-year return period would be"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trig</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)),</span> <span class="s2">"years;"</span><span class="p">,</span> <span class="s2">"at k = 1.4 it is"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trig</span> <span class="o">/</span> <span class="mf">1.4</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)),</span> <span class="s2">"years"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"the same 100 mm trigger read as an ERA5 value, its return period is"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trig</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)),</span> <span class="s2">"years;"</span><span class="p">,</span> <span class="s2">"at k = 1.4 it is"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trig</span> <span class="o">/</span> <span class="mf">1.4</span><span class="p">,</span> <span class="o">-</span><span class="n">xi_</span><span class="p">,</span> <span class="n">mu_</span><span class="p">,</span> <span class="n">sg_</span><span class="p">)),</span> <span class="s2">"years"</span><span class="p">)</span>
 </code></pre><pre class='out'>                        annual_prob_pct  fair_premium  premium_with_load  x_vs_ERA5_price
 gauge reads 1.0 x ERA5             9.89      98931.53          128610.98             1.00
 gauge reads 1.2 x ERA5            15.97     159716.04          207630.85             1.61
 gauge reads 1.4 x ERA5            23.25     232462.44          302201.17             2.35
-the same 100 mm trigger read as an ERA5 value, its 100-year return period would be 10 years; at k = 1.4 it is 4 years</pre></div>
-<p>With the trigger read as a value in the ERA5 data, the premium is consistent. With the trigger read at a gauge that sees 1.2 times what ERA5 sees on extreme days, the annual probability goes from 9.9% to 16.0%, and the premium (with loading) from USD 128,611 to 207,631. At 1.4 it is 23.3% and USD 302,201, 2.35 times the ERA5 price. The 100 mm event has a return period of 10 years in ERA5 and of 4 years if the gauge reads 1.4 times higher. ERA5 smoothing therefore makes extremes look rarer, and a price built on it too low whenever the contract refers to real ground values. A good contract defines the index (the data set, the grid cell, the day boundary) in writing, and prices the same index.</p>
+the same 100 mm trigger read as an ERA5 value, its return period is 10 years; at k = 1.4 it is 4 years</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Assumed gauge/grid ratio</th>
+<th style="text-align:right">Annual probability (%)</th>
+<th style="text-align:right">Loaded premium (USD)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1.0</td>
+<td style="text-align:right">9.89</td>
+<td style="text-align:right">128,611</td>
+</tr>
+<tr>
+<td style="text-align:right">1.2</td>
+<td style="text-align:right">15.97</td>
+<td style="text-align:right">207,631</td>
+</tr>
+<tr>
+<td style="text-align:right">1.4</td>
+<td style="text-align:right">23.25</td>
+<td style="text-align:right">302,201</td>
+</tr>
+</tbody>
+</table></div>
+<p>At <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>1.4</mn></mrow></math></span> the loaded premium is 2.35 times the grid price. The 100 mm trigger corresponds to roughly a 10-year return period on the grid and roughly four years in that gauge scenario.</p>
+<p>Write the data product or gauge, location and day boundary into the contract and estimate the probability for that same index.</p>
+<p><strong>Quick check.</strong> If plants flood below the grid trigger, will raising the premium fix the mismatch?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The premium changes what the customer pays. The mismatch remains until the index or trigger better tracks the loss the contract is intended to cover.</p>
+</div></details>
+<h3>Before you practise</h3>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you need to</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Estimate an annual exceedance from yearly maxima</td>
+<td>GEV and its survival function</td>
+</tr>
+<tr>
+<td>Retain several storms in a year</td>
+<td>Declustered peaks and a GPD fit to excesses</td>
+</tr>
+<tr>
+<td>Compare an observed fit score with a reference</td>
+<td>Simulate, refit and score</td>
+</tr>
+<tr>
+<td>Price an annual fixed payout</td>
+<td>Match the index, then multiply probability by payout</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='exercises'>Exercises</h2>
 <p>Exercise 17.1. Write <code>gev_level(c, loc, scale, T)</code>: the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span>-year return level for scipy's shape <code>c</code> (remember <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>c</mi></mrow></math></span>), from the formula, without calling scipy's distribution. Handle <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BE;</mi></mrow></math></span> close to 0 with the Gumbel limit.</p>
 <div class='cell'><div class='exercise' id='ex-17.1'><p class='exn'>Exercise 17.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">gev_level</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">loc</span><span class="p">,</span> <span class="n">scale</span><span class="p">,</span> <span class="n">T</span><span class="p">):</span>
@@ -356,7 +790,7 @@ the same 100 mm trigger read as an ERA5 value, its 100-year return period would 
         <span class="k">return</span> <span class="n">loc</span> <span class="o">-</span> <span class="n">scale</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">y</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">loc</span> <span class="o">+</span> <span class="n">scale</span> <span class="o">/</span> <span class="n">xi</span> <span class="o">*</span> <span class="p">(</span><span class="n">y</span> <span class="o">**</span> <span class="p">(</span><span class="o">-</span><span class="n">xi</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p>Exercise 17.2. Write <code>ad_statistic(x, cdf)</code>, the Anderson-Darling <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> of a sample against a distribution function, using the formula above.</p>
+<p>Exercise 17.2. Write <code>ad_statistic(x, cdf)</code>, the Anderson-Darling <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> of a sample against a distribution function, using the formula in the folded explanation under “Would a record from the fitted tail look like this?”</p>
 <div class='cell'><div class='exercise' id='ex-17.2'><p class='exn'>Exercise 17.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">ad_statistic</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">cdf</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Anderson-Darling A2 of the sample x against the distribution function cdf."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -375,7 +809,7 @@ the same 100 mm trigger read as an ERA5 value, its 100-year return period would 
     <span class="n">m</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">p</span><span class="p">);</span> <span class="n">i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">m</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="o">-</span><span class="n">m</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">((</span><span class="mi">2</span> <span class="o">*</span> <span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">p</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">])))</span>
 </code></pre></div></details></div>
-<p>The check calls <code>cdf</code> on arrays, so use vectorised functions in your solution.</p>
+<p>The check calls <code>cdf</code> on arrays, so use a function that evaluates an entire array at once.</p>
 <p>Exercise 17.3. Write <code>boot_pvalue(obs, sims)</code>: the parametric-bootstrap p-value for a statistic that grows with misfit, counting the observed value among the simulated ones.</p>
 <div class='cell'><div class='exercise' id='ex-17.3'><p class='exn'>Exercise 17.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">boot_pvalue</span><span class="p">(</span><span class="n">obs</span><span class="p">,</span> <span class="n">sims</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Fraction of statistics at least as large as obs, with obs itself counted among them."""</span>
@@ -392,7 +826,7 @@ the same 100 mm trigger read as an ERA5 value, its 100-year return period would 
     <span class="n">sims</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">sims</span><span class="p">)</span>
     <span class="k">return</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">sims</span> <span class="o">&gt;=</span> <span class="n">obs</span><span class="p">))</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">sims</span><span class="p">))</span>
 </code></pre></div></details></div>
-<p>Exercise 17.4. Write <code>decluster(values, u)</code>: the maximum of each run of consecutive values above <code>u</code>, as an array in time order. Treat NaN as below the threshold.</p>
+<p>Exercise 17.4. Write <code>decluster(values, u)</code>: the maximum of each run of consecutive values above <code>u</code>, as an array in time order. Treat a NaN (missing value) as below the threshold.</p>
 <div class='cell'><div class='exercise' id='ex-17.4'><p class='exn'>Exercise 17.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">decluster</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">u</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Maxima of runs of consecutive entries strictly above u."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -433,28 +867,28 @@ the same 100 mm trigger read as an ERA5 value, its 100-year return period would 
     <span class="k">return</span> <span class="n">payout</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">load</span><span class="p">)</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">genextreme</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">trigger</span> <span class="o">/</span> <span class="n">k</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">loc</span><span class="p">,</span> <span class="n">scale</span><span class="p">)</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>&quot;How often will this trigger pay?&quot;</strong> A good answer gives the annual probability with its interval (here 9.9%, 6.3 to 13.8%), says how many years of data stand behind it (86, of which 10 reached the trigger), and says which data set defines the index.</p>
-<p><strong>&quot;Can we use this for the 1-in-500-year flood for our capital model?&quot;</strong> A good answer says no, with numbers: at 200 years the interval already runs from 170 to 451 mm. A 500-year number is an extrapolation of a shape parameter nobody knows. A short list of scenarios beats one figure.</p>
-<p><strong>&quot;Is the rain getting worse?&quot;</strong> A good answer reports a test and its limits: no trend in Monterrey (p = 0.44), a clear one in Mexico City whose cause the data cannot separate from changes in the reanalysis, and the recommendation to compare with a rain gauge series before pricing a trend.</p>
+<p><strong>“How often will this trigger pay?”</strong> Name the exact index. Give the fitted annual probability of 9.89% and its bootstrap interval in a small table. Include the observed count so the pricing team can see how much direct evidence the record provides.</p>
+<p><strong>“Can we use this for a 500-year flood in our capital model?”</strong> Show the 170–451 mm range already present at a 200-year return period. The data measure daily rain, and a flood estimate also needs a model of how that rain produces flooding. Use scenarios if the decision requires numbers beyond the record.</p>
+<p><strong>“Is the rain getting worse?”</strong> Give the Monterrey trend test and the comparison with Mexico City. Explain why changes in the observing system complicate the interpretation and request a gauge series to check the trend.</p>
 <h2 id='interview'>Interview</h2>
-<p><strong>What is the difference between block maxima and peaks over threshold, and when do you prefer each?</strong></p>
+<p><strong>When would you choose block maxima or peaks over threshold?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Block maxima keep one value per block (year) and fit a GEV. Peaks over threshold keep every independent storm above <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> and fit a Pareto to the excesses. The second uses more data and usually gives narrower intervals, but it needs a threshold choice and declustering. With 30 or fewer years, or when only annual maxima exist, block maxima are the pragmatic choice.</p>
+<p>Block maxima are practical when only annual summaries are available. With daily records, peaks over threshold can retain multiple storms per year and improve precision if the threshold is high enough and the retained peaks are approximately independent. Check both the choice of cutoff and the way runs are grouped.</p>
 </div></details>
-<p><strong>Why can't you use the KS p-value from a table after fitting the GEV by maximum likelihood?</strong></p>
+<p><strong>Why refit before computing each simulated KS score?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The table assumes the distribution was fixed before seeing the data. Fitted parameters make the sample look closer to the curve, so the distance is smaller than the table expects and the p-values come out too large. Here only 1.5% of simulated naive p-values fell below 0.05. The fix is to simulate from the fit, refit each time and compute the statistic again.</p>
+<p>The original fit used the same observations that were scored. The fixed-parameter reference omits that adjustment. In the Monterrey simulation, it rejects only 1.5% of the time at a nominal 5% cutoff. Refitting makes the simulated and observed scores reflect the same procedure.</p>
 </div></details>
-<p><strong>A reinsurer says your 100-year level has an interval from 149 to 330 mm. Is the model bad?</strong></p>
+<p><strong>Does the wide Monterrey return-level interval show a poor fit?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>No, that is what 86 maxima can say about an event that is rarer than the record. The width comes mostly from the shape parameter. A model whose interval is narrow here would be claiming knowledge it does not have. What you can do is show where the interval comes from, use the peaks-over-threshold fit as a cross-check, and price the uncertainty explicitly through the loading.</p>
+<p>The fit checks address the observed record. The interval reflects the large uncertainty in extending the fitted tail beyond it, especially uncertainty in shape. Report the range and the second tail fit before choosing a pricing assumption.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p>Pool the four cities' threshold excesses with a common shape and city-specific scales, and compare the 100-year level with the single-city fits, to see how much the shape interval shrinks. Or take a few years of a real rain gauge near Monterrey from the national weather service, compute the ratio of gauge to ERA5 on the 20 wettest days and turn the assumption <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> above into a measurement.</p>
+<p>Fit a shared GPD shape across cities with a different scale for each city. Compare uncertainty and 100-year levels with separate fits. Alternatively, find paired daily gauge and ERA5 values near Monterrey. For the 20 wettest days in the gauge record, compute the paired ratios and check how variable they are before using a single <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span>.</p>
 <ul>
 <li>Stuart Coles, <em>An Introduction to Statistical Modeling of Extreme Values</em>, Springer.</li>
-<li>Hersbach et al., &quot;The ERA5 global reanalysis&quot;, Quarterly Journal of the Royal Meteorological Society, 2020.</li>
+<li>Hersbach et al., “The ERA5 global reanalysis”, <em>Quarterly Journal of the Royal Meteorological Society</em>, 2020.</li>
 </ul>
-<div class='ends'><a href='16-solar-and-weather.html'>Previous: Sun and weather for energy</a><a href='18-production.html'>Next: Production: it runs every Monday</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#block-maxima-and-the-gev'>Block maxima and the GEV</a><a href='#above-a-threshold-the-pareto-tail'>Above a threshold: the Pareto tail</a><a href='#do-the-tails-hold-goodness-of-fit'>Do the tails hold? Goodness of fit</a><a href='#return-levels-with-honest-intervals'>Return levels with honest intervals</a><a href='#is-the-climate-the-same-all-along-stationarity-and-what-era5-is'>Is the climate the same all along? Stationarity and what ERA5 is</a><a href='#a-rain-trigger-policy-and-its-price'>A rain-trigger policy and its price</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
+<div class='ends'><a href='16-solar-and-weather.html'>Previous: Sun and weather for energy</a><a href='18-production.html'>Next: Production: it runs every Monday</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#block-maxima-and-the-gev'>Block maxima and the GEV</a><a href='#above-a-threshold-the-pareto-tail'>Above a threshold: the Pareto tail</a><a href='#check-the-fit-and-the-extrapolation'>Check the fit and the extrapolation</a><a href='#check-whether-the-annual-distribution-is-stable'>Check whether the annual distribution is stable</a><a href='#a-rain-trigger-policy-and-its-price'>A rain-trigger policy and its price</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

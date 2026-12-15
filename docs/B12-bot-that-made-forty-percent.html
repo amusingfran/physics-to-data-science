@@ -12,8 +12,11 @@
 <p>Thanks, Marc</p>
 </blockquote>
 <h2 id='what-you-have'>What you have</h2>
-<p>One table of hourly bitcoin prices against the US dollar, January 2020 to December 2025 (open, high, low, close, volume). The prices are real: they come from Binance's public data archive, and the client, their bot and their savings are invented around them. This is a teaching exercise in testing a claim, not investment advice.</p>
-<p>The file has 31 missing hours out of 52,608 and no fees column. The fee level, the amount of money and what the client means by &quot;settings&quot; are things to ask. Budget: 12 to 16 hours. Deadline: one week.</p>
+<p>The BTC/USDT file labels each hourly bar by its opening time in UTC. Its closing price becomes known at the end of that hour. The replay assumes you can trade at that close for the following interval. USDT is used as a dollar proxy.</p>
+<p>The client wants to know whether an apparent gain justifies relying on the bot. You have one week and 12 to 16 hours to reconstruct the result and check it against a later period.</p>
+<p>By the end you can line up a signal with the return it can earn, charge for changes in position, check how searching many settings affects the reference, and compare later performance with two passive rules. Review <a href="02-probability-by-simulation.html">reference experiments</a>, <a href="19-returns.html">returns</a>, <a href="20-value-at-risk.html">risk</a>, <a href="21-factors.html">strategy comparisons</a> and <a href="22-honest-backtest.html">backtest design</a>.</p>
+<p>The Binance public archive supplies hourly bitcoin prices in USDT from January 2020 through December 2025. Each <strong>bar</strong> summarizes one hour of trading with open, high, low, close and volume. The client and bot are fictional. There are no trades by the client and no fee column.</p>
+<p>Make an hourly calendar with <code>date_range</code>, then align the closing price to it with <code>reindex</code>. <code>ffill</code> carries the previous close through a gap. <code>pct_change</code> gives the fractional change from one close to the next, a close-to-close <strong>return</strong>. The very first return is set to zero because the previous close is outside the table.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -27,33 +30,126 @@
 <span class="nb">print</span><span class="p">(</span><span class="s2">"missing hours fall on"</span><span class="p">,</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">gaps</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"%Y-%m-</span><span class="si">%d</span><span class="s2">"</span><span class="p">)))[:</span><span class="mi">6</span><span class="p">],</span> <span class="s2">"..."</span><span class="p">)</span>
 <span class="n">px</span> <span class="o">=</span> <span class="n">raw</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">"ts"</span><span class="p">)</span><span class="o">.</span><span class="n">close</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">full</span><span class="p">)</span><span class="o">.</span><span class="n">ffill</span><span class="p">()</span>      <span class="c1"># a missing hour keeps the last price: zero return</span>
 <span class="n">ret</span> <span class="o">=</span> <span class="n">px</span><span class="o">.</span><span class="n">pct_change</span><span class="p">()</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"close from </span><span class="si">{</span><span class="n">px</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">px</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2"> USD; largest hourly move </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"close from </span><span class="si">{</span><span class="n">px</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">px</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2"> USDT; largest hourly move </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">ret</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
 </code></pre><pre class='out'>(52577, 6) 2020-01-01 00:00:00 to 2025-12-31 23:00:00
 hours in the calendar: 52608 | hours in the file: 52577 | missing: 31
 missing hours fall on [&#x27;2020-02-09&#x27;, &#x27;2020-02-19&#x27;, &#x27;2020-03-04&#x27;, &#x27;2020-04-25&#x27;, &#x27;2020-06-28&#x27;, &#x27;2020-11-30&#x27;] ...
-close from 7,177 to 87,648 USD; largest hourly move 18.2%</pre></div>
+close from 7,177 to 87,648 USDT; largest hourly move 18.2%</pre></div>
+<p>Compare the calendar and the file. There are 31 missing hours. Filling them puts a zero return in those slots and assigns the price change across the gap to the first later quote. It also lets the averages count the carried price and lets the replay trade through gaps. The filled series cannot establish what orders could have executed in those hours. Check the timestamps and execution assumptions before treating the replay as an operational test.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>What exactly did the backtest do, bar by bar?</summary><div class='fold'>
-<p>A moving-average signal is known only at the close of an hour. A backtest that multiplies it by the return of that same hour buys before the rise that produced the signal. Ask for the line and reproduce the number with and without the fix.</p>
+<p>Answer each question before looking at the reconstruction.</p>
+<details><summary>When can the bot trade on a crossing?</summary><div class='fold'>
+<p>Ask for the source line and the timestamps used for signals and fills. A <strong>trailing average</strong> uses the current and preceding closes. You learn whether the fast average is above the slow one only when the current close arrives. The close-to-close move ending there has already happened.</p>
 </div></details>
-<details><summary>How many things did the client try?</summary><div class='fold'>
-<p>&quot;A few settings&quot; must become a count: pairs of averages, and why this twelve months. Every extra try raises the best result pure noise can give.</p>
+<details><summary>What exactly was tried?</summary><div class='fold'>
+<p>Ask for every pair of average lengths and how the client chose the window. Record the original winner and keep it fixed while correcting the timing and fees. A best result from a search benefits from selection bias, the tendency of a search to favour unusually good observed results.</p>
 </div></details>
-<details><summary>What does it cost, and better than what?</summary><div class='fold'>
-<p>Fees apply on each side, so count the trades. Bitcoin fell almost half in the client's window, so beating holding is easy; also compare with staying half invested, and look at what happened after the window.</p>
+<details><summary>What would you pay and what would you compare against?</summary><div class='fold'>
+<p>Count a change from cash to bitcoin and a change back as separate trades. Ask about order size, fees and slippage, the difference between the assumed price and the price actually received. Compare against buying and holding, and against keeping half the account invested throughout the same period.</p>
+</div></details>
+<details><summary>A small example before you commit to a method</summary><div class='fold'>
+<p>If you use the closing price at 10 to compute a signal, the return from 9 to 10 is already over. Apply the signal to the next interval under the stated execution assumption. Charge for each change in position. Choose parameters on earlier observations and lock them before examining the later period.</p>
 </div></details>
 <h2 id='deliverable'>Deliverable</h2>
-<p>One e-mail with: a one-page memo (verdict in the first two lines); a table from the claimed number to the corrected one; two figures (the search, and the post-launch comparison); a standard error on every out-of-sample number; the code.</p>
-<p>Scoring (10 points):</p>
-<ul>
-<li><strong>2</strong> The 40% is reproduced and the number of tries is stated.</li>
-<li><strong>2</strong> The look-ahead bug is found and its effect quantified.</li>
-<li><strong>2</strong> Costs come from a stated assumption, shown at more than one fee.</li>
-<li><strong>2</strong> Comparison with buy and hold and a no-skill alternative after the search period, with a standard error.</li>
-<li><strong>2</strong> The verdict says what the evidence can and cannot show, recommends no trade, and a non-statistician could act on it.</li>
-</ul>
+<p>Use this reconstruction when the original program is unavailable. Hold one unit of exposure if the fast trailing mean exceeds the slow mean, otherwise stay in cash.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fast hours</td>
+<td>6, 12, 24, 48, 72, 96</td>
+</tr>
+<tr>
+<td>Slow hours</td>
+<td>120, 168, 240, 336, 480, 720</td>
+</tr>
+<tr>
+<td>Selection window</td>
+<td>August 2021 through July 2022</td>
+</tr>
+<tr>
+<td>Benchmarks</td>
+<td>Hold throughout, or reset to half exposure each hour without fees</td>
+</tr>
+<tr>
+<td>Uncertainty</td>
+<td>Compound to days, resample shared 14-day blocks and take the standard deviation across replayed estimates</td>
+</tr>
+</tbody>
+</table></div>
+<p>Compare crediting the current bar with holding only from the next bar. Choose the original winner on the current-bar version and hold it fixed through the corrections. Charge on entry and exit.</p>
+<p>Send one email with a one-page memo whose first two lines give the verdict. Attach a table that traces the claim through timing and fee corrections, a figure showing the search, a figure comparing later performance, and the code. Include a standard error for every later-period estimate you report. A <strong>standard error</strong> is the spread of an estimate over repeated samples. The reference code uses shared blocks of days to estimate standard errors for Sharpe ratios, returns, drawdowns and paired differences.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If the question is about</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Trading at an available price</td>
+<td>Align each position with the next bar</td>
+</tr>
+<tr>
+<td>The effect of trading costs</td>
+<td>Hold the pair fixed and change the fee</td>
+</tr>
+<tr>
+<td>How large a searched result can get</td>
+<td>Compare with shifted-return searches</td>
+</tr>
+<tr>
+<td>Performance after selection</td>
+<td>Freeze the pair and replay later bars</td>
+</tr>
+<tr>
+<td>Repeated tuning</td>
+<td>Select on past data, then trade the following period</td>
+</tr>
+</tbody>
+</table></div>
+<p>Scoring (10 points, two per row)</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>What earns credit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claim</td>
+<td>Reproduce the approximate 40% and count the tries.</td>
+</tr>
+<tr>
+<td>Timing</td>
+<td>Explain and measure the effect of look-ahead.</td>
+</tr>
+<tr>
+<td>Costs</td>
+<td>State the cost assumption and show more than one fee.</td>
+</tr>
+<tr>
+<td>Later test</td>
+<td>Compare passive rules over the same dates and attach standard errors.</td>
+</tr>
+<tr>
+<td>Verdict</td>
+<td>Explain why the study does not justify trading on the claim and what evidence is missing.</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>First the bot as the client describes it: long when the fast average of the close is above the slow one, in cash otherwise. The client tried 36 pairs on the twelve months before he launched it and kept the best.</p>
+<h3>Which bar can earn the signal?</h3>
+<p>Take three consecutive closes of 100, 90 and 110 USDT. At the second close the fast average of length one is 90 and the slow average of length two is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>100</mn><mo>&#x0002B;</mo><mn>90</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>95</mn></mrow></math></span>. The signal is cash. At the third close the fast average is 110 and the slow average is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>90</mn><mo>&#x0002B;</mo><mn>110</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>100</mn></mrow></math></span>. The signal now says buy. Crediting the new position with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>110</mn><mo>&#x0002F;</mo><mn>90</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0003D;</mo><mn>22.2</mn><mi>&#x00025;</mi></mrow></math></span> uses <strong>look-ahead</strong>, information that arrives after the decision. The position during that rise was cash.</p>
+<p>The return on bar <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>P</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msub><mi>P</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>P</mi><mi>t</mi></msub></mrow></math></span> is that bar's closing price. Let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mi>t</mi></msub></mrow></math></span> be one when the fast average is above the slow average and zero otherwise. The position <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></math></span> during bar <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub></mrow></math></span>. The model approximates a fill at the preceding close once its signal has been calculated.</p>
+<p>Build one column per pair of average lengths. <code>sma</code> uses the difference between two cumulative sums to obtain each window's price sum. <code>S</code> has one row per hour, and <code>S_ok</code> shifts its signal columns by one row. To reproduce the claim, first score the original alignment and use <code>argmax</code> to find its winner.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">sma</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">n</span><span class="p">):</span>
     <span class="n">cs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">insert</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">));</span> <span class="n">out</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">);</span> <span class="n">out</span><span class="p">[</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">:]</span> <span class="o">=</span> <span class="p">(</span><span class="n">cs</span><span class="p">[</span><span class="n">n</span><span class="p">:]</span> <span class="o">-</span> <span class="n">cs</span><span class="p">[:</span><span class="o">-</span><span class="n">n</span><span class="p">])</span> <span class="o">/</span> <span class="n">n</span>
     <span class="k">return</span> <span class="n">out</span>
@@ -76,7 +172,14 @@ close from 7,177 to 87,648 USD; largest hourly move 18.2%</pre></div>
 </code></pre><pre class='out'>36 parameter pairs on 2021-08-01 .. 2022-07-31; best pair (fast 6 h, slow 480 h): +39.4%
 top five of 36: [39.4 30.3 29.7 16.1 15.4] | median of 36: -12.5 %
 buy and hold the same twelve months: -43.8%</pre></div>
-<p>How wrong is one line of code? The same 36 signals, shifted by one bar so that a signal computed at a close is traded after it.</p>
+<p>The best of the 36 pairs is 6/480 hours, with a same-bar gain of 39.4%. The median pair gives −12.5%. Keep the winner fixed so the next comparison isolates timing.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>For the three hand-example closes, prefix sums including the initial zero are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>100</mn><mo>&#x0002C;</mo><mn>190</mn><mo>&#x0002C;</mo><mn>300</mn></mrow></math></span>. The sum of the last two closes is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>300</mn><mo>&#x02212;</mo><mn>100</mn><mo>&#x0003D;</mo><mn>200</mn></mrow></math></span>. The slow average is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>200</mn><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>100</mn></mrow></math></span>. In <code>total</code>, <code>ret[mask, None]</code> adds a length-one column axis so the same hourly returns multiply each strategy column. <code>axis=0</code> compounds down time and leaves one result per pair.</p>
+</div></details>
+<h3>How much disappears when you fix timing and charge for trades?</h3>
+<p><strong>Turnover</strong> measures the amount of position changed. For successive positions 0, 1 and 0, the changes are one unit on entry and one on exit. At a fee of 0.1% per unit changed, the account pays on both sides. For example, if the entry bar earns 2% and the exit goes to cash, the two wealth factors are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002B;</mo><mn>0.02</mn><mo>&#x02212;</mo><mn>0.001</mn><mo>&#x0003D;</mo><mn>1.019</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mn>0.001</mn><mo>&#x0003D;</mo><mn>0.999</mn></mrow></math></span>. The compounded return is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.019</mn><mo>&#x000D7;</mo><mn>0.999</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x02248;</mo><mn>1.80</mn><mi>&#x00025;</mi></mrow></math></span>.</p>
+<p>In the code the wealth factor for hour <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002B;</mo><msub><mi>h</mi><mi>t</mi></msub><msub><mi>r</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>c</mi><mo stretchy="false">&#x0007C;</mo><msub><mi>h</mi><mi>t</mi></msub><mo>&#x02212;</mo><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo stretchy="false">&#x0007C;</mo></mrow></math></span>. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> is the fee per unit traded. Multiply the factors through the period and subtract one for the total return.</p>
+<p>Compare histograms for all pairs, then read the time paths for the original winner. The chart changes timing and then adds one fee assumption for that same pair.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">ok</span> <span class="o">=</span> <span class="n">total</span><span class="p">(</span><span class="n">S_ok</span><span class="p">,</span> <span class="n">stretch</span><span class="p">)</span>
 <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="mi">100</span> <span class="o">*</span> <span class="n">claim</span><span class="p">,</span> <span class="n">bins</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="o">-</span><span class="mi">60</span><span class="p">,</span> <span class="mi">45</span><span class="p">,</span> <span class="mi">5</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">.6</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"signal earns its own bar (client)"</span><span class="p">)</span>
@@ -93,6 +196,8 @@ buy and hold the same twelve months: -43.8%</pre></div>
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">ylabel</span><span class="o">=</span><span class="s2">"cumulative return (%)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Same pair, three levels of honesty"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">fig</span><span class="o">.</span><span class="n">autofmt_xdate</span><span class="p">();</span> <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/B12-bot-that-made-forty-percent-5-0.png' alt='Chart produced by the code above'></figure></div>
+<p>The histogram shows how the timing change affects the entire search. In the time plot, compare the orange and blue lines to isolate timing, then compare blue and aqua to isolate fees.</p>
+<p>Build a table holding the winner and dates fixed. Below it, the loop shifts the start month, repeats the full search and reports how many window winners clear the client's headline.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">pos</span><span class="p">,</span> <span class="n">c</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"client's backtest (same-bar signal), no costs"</span><span class="p">,</span> <span class="n">S</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span> <span class="p">(</span><span class="s2">"signal traded one bar later, no costs"</span><span class="p">,</span> <span class="n">S_ok</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">),</span>
                      <span class="p">(</span><span class="s2">"one bar later, 0.05% per trade"</span><span class="p">,</span> <span class="n">S_ok</span><span class="p">,</span> <span class="mf">0.0005</span><span class="p">),</span> <span class="p">(</span><span class="s2">"one bar later, 0.10% per trade"</span><span class="p">,</span> <span class="n">S_ok</span><span class="p">,</span> <span class="mf">0.001</span><span class="p">),</span>
@@ -106,7 +211,7 @@ buy and hold the same twelve months: -43.8%</pre></div>
     <span class="n">m</span> <span class="o">=</span> <span class="p">(</span><span class="n">full</span> <span class="o">&gt;=</span> <span class="n">s0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">full</span> <span class="o">&lt;</span> <span class="n">s0</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">DateOffset</span><span class="p">(</span><span class="n">months</span><span class="o">=</span><span class="mi">12</span><span class="p">))</span>
     <span class="n">allw</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">total</span><span class="p">(</span><span class="n">S</span><span class="p">,</span> <span class="n">m</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="n">total</span><span class="p">(</span><span class="n">S_ok</span><span class="p">,</span> <span class="n">m</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">ret</span><span class="p">[</span><span class="n">m</span><span class="p">])</span> <span class="o">-</span> <span class="mi">1</span><span class="p">))</span>
 <span class="n">allw</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">allw</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"61 twelve-month windows: best-of-36 with the bug beat +40% in </span><span class="si">{</span><span class="p">(</span><span class="n">allw</span><span class="p">[:,</span><span class="w"> </span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mf">.4</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">}</span><span class="s2">, median best </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">allw</span><span class="p">[:,</span><span class="w"> </span><span class="mi">0</span><span class="p">])</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">%;"</span><span class="p">,</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">allw</span><span class="p">)</span><span class="si">}</span><span class="s2"> twelve-month windows: best-of-36 with the bug beat +40% in </span><span class="si">{</span><span class="p">(</span><span class="n">allw</span><span class="p">[:,</span><span class="w"> </span><span class="mi">0</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mf">.4</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">}</span><span class="s2">, median best </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">allw</span><span class="p">[:,</span><span class="w"> </span><span class="mi">0</span><span class="p">])</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">%;"</span><span class="p">,</span>
       <span class="sa">f</span><span class="s2">"with the shift in </span><span class="si">{</span><span class="p">(</span><span class="n">allw</span><span class="p">[:,</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mf">.4</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">}</span><span class="s2">, median best </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">allw</span><span class="p">[:,</span><span class="w"> </span><span class="mi">1</span><span class="p">])</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
 </code></pre><pre class='out'>                     same pair, same twelve months  return %
      client&#x27;s backtest (same-bar signal), no costs      39.4
@@ -117,8 +222,55 @@ buy and hold the same twelve months: -43.8%</pre></div>
                                       buy and hold     -43.8
 half invested all the time (equal-weight analogue)     -20.5
 trades in the twelve months: 60, i.e. 0.16 a day
-61 twelve-month windows: best-of-36 with the bug beat +40% in 53, median best 133%; with the shift in 41, median best 74%</pre></div>
-<p>Is the surviving gain more than luck? Shuffle the timing: keep each signal exactly as it is (so its trading frequency and cost are untouched) and slide the returns around the twelve months by a random number of days. For every shift take the best of the 36 pairs. If &quot;best of 36&quot; earns this much on shifted data, the search alone explains it.</p>
+60 twelve-month windows: best-of-36 with the bug beat +40% in 53, median best 133%; with the shift in 41, median best 74%</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>August 2021–July 2022</th>
+<th style="text-align:right">Return</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Original winner, same-bar signal, no fees</td>
+<td style="text-align:right">+39.4%</td>
+</tr>
+<tr>
+<td>Same pair, next bar, no fees</td>
+<td style="text-align:right">+11.9%</td>
+</tr>
+<tr>
+<td>Next bar, 0.05% fee</td>
+<td style="text-align:right">+8.6%</td>
+</tr>
+<tr>
+<td>Next bar, 0.10% fee</td>
+<td style="text-align:right">+5.4%</td>
+</tr>
+<tr>
+<td>Next bar, 0.20% fee</td>
+<td style="text-align:right">−0.7%</td>
+</tr>
+<tr>
+<td>Buy and hold</td>
+<td style="text-align:right">−43.8%</td>
+</tr>
+<tr>
+<td>Half invested each hour</td>
+<td style="text-align:right">−20.5%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The corrected pair traded 60 times in the claim period. The half-invested benchmark targets half exposure each hour and ignores rebalancing costs. Both passive rules help you judge whether avoiding some exposure during a falling market is enough to explain why that comparison looks favourable.</p>
+<p>The window scan counts 53 wins above +40% with the timing error and 41 after the shift, where each window picks its own best pair. The inclusive monthly start dates from January 2020 through December 2024 give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>5</mn><mo>&#x000D7;</mo><mn>12</mn><mo>&#x0003D;</mo><mn>60</mn></mrow></math></span> starts. These windows overlap, so their outcomes cannot be read as independent trials.</p>
+<p><strong>Quick check.</strong> After fixing the timing, why keep the 6/480 pair for the correction table?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The question is what the original choice would have earned with feasible timing and fees. Picking a different winner would mix the correction with another search.</p>
+</div></details>
+<h3>Would the search find similar gains with different timing?</h3>
+<p>A <strong>circular shift</strong> rotates a series with wraparound. For four returns of 1%, −2%, 3% and −1%, one possible shift gives −2%, 3%, −1% and 1%. You keep their order around the circle and change their alignment with the positions. This keeps patterns in the returns apart from where the endpoints meet, while the strategy positions and trade costs stay fixed.</p>
+<p>For each sampled shift, compare all 36 strategies and record the maximum. This gives a <strong>null distribution</strong>, a distribution of results under a reference scenario, here the assumed range of alternative alignments. The code compares those maxima with the corrected return of the <strong>original</strong> winner. Its upper-tail fraction measures how often a shifted search reaches that return. It is a search benchmark. The observed statistic comes from a pair chosen with the timing error while the shifted statistic maximizes the corrected result, so the two selection procedures differ.</p>
+<p>In the cell, <code>idx</code> is a matrix of rotated row indices. The matrix product <code>L[idx] @ Pw</code> adds shifted log returns during the hours each strategy held bitcoin. The shifts are measured in hours and exclude alignments within one week of the original at either end of the circle.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">12</span><span class="p">)</span>
 <span class="n">T</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">full</span><span class="p">);</span> <span class="n">Tw</span> <span class="o">=</span> <span class="n">stretch</span><span class="o">.</span><span class="n">sum</span><span class="p">();</span> <span class="n">L</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">ret</span><span class="p">[</span><span class="n">stretch</span><span class="p">]);</span> <span class="n">Pw</span> <span class="o">=</span> <span class="n">S_ok</span><span class="p">[</span><span class="n">stretch</span><span class="p">];</span> <span class="n">cw</span> <span class="o">=</span> <span class="mf">0.001</span> <span class="o">*</span> <span class="n">turn</span><span class="p">(</span><span class="n">S_ok</span><span class="p">)[</span><span class="n">stretch</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 <span class="n">shifts</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">7</span> <span class="o">*</span> <span class="mi">24</span><span class="p">,</span> <span class="n">Tw</span> <span class="o">-</span> <span class="mi">7</span> <span class="o">*</span> <span class="mi">24</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="mi">4000</span><span class="p">)</span>
@@ -127,10 +279,39 @@ trades in the twelve months: 60, i.e. 0.16 a day
 <span class="n">null_best_net</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">((</span><span class="n">L</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span> <span class="o">@</span> <span class="n">Pw</span> <span class="o">-</span> <span class="n">cw</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:])</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>       <span class="c1"># best of 36, after costs (log approximation)</span>
 <span class="n">obs_g</span><span class="p">,</span> <span class="n">obs_n</span> <span class="o">=</span> <span class="n">total</span><span class="p">(</span><span class="n">S_ok</span><span class="p">,</span> <span class="n">stretch</span><span class="p">)[</span><span class="n">best</span><span class="p">],</span> <span class="n">total</span><span class="p">(</span><span class="n">S_ok</span><span class="p">,</span> <span class="n">stretch</span><span class="p">,</span> <span class="mf">0.001</span><span class="p">)[</span><span class="n">best</span><span class="p">]</span>
 <span class="n">p_g</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">null_best</span> <span class="o">&gt;=</span> <span class="n">obs_g</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">null_best</span><span class="p">));</span> <span class="n">p_n</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">null_best_net</span> <span class="o">&gt;=</span> <span class="n">obs_n</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">null_best_net</span><span class="p">))</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"best of 36 on shifted returns, gross: median </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">null_best</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, 95th percentile </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null_best</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%; observed </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">obs_g</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, p = </span><span class="si">{</span><span class="n">p_g</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"after 0.1% costs: null median </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">null_best_net</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, observed </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">obs_n</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, p = </span><span class="si">{</span><span class="n">p_n</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</code></pre><pre class='out'>best of 36 on shifted returns, gross: median 8.3%, 95th percentile 92.6%; observed 11.9%, p = 0.447
-after 0.1% costs: null median 0.7%, observed 5.4%, p = 0.435</pre></div>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"best of 36 on shifted returns, gross: median </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">null_best</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, 95th percentile </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null_best</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%; observed </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">obs_g</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, reference tail fraction = </span><span class="si">{</span><span class="n">p_g</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"after 0.1% costs: null median </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">median</span><span class="p">(</span><span class="n">null_best_net</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, observed </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">obs_n</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, reference tail fraction = </span><span class="si">{</span><span class="n">p_n</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</code></pre><pre class='out'>best of 36 on shifted returns, gross: median 8.3%, 95th percentile 92.6%; observed 11.9%, reference tail fraction = 0.447
+after 0.1% costs: null median 0.7%, observed 5.4%, reference tail fraction = 0.435</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Circular-shift benchmark</th>
+<th style="text-align:right">Median shifted winner</th>
+<th style="text-align:right">Corrected original winner</th>
+<th style="text-align:right">Reference tail fraction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gross</td>
+<td style="text-align:right">+8.3%</td>
+<td style="text-align:right">+11.9%</td>
+<td style="text-align:right">0.447</td>
+</tr>
+<tr>
+<td>With 0.10% fee</td>
+<td style="text-align:right">+0.7%</td>
+<td style="text-align:right">+5.4%</td>
+<td style="text-align:right">0.435</td>
+</tr>
+</tbody>
+</table></div>
+<p>The corrected result is common under this benchmark. The test does not identify why the bot earned its historical return. In particular, plausible shifts need not be equally representative when the market changes regime, meaning its return behaviour changes over time.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>log1p</code> changes each gross wealth factor into an additive log return, and <code>expm1</code> converts back to a return. Gross log returns sum exactly because positions are zero or one. The net shift calculation subtracts total proportional fees from the log return as a small-fee approximation. The observed net result uses exact compounding. The reference also uses a wraparound seam and treats the chosen year as given, so any search over years is outside the comparison.</p>
+</div></details>
+<p>Plot the gross reference and locate the blue line for the corrected result and the orange line for the original claim. The simulated distribution is for shifted winners, even though the corrected observed line refers to one frozen pair.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">6.5</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="mi">100</span> <span class="o">*</span> <span class="n">null_best</span><span class="p">,</span> <span class="n">bins</span><span class="o">=</span><span class="mi">60</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">.7</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"best of 36, returns slid by a random shift"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">axvline</span><span class="p">(</span><span class="mi">100</span> <span class="o">*</span> <span class="n">obs_g</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="sa">f</span><span class="s2">"observed, one bar later: </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="n">obs_g</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
@@ -138,7 +319,13 @@ after 0.1% costs: null median 0.7%, observed 5.4%, p = 0.435</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">xlabel</span><span class="o">=</span><span class="s2">"return over twelve months (%), gross"</span><span class="p">,</span> <span class="n">ylabel</span><span class="o">=</span><span class="s2">"shifts (of 4000)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Best of 36 on shuffled timing often earns what the bot earned"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/B12-bot-that-made-forty-percent-11-0.png' alt='Chart produced by the code above'></figure></div>
-<p>Now the test the client never ran: the pair the client kept, traded live from the day after the backtest ends, with costs. Daily returns, block bootstrap for the uncertainty.</p>
+<p><strong>Quick check.</strong> Does a tail fraction near 0.45 show that luck caused the gain?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>No. It says that the shifted search often reaches the corrected gain under this timing reference. Other explanations and other reference designs remain possible.</p>
+</div></details>
+<h3>What happened after the pair was picked?</h3>
+<p>Freeze the pair and replay August 2022 through December 2025 at the assumed 0.10% fee. Compare cumulative return, annualized Sharpe and maximum drawdown. The <a href="21-factors.html">Sharpe ratio</a> divides mean excess return by its standard deviation on a consistent time scale. Here the cash rate is assumed zero and the daily ratio is multiplied by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>365</mn></mrow></msqrt></mrow></math></span> for a market that trades every day. <strong>Drawdown</strong> measures the drop from an earlier wealth peak. For a path of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>100</mn><mo>&#x0002C;</mo><mn>120</mn><mo>&#x0002C;</mo><mn>90</mn></mrow></math></span>, the final drawdown is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>90</mn><mo>&#x0002F;</mo><mn>120</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>25</mn><mi>&#x00025;</mi></mrow></math></span>.</p>
+<p><code>daily</code> groups each 24-hour slice and compounds it. The <a href="19-returns.html">block bootstrap</a> resamples consecutive chunks of daily returns so neighbouring days within a chunk stay together. Read the printed standard errors as bootstrap spreads of Sharpe. The two strategies in the Sharpe difference use the same sampled dates, retaining their shared exposure to market moves.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">live</span> <span class="o">=</span> <span class="n">full</span> <span class="o">&gt;=</span> <span class="s2">"2022-08-01"</span>
 <span class="n">pos_b</span> <span class="o">=</span> <span class="n">S_ok</span><span class="p">[:,</span> <span class="n">best</span><span class="p">]</span>
 <span class="n">strat</span> <span class="o">=</span> <span class="n">pos_b</span> <span class="o">*</span> <span class="n">ret</span> <span class="o">-</span> <span class="mf">0.001</span> <span class="o">*</span> <span class="n">turn</span><span class="p">(</span><span class="n">pos_b</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">])[:,</span> <span class="mi">0</span><span class="p">]</span>
@@ -150,10 +337,13 @@ after 0.1% costs: null median 0.7%, observed 5.4%, p = 0.435</pre></div>
     <span class="k">return</span> <span class="p">((</span><span class="n">st</span><span class="p">[:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">blk</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:])</span> <span class="o">%</span> <span class="n">n</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">B</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)[:,</span> <span class="p">:</span><span class="n">n</span><span class="p">]</span>
 <span class="n">d</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">daily</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">live</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">series</span><span class="o">.</span><span class="n">items</span><span class="p">()}</span>
 <span class="n">bi</span> <span class="o">=</span> <span class="n">block_idx</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">[</span><span class="s2">"buy and hold"</span><span class="p">]),</span> <span class="mi">4000</span><span class="p">,</span> <span class="mi">14</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">5</span><span class="p">))</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">drawdown</span><span class="p">(</span><span class="n">v</span><span class="p">):</span>
+    <span class="n">wealth</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="mf">1.</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">v</span><span class="p">)]</span>
+    <span class="k">return</span> <span class="p">(</span><span class="n">wealth</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">wealth</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
 <span class="n">out</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">d</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
     <span class="n">sh</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">sharpe</span><span class="p">(</span><span class="n">v</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">bi</span><span class="p">[:</span><span class="mi">1000</span><span class="p">]])</span>
-    <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">k</span><span class="p">,</span> <span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">v</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">sharpe</span><span class="p">(</span><span class="n">v</span><span class="p">),</span> <span class="n">sh</span><span class="o">.</span><span class="n">std</span><span class="p">(),</span> <span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">v</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">v</span><span class="p">))</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">min</span><span class="p">()))</span>
+    <span class="n">out</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">k</span><span class="p">,</span> <span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">v</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">sharpe</span><span class="p">(</span><span class="n">v</span><span class="p">),</span> <span class="n">sh</span><span class="o">.</span><span class="n">std</span><span class="p">(),</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">drawdown</span><span class="p">(</span><span class="n">v</span><span class="p">)))</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s2">"2022-08-01 .. 2025-12-31"</span><span class="p">,</span> <span class="s2">"return %"</span><span class="p">,</span> <span class="s2">"Sharpe"</span><span class="p">,</span> <span class="s2">"SE (block bootstrap)"</span><span class="p">,</span> <span class="s2">"max drawdown %"</span><span class="p">])</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
 <span class="n">diff</span> <span class="o">=</span> <span class="n">d</span><span class="p">[</span><span class="s2">"bot (6h/480h), 0.1% per trade"</span><span class="p">]</span> <span class="o">-</span> <span class="n">d</span><span class="p">[</span><span class="s2">"buy and hold"</span><span class="p">]</span>
 <span class="n">dsh</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">sharpe</span><span class="p">(</span><span class="n">d</span><span class="p">[</span><span class="s2">"bot (6h/480h), 0.1% per trade"</span><span class="p">][</span><span class="n">i</span><span class="p">])</span> <span class="o">-</span> <span class="n">sharpe</span><span class="p">(</span><span class="n">d</span><span class="p">[</span><span class="s2">"buy and hold"</span><span class="p">][</span><span class="n">i</span><span class="p">])</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">bi</span><span class="p">[:</span><span class="mi">1000</span><span class="p">]])</span>
@@ -163,7 +353,56 @@ bot (6h/480h), 0.1% per trade    151.91    0.97                  0.58          -
                  buy and hold    276.28    1.05                  0.53          -35.43
                 half invested    113.44    1.05                  0.53          -18.73
 Sharpe bot minus Sharpe buy and hold: -0.09, SE 0.35</pre></div>
-<p>Finally, an honest version of the whole search: every quarter, choose the best of the 36 pairs on the previous twelve months (after costs), and trade the choice for the next quarter.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Later-period replay</th>
+<th style="text-align:right">Total return</th>
+<th style="text-align:right">Sharpe</th>
+<th style="text-align:right">Sharpe SE</th>
+<th style="text-align:right">Maximum drawdown</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Frozen bot</td>
+<td style="text-align:right">+151.91%</td>
+<td style="text-align:right">0.97</td>
+<td style="text-align:right">0.58</td>
+<td style="text-align:right">−26.92%</td>
+</tr>
+<tr>
+<td>Buy and hold</td>
+<td style="text-align:right">+276.28%</td>
+<td style="text-align:right">1.05</td>
+<td style="text-align:right">0.53</td>
+<td style="text-align:right">−35.43%</td>
+</tr>
+<tr>
+<td>Half invested</td>
+<td style="text-align:right">+113.44%</td>
+<td style="text-align:right">1.05</td>
+<td style="text-align:right">0.53</td>
+<td style="text-align:right">−18.73%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The bot earned less than buy and hold and experienced a smaller peak-to-trough drop. Its Sharpe difference versus holding is −0.09 with standard error 0.35. That comparison is too imprecise to establish which rule has the higher Sharpe. Positive scaling of the bitcoin returns leaves mean divided by standard deviation unchanged in the frictionless half-invested benchmark.</p>
+<p>Use the supplied shared block indices to evaluate total return and maximum drawdown on each resampled daily path. Use the standard deviation across paths for each estimate's standard error. For a difference, subtract the two estimates inside each paired resample before taking its spread. Include initial wealth so a loss on the first day counts. Daily observations miss intraday declines.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">path_stats</span> <span class="o">=</span> <span class="p">{}</span>
+<span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">values</span> <span class="ow">in</span> <span class="n">d</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">path_stats</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">drawdown</span><span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="n">i</span><span class="p">])]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">bi</span><span class="p">[:</span><span class="mi">1000</span><span class="p">]])</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="s2">"SE in percentage points for return and drawdown:"</span><span class="p">,</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">path_stats</span><span class="p">[</span><span class="n">name</span><span class="p">]</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<span class="n">paired_paths</span> <span class="o">=</span> <span class="n">path_stats</span><span class="p">[</span><span class="s2">"bot (6h/480h), 0.1% per trade"</span><span class="p">]</span> <span class="o">-</span> <span class="n">path_stats</span><span class="p">[</span><span class="s2">"buy and hold"</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"paired difference SEs in percentage points:"</span><span class="p">,</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">paired_paths</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+</code></pre><pre class='out'>bot (6h/480h), 0.1% per trade SE in percentage points for return and drawdown: [242.34213344  10.4512251 ]
+buy and hold SE in percentage points for return and drawdown: [525.36080027  11.68956439]
+half invested SE in percentage points for return and drawdown: [102.94637996   7.85309163]
+paired difference SEs in percentage points: [378.35256212  10.741978  ]</pre></div>
+<p>The last line measures uncertainty in the differences between strategies. Drawdown depends on the order of the path, so block length and joins between sampled blocks matter.</p>
+<h3>Would choosing a new pair each quarter help?</h3>
+<p>A <strong>walk-forward</strong> test repeats the whole decision in order. Use the previous twelve months to select the best net-performing pair, then use it for the following quarter. Do that again at the next boundary. The trade cost at a switch depends on the change in actual position, including when the parameter pair changes.</p>
+<p>The difference between two cumulative log wealth entries gives the log wealth change over the training window. <code>searchsorted</code> finds the array positions of the dates, and <code>pos_wf[a:e]</code> writes the chosen positions into the following quarter only.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">NR</span> <span class="o">=</span> <span class="n">S_ok</span> <span class="o">*</span> <span class="n">ret</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">-</span> <span class="mf">0.001</span> <span class="o">*</span> <span class="n">turn</span><span class="p">(</span><span class="n">S_ok</span><span class="p">)</span>                       <span class="c1"># net bar returns of the 36 strategies</span>
 <span class="n">cl</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">36</span><span class="p">)),</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">NR</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)])</span>   <span class="c1"># cl[t] = log wealth before bar t</span>
 <span class="n">qs</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">date_range</span><span class="p">(</span><span class="s2">"2021-01-01"</span><span class="p">,</span> <span class="s2">"2025-10-01"</span><span class="p">,</span> <span class="n">freq</span><span class="o">=</span><span class="s2">"QS"</span><span class="p">)</span>
@@ -179,6 +418,8 @@ Sharpe bot minus Sharpe buy and hold: -0.09, SE 0.35</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"walk-forward 2021-01 .. 2025-12: return </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="mi">1</span><span class="o">+</span><span class="n">dw</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span><span class="si">:</span><span class="s2">+.0f</span><span class="si">}</span><span class="s2">%, Sharpe </span><span class="si">{</span><span class="n">sharpe</span><span class="p">(</span><span class="n">dw</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; buy and hold </span><span class="si">{</span><span class="mi">100</span><span class="o">*</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="mi">1</span><span class="o">+</span><span class="n">db</span><span class="p">)</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span><span class="si">:</span><span class="s2">+.0f</span><span class="si">}</span><span class="s2">%, Sharpe </span><span class="si">{</span><span class="n">sharpe</span><span class="p">(</span><span class="n">db</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>pairs chosen, most frequent: {&#x27;48/720&#x27;: 4, &#x27;6/480&#x27;: 3, &#x27;24/720&#x27;: 3, &#x27;96/720&#x27;: 2}
 walk-forward 2021-01 .. 2025-12: return +136%, Sharpe 0.63; buy and hold +203%, Sharpe 0.67</pre></div>
+<p>The quarterly replay gives +136% versus +203% for holding over January 2021 to December 2025. The most frequent pair is 48/720, while the original 6/480 pair is picked three times. The walk-forward period starts before the frozen-pair holdout, so compare each rule only with its benchmark over the same dates. The replay prints point estimates and supplies no quarterly-rule standard errors. To add uncertainty for a fixed realized quarterly path, apply paired daily-block resampling over that span. To include variation from reselecting pairs, you would need a resampling design that reruns selection using each replay's available past.</p>
+<p>Use the final figure for the later-period frozen pair. Check that all three lines start in August 2022 and read each endpoint against the corresponding strategy in the later-period table.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">tl</span> <span class="o">=</span> <span class="n">full</span><span class="p">[</span><span class="n">live</span><span class="p">]</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">tl</span><span class="p">[::</span><span class="mi">24</span><span class="p">],</span> <span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">d</span><span class="p">[</span><span class="s2">"bot (6h/480h), 0.1% per trade"</span><span class="p">])</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"the client's pair, 0.1% per trade"</span><span class="p">)</span>
@@ -186,16 +427,18 @@ walk-forward 2021-01 .. 2025-12: return +136%, Sharpe 0.63; buy and hold +203%, 
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">tl</span><span class="p">[::</span><span class="mi">24</span><span class="p">],</span> <span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">cumprod</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">d</span><span class="p">[</span><span class="s2">"half invested"</span><span class="p">])</span> <span class="o">-</span> <span class="mi">1</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"half invested"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">ylabel</span><span class="o">=</span><span class="s2">"cumulative return (%)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"After launch the bot earned less than holding, with similar risk-adjusted return"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">fig</span><span class="o">.</span><span class="n">autofmt_xdate</span><span class="p">();</span> <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/B12-bot-that-made-forty-percent-17-0.png' alt='Chart produced by the code above'></figure></div>
+</code></pre></div></details><figure><img loading='lazy' src='img/B12-bot-that-made-forty-percent-19-0.png' alt='Chart produced by the code above'></figure></div>
+<p>The bot finishes between holding and the half-invested benchmark. This is a replay of historical prices under a fill and fee assumption. It contains no evidence of orders placed by the client.</p>
 <details><summary>Memo to the client</summary><div class='fold'>
-<p><strong>Verdict: no edge is shown. The 40% comes mostly from how it was measured.</strong></p>
-<p>The 40% reproduces: the best of 36 pairs (fast 6 h, slow 480 h) gives +39.4% on August 2021 to July 2022 when each signal earns the hour it was computed from. That is look-ahead. Traded one hour later it is +11.9%; with 0.1% per trade (an assumption; 60 trades) +5.4%; with 0.2%, -0.7%. Holding lost 43.8% and half invested lost 20.5%, so avoiding part of a crash is real but comes with any rule that is often out of the market.</p>
-<p>Luck explains the rest. With the bug, 53 of 61 twelve-month windows give a best-of-36 above 40%. Sliding the returns around the year at random and taking the best of 36 gives a median of 8.3% gross, 0.7% net; the bot's 11.9% and 5.4% have p of 0.45 and 0.44.</p>
-<p>After launch (August 2022 to December 2025, 0.1% fees): bot +152%, holding +276%, half invested +113%. Sharpe ratios 0.97, 1.05, 1.05, each uncertain by about 0.5; bot minus holding -0.09, SE 0.35. Re-choosing the pair each quarter gives +136% against +203% for holding since 2021. The bot is not shown to be worse or better.</p>
-<p>Not tested: your real fees, size, and any period outside this file. The claim is unproven.</p>
+<p><strong>Do not use the 40% backtest as a reason to trade the bot. The corrected test does not establish an advantage.</strong></p>
+<p>I reproduced +39.4% for the best of 36 settings. The original calculation credited the signal with a price move that had already happened by the time the signal was known. The same settings earned +11.9% after correcting the timing and +5.4% after charging 0.10% per trade. At a 0.20% fee the return turned negative.</p>
+<p>Searches with the price changes shifted in time often reached the corrected gain. The comparison puts that gain in context and leaves its cause unresolved.</p>
+<p>In the later historical replay the bot gained about 152% and holding gained about 276%, under the assumptions above. The bot's Sharpe, a measure of average return relative to variability, was close to holding with substantial uncertainty. Choosing new settings each quarter also left the bot behind holding on that replay's dates.</p>
+<p>Before relying on a claim about execution, test a frozen rule prospectively with recorded prices, fees and order sizes. This review addresses the backtest, and a decision about your savings requires advice tailored to your circumstances.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>An assumption, not a market quote: 12 to 16 hours at USD 800 to 1,300, fixed for memo, table and code; a rerun on new data is a separate line. Say no to a forecast for next year, to any advice to put savings in or out of the bot or bitcoin (that needs a licensed adviser who knows the client's situation), and to tuning the bot further on the same history, which is how the 40% was made.</p>
+<p>Quote USD 800 to 1,300 for 12 to 16 hours as an assumed price for the memo, comparisons and rerunnable code. Treat a later rerun with fee and execution records as a separate item.</p>
+<p>Keep the work scoped to evaluating the claim. Decline a forecast, a recommendation about the client's savings, and more tuning on the same history. Any new rule selected on this file needs a fresh test period.</p>
 <div class='ends'><a href='B11-fraud-two-hundred-a-day.html'>Previous: Two hundred alerts a day</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

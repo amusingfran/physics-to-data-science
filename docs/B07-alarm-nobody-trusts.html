@@ -11,7 +11,10 @@
 <p>Thanks, the service manager</p>
 </blockquote>
 <h2 id='what-you-have'>What you have</h2>
-<p>One table of 2,205 operating cycles of 60 seconds, 17 sensors each, summarised by mean, spread, minimum, maximum and slope, with the true condition of cooler, valve, pump leak and accumulator for every cycle. The data are real, from a hydraulic test rig at a university lab in Germany (UCI &quot;Condition monitoring of hydraulic systems&quot;) where faults are set on purpose. The client and the presses are invented. A real press is noisier and fails slower, so treat every number here as a best case. Budget: 12 to 16 hours, two weeks.</p>
+<p>Would you connect the new rule to the warning light? By the end you can screen a sensor on early cycles, trace the alarm by hand, estimate how often it could be wrong, and design a silent pilot. Review <a href="07-magic-signal-background.html">ranking scores</a> and <a href="14-sensors-hydraulic.html">hydraulic sensor alarms</a>.</p>
+<p>A row is one 60-second operating cycle. For each of 17 sensors, the table gives its mean, standard deviation, minimum, maximum and slope during the cycle. It also records the set condition of the cooler, valve, pump and accumulator. A healthy cycle in this brief means a cycle with no pump leak. Other components can still be worn.</p>
+<p>The 2,205 cycles come from a university test rig in Germany (UCI, <em>Condition monitoring of hydraulic systems</em>). The lab sets faults deliberately. The client and the presses are fictional. Treat the rig as a best-case test. Field sensors can be noisier and faults can develop more gradually. You have 12 to 16 hours and two weeks to deliver the analysis.</p>
+<p>Run the setup and read the cooler table in cycle order. The comparison with <code>shift()</code> lines up each row with its predecessor. Whenever any condition changes, the cumulative sum starts a new run.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
 <span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
@@ -32,40 +35,41 @@ cooler
 20       733  1464   732
 100     1465  2205   741
 typical run of cycles with the same condition: 10</pre></div>
+<p>The cooler states occupy successive blocks. A run of unchanged conditions typically lasts ten cycles. Both observations matter when you decide which rows to keep apart.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>How many cycles does a press run per week?</summary><div class='fold'>
-<p>You need it to turn a rate per cycle into false alarms per week. Ask. The reference uses 2,400 (one shift, one cycle a minute) and says so.</p>
+<details><summary>What counts as a false alarm?</summary><div class='fold'>
+<p>Agree on whether the client counts each cycle with the light on or each separate episode. The notebook counts alarm cycles while the pump is healthy. Ask about the duty schedule too. One cycle a minute for an eight-hour shift gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>60</mn><mo>&#x000D7;</mo><mn>8</mn><mo>&#x000D7;</mo><mn>5</mn><mo>&#x0003D;</mo><mn>2</mn><mrow><mo>&#x0002C;</mo></mrow><mn>400</mn></mrow></math></span> cycles per week.</p>
 </div></details>
-<details><summary>Which sensor, and does its normal level move?</summary><div class='fold'>
-<p>Pick the feature on early data only. Then check whether &quot;normal&quot; shifts when something else changes. Check whether it does: compare the efficiency factor across the three cooler states. A fixed threshold from commissioning will be wrong after a cooler service.</p>
+<details><summary>How would a technician set the baseline?</summary><div class='fold'>
+<p>Agree on how to verify the pump is healthy, who records the reference cycles, and when to reset. A baseline is the normal level you compare against. Check whether it changes across cooler states before choosing a fixed threshold.</p>
 </div></details>
-<details><summary>How do you test an alarm on cycles that look alike?</summary><div class='fold'>
-<p>Neighbouring cycles share a condition for about ten cycles at a time. Develop on the early part of the timeline and test on the last part. A random split would flatter the alarm.</p>
+<details><summary>Where do you develop and where do you test?</summary><div class='fold'>
+<p>Use early cycles to pick a feature and threshold. Keep the final block untouched until the rule is fixed. Shuffling rows would spread nearly identical operating conditions across development and test.</p>
 </div></details>
-<details><summary>What does &quot;wrong once a week&quot; mean for a finite log?</summary><div class='fold'>
-<p>You observed a few hundred healthy cycles. Zero false alarms in them is not a rate of zero. Quote an upper limit, and say how long a silent trial would prove the target.</p>
+<details><summary>What evidence would justify turning on the light?</summary><div class='fold'>
+<p>Agree on a false-alarm target, a unit of counting, and how to check detection delay. A silent pilot records when the rule would fire while leaving the operator light alone. Log maintenance and confirm whether each alert came from a real pump leak.</p>
 </div></details>
-<details><summary>Is a one-line alarm possible for every fault?</summary><div class='fold'>
-<p>Try the valve with the same honesty before you promise it.</p>
+<details><summary>Can the same approach cover the valve?</summary><div class='fold'>
+<p>Treat it as a separate fault with separate labels. Ask whether a score technicians consult during diagnosis would be useful if a rule operators can explain is hard to find.</p>
+</div></details>
+<details><summary>A small example before you commit to a method</summary><div class='fold'>
+<p>Draw the alarm state after each cycle. With a two-cycle persistence rule, low, low, normal produces one trigger on the second reading. Decide when normal readings reset the alarm. Count the delay from leak onset to the first trigger and keep missed leaks separate. To bound false alarms, state how many healthy cycles the plant runs in a week and whether neighbouring alarms count as one episode.</p>
 </div></details>
 <h2 id='deliverable'>Deliverable</h2>
+<p>Count a false activation when the warning switches from off to on while the pump is healthy. Consecutive lit cycles form one episode until the warning resets. Also report the number of lit healthy cycles so readers can distinguish the two rates.</p>
+<p>Use early cycles to choose the rule, count healthy and leaking cycles separately, and reserve the last block for the fixed rule. Report alarm cycles and leak-run delays in their own units.</p>
 <ol>
-<li><code>alarm_rule.md</code>: the rule in plain words, the numbers in it, and when to reset the baseline.</li>
-<li>One chart a technician can read: efficiency factor by cycle with the alarm line and the leaks marked.</li>
-<li><code>test_report.csv</code>: per block, healthy and leaking cycles, false alarms and detections.</li>
-<li>A one-page memo that starts with what to do and gives the false-alarm rate as a limit, not a promise.</li>
-<li>A pilot plan: what to run silently, for how long, and what would make you change the rule.</li>
+<li>Write <code>alarm_rule.md</code> with the sensor, threshold, persistence requirement and reset procedure.</li>
+<li>Make a chart of efficiency factor by cycle, with the threshold and known leaks marked.</li>
+<li>Export one row per block to <code>test_report.csv</code> with healthy and leaking cycles, false alarms and detections.</li>
+<li>Write a one-page memo that leads with the decision and gives a conditional upper limit on the false-alarm rate.</li>
+<li>Specify what the pilot logs, when to review it, and what would keep the light disconnected.</li>
 </ol>
-<p>Scoring (10 points):</p>
-<ul>
-<li><strong>2</strong> The rule is a single sensor and a single number a technician can check.</li>
-<li><strong>2</strong> The split respects time and the last block was touched only once.</li>
-<li><strong>2</strong> False alarms per week are stated with an upper limit and the assumption behind cycles per week.</li>
-<li><strong>2</strong> The baseline problem (cooler state) is found and handled in the rule.</li>
-<li><strong>2</strong> The valve is not oversold.</li>
-</ul>
+<p>Score two points each for a rule a technician can check, a final time block used only for evaluation, a weekly upper limit with the duty assumption, a baseline that accounts for cooler state, and a valve recommendation supported by its own evidence.</p>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>Develop on the first two thirds of the timeline (cycles 1 to 1464) and keep the last third (cooler at 100%, cycles 1465 to 2205) for one final test. Pick the sensor feature on the development part only.</p>
+<h3>Which sensor gives you a usable signal?</h3>
+<p>Develop on cycles 1 to 1464. Reserve cycles 1465 to 2205, all at the final cooler state, for evaluation of the frozen rule. This also tests a change in operating state.</p>
+<p>Use the area under the ROC curve (AUC) from <a href="07-magic-signal-background.html">Chapter 7</a>. It measures how often a randomly chosen leaking cycle gets a higher score than a randomly chosen healthy cycle, counting ties as half. A value near zero can be useful when the fault makes the reading fall. The code ranks features by distance from 0.5. The dictionary inside <code>pd.Series</code> associates each feature name with its score.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">feats</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">h</span><span class="o">.</span><span class="n">columns</span> <span class="k">if</span> <span class="n">c</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"_"</span><span class="p">)[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"mean"</span><span class="p">,</span> <span class="s2">"std"</span><span class="p">,</span> <span class="s2">"min"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">,</span> <span class="s2">"slope"</span><span class="p">)]</span>
 <span class="n">dev</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">1464</span><span class="p">]</span>
 <span class="n">auc</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">({</span><span class="n">f</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">dev</span><span class="o">.</span><span class="n">pump_leak</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">dev</span><span class="p">[</span><span class="n">f</span><span class="p">])</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">feats</span><span class="p">})</span>
@@ -77,7 +81,10 @@ fs1_mean     0.013
 se_mean      0.013
 fs1_slope    0.044
 eps1_mean    0.868</pre></div>
-<p>The rule: after each service, record about 300 cycles with a healthy pump. The baseline is their mean efficiency factor. Raise an alarm when it sits more than D below the baseline for three cycles in a row.</p>
+<p>Mean flow (<code>fs1_mean</code>) and mean efficiency factor (<code>se_mean</code>) both print as 0.013. Low readings indicate leaks for both. Carry the efficiency factor forward as the single reading the technician will track.</p>
+<h3>How long should the drop last?</h3>
+<p>Suppose confirmed healthy readings are 60 and 62, so your baseline is 61. Try later readings of 59, 60, 59 and 59 with a threshold of 1.4 percentage points. The drops are 2, 1, 2 and 2. The second reading breaks the run. After the fourth reading you still have only two consecutive drops over the threshold.</p>
+<p>In the rig code, <code>run_rule</code> uses the confirmed healthy cycles within the first 300 records of each block. In the field, collect the reference while the pump is known to be healthy. <code>.iloc</code> slices by row position, and <code>.rolling(persist).sum()</code> counts the true comparisons in each trailing window. The rule flags every cycle whose full window is below the line.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">run_rule</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">D</span><span class="p">,</span> <span class="n">ref_n</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">persist</span><span class="o">=</span><span class="mi">3</span><span class="p">):</span>
     <span class="n">blk</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="n">start</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;</span> <span class="n">start</span> <span class="o">+</span> <span class="p">(</span><span class="mi">732</span> <span class="k">if</span> <span class="n">start</span> <span class="o">&lt;</span> <span class="mi">1465</span> <span class="k">else</span> <span class="mi">741</span><span class="p">))]</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
     <span class="n">ref</span> <span class="o">=</span> <span class="n">blk</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span><span class="n">ref_n</span><span class="p">]</span>
@@ -95,7 +102,13 @@ eps1_mean    0.868</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"chosen D, the middle of the gap:"</span><span class="p">,</span> <span class="n">D</span><span class="p">)</span>
 </code></pre><pre class='out'>development block (cooler 20%): baseline 59.68; largest drop on a healthy-pump cycle 1.08, smallest drop on a leaking cycle 1.66
 chosen D, the middle of the gap: 1.4</pre></div>
-<p>Now the final test on cycles the choice never saw, plus the first block as a warning.</p>
+<p>Read the separation in the development block before looking at the final test. The largest healthy drop was 1.08 points and the smallest leak drop was 1.66. Their midpoint is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1.08</mn><mo>&#x0002B;</mo><mn>1.66</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>1.37</mn></mrow></math></span>, which the code rounds to a 1.4-point threshold.</p>
+<p><strong>Quick check.</strong> If the next reading in the hand example is 59, when does the rule first fire?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>On that fifth reading. The last three drops are each 2 points. The earlier isolated drop has left the trailing window.</p>
+</div></details>
+<h3>What did the fixed rule catch?</h3>
+<p>Read the block table as three different kinds of evidence. Use <code>res</code> for the CSV, including the block labels so the reader can distinguish development from final evaluation. For delay, the code groups consecutive cycles of the same recorded pump condition. On each leaking run with any alarm, <code>argmax()</code> gives the position of the first true flag, starting at zero.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">start</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"cooler 3%  (warning)"</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="p">(</span><span class="s2">"cooler 20% (development)"</span><span class="p">,</span> <span class="mi">733</span><span class="p">),</span> <span class="p">(</span><span class="s2">"cooler 100% (final test)"</span><span class="p">,</span> <span class="mi">1465</span><span class="p">)]:</span>
     <span class="n">base</span><span class="p">,</span> <span class="n">t</span> <span class="o">=</span> <span class="n">run_rule</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">D</span><span class="p">)</span>
@@ -117,14 +130,46 @@ cooler 20% (development)     59.68             186                   0          
 cooler 100% (final test)     58.93             195                   0             246       240
 final test: 195 healthy-pump cycles, 185 of them with a worn valve or accumulator, false alarms: 0
 cycles from the start of each leak run to the alarm: [2, 0, 2, 0, 2, 0] of 6 runs</pre></div>
-<p>How often will it be wrong per week? Zero false alarms in a finite sample does not mean zero. For zero events in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> trials the 95% upper limit on the rate is about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span> (the rule of three).</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Cooler state and role</th>
+<th style="text-align:right">Baseline SE (%)</th>
+<th style="text-align:right">False alarm cycles / healthy cycles</th>
+<th style="text-align:right">Flagged cycles / leaking cycles</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>3%, warning</td>
+<td style="text-align:right">60.29</td>
+<td style="text-align:right">8 / 186</td>
+<td style="text-align:right">240 / 246</td>
+</tr>
+<tr>
+<td>20%, development</td>
+<td style="text-align:right">59.68</td>
+<td style="text-align:right">0 / 186</td>
+<td style="text-align:right">240 / 246</td>
+</tr>
+<tr>
+<td>100%, final test</td>
+<td style="text-align:right">58.93</td>
+<td style="text-align:right">0 / 195</td>
+<td style="text-align:right">240 / 246</td>
+</tr>
+</tbody>
+</table></div>
+<p>In the final block, 185 of the healthy-pump cycles still had a worn valve or accumulator. The six missed leaking cycles were at the start of runs. The delay list gives the offset from each run's first recorded cycle, either zero or two cycles. A zero can occur when the window already includes low readings from a preceding leak level. An offset of two is the third cycle of the run, about three minutes from its start when timing by completed cycles.</p>
+<h3>What does a zero count buy you?</h3>
+<p>If each of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> healthy cycles independently fires with constant probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>, the chance of zero false alarms is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><msup><mo stretchy="false">&#x00029;</mo><mi>n</mi></msup></mrow></math></span>. With three independent cycles and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span>, that chance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn><msup><mo stretchy="false">&#x00029;</mo><mn>3</mn></msup><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>8</mn></mrow></math></span>. For a one-sided 95% upper limit, solve <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>p</mi><msup><mo stretchy="false">&#x00029;</mo><mi>n</mi></msup><mo>&#x0003D;</mo><mn>0.05</mn></mrow></math></span>, giving <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><msup><mn>0.05</mn><mrow><mn>1</mn><mo>&#x0002F;</mo><mi>n</mi></mrow></msup></mrow></math></span>. For large <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> this is about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mi>n</mi></mrow></math></span>, the rule of three. Multiply by weekly healthy cycles to express the upper limit in alarm cycles per week.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">n_h</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">fh</span><span class="p">)</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">run_rule</span><span class="p">(</span><span class="mi">733</span><span class="p">,</span> <span class="n">D</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"pump_leak == 0"</span><span class="p">))</span>
 <span class="n">fa_total</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">fh</span><span class="o">.</span><span class="n">alarm</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span> <span class="o">+</span> <span class="nb">int</span><span class="p">(</span><span class="n">run_rule</span><span class="p">(</span><span class="mi">733</span><span class="p">,</span> <span class="n">D</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">query</span><span class="p">(</span><span class="s2">"pump_leak == 0"</span><span class="p">)</span><span class="o">.</span><span class="n">alarm</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
 <span class="n">upper</span> <span class="o">=</span> <span class="mi">3</span> <span class="o">/</span> <span class="n">n_h</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"healthy cycles tested (two blocks): </span><span class="si">{</span><span class="n">n_h</span><span class="si">}</span><span class="s2">, false alarms: </span><span class="si">{</span><span class="n">fa_total</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"95% upper limit: </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">upper</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">% of cycles = </span><span class="si">{</span><span class="n">upper</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">CYCLES_PER_WEEK</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> false alarms per week at </span><span class="si">{</span><span class="n">CYCLES_PER_WEEK</span><span class="si">}</span><span class="s2"> cycles a week"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Illustrative pooled 95% upper limit: </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">upper</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">% of cycles = </span><span class="si">{</span><span class="n">upper</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">CYCLES_PER_WEEK</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> false alarms per week at </span><span class="si">{</span><span class="n">CYCLES_PER_WEEK</span><span class="si">}</span><span class="s2"> cycles a week"</span><span class="p">)</span>
 <span class="n">need</span> <span class="o">=</span> <span class="n">CYCLES_PER_WEEK</span> <span class="o">*</span> <span class="mi">3</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"to show fewer than 1 a week you need about </span><span class="si">{</span><span class="n">need</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> healthy cycles with no alarm, which is </span><span class="si">{</span><span class="n">need</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">CYCLES_PER_WEEK</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> weeks of silent running"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"for a rule-of-three upper limit of 1 per week use </span><span class="si">{</span><span class="n">need</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> healthy cycles with no alarm, which is </span><span class="si">{</span><span class="n">need</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">CYCLES_PER_WEEK</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> weeks of silent running"</span><span class="p">)</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">7.2</span><span class="p">,</span> <span class="mf">3.8</span><span class="p">))</span>
 <span class="n">sub</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">733</span><span class="p">]</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">sub</span><span class="o">.</span><span class="n">cycle</span><span class="p">,</span> <span class="n">sub</span><span class="o">.</span><span class="n">se_mean</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">0.7</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"efficiency factor"</span><span class="p">)</span>
@@ -140,9 +185,17 @@ cycles from the start of each leak run to the alarm: [2, 0, 2, 0, 2, 0] of 6 run
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">ncol</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre><pre class='out'>healthy cycles tested (two blocks): 381, false alarms: 0
-95% upper limit: 0.79% of cycles = 19 false alarms per week at 2400 cycles a week
-to show fewer than 1 a week you need about 7,200 healthy cycles with no alarm, which is 3 weeks of silent running</pre><figure><img loading='lazy' src='img/B07-alarm-nobody-trusts-9-1.png' alt='Chart: Leaks sit below the line after service, nothing healthy does'></figure></div>
-<p>The valve is the harder half of the question. Test it the same honest way: whole blocks of 100 cycles held out together.</p>
+Illustrative pooled 95% upper limit: 0.79% of cycles = 19 false alarms per week at 2400 cycles a week
+for a rule-of-three upper limit of 1 per week use 7,200 healthy cycles with no alarm, which is 3 weeks of silent running</pre><figure><img loading='lazy' src='img/B07-alarm-nobody-trusts-9-1.png' alt='Chart: Leaks sit below the line after service, nothing healthy does'></figure></div>
+<p>The printed 0.79%, or about 19 false alarm cycles a week, pools 381 healthy cycles including the block used to set the threshold. Treat it as illustrative arithmetic. Using just the final block, the same approximation gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mn>195</mn><mo>&#x000D7;</mo><mn>2</mn><mrow><mo>&#x0002C;</mo></mrow><mn>400</mn><mo>&#x02248;</mo><mn>37</mn></mrow></math></span> alarm cycles a week under independence. Neither calculation captures the dependence of consecutive cycles, whose trailing windows overlap.</p>
+<p>Use the chart to compare drops with each service-specific line. The line is a per-cycle comparison. The actual alarm also requires persistence. The 3% cooler block gives reason to service a failing cooler before deploying the rule.</p>
+<p>At the assumed duty rate the formula puts one alarm cycle a week near <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0003D;</mo><mn>3</mn><mo>&#x000D7;</mo><mn>2</mn><mrow><mo>&#x0002C;</mo></mrow><mn>400</mn><mo>&#x0003D;</mo><mn>7</mn><mrow><mo>&#x0002C;</mo></mrow><mn>200</mn></mrow></math></span> independent healthy cycles with zero alarms, about three weeks' worth. Use that as a planning benchmark. Before the pilot, agree how to count episodes and compare whole shifts or operating runs so the uncertainty reflects clustering. Review field false alarms and known leak delays before wiring the light. A week with no confirmed leak contributes information about false alarms and leaves detection untested.</p>
+<p><strong>Quick check.</strong> You see zero false alarms in a full week with no known leaks. What has the week tested?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It contributes healthy runtime toward the false-alarm assessment. It tells you nothing about how quickly the rule catches a leak. Check that the pump really was healthy before counting the runtime.</p>
+</div></details>
+<h3>Should the valve light change?</h3>
+<p>Read the first valve score as a screen across the entire dataset. The tree and boosted model scores instead predict cycles from batches of 100 held out of fitting. The splits mix time periods, so they do not reproduce a forward test on a new press.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.model_selection</span><span class="w"> </span><span class="kn">import</span> <span class="n">GroupKFold</span><span class="p">,</span> <span class="n">cross_val_predict</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.tree</span><span class="w"> </span><span class="kn">import</span> <span class="n">DecisionTreeClassifier</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.ensemble</span><span class="w"> </span><span class="kn">import</span> <span class="n">HistGradientBoostingClassifier</span>
@@ -154,26 +207,43 @@ to show fewer than 1 a week you need about 7,200 healthy cycles with no alarm, w
                 <span class="p">(</span><span class="s2">"gradient boosting, 85 features"</span><span class="p">,</span> <span class="n">HistGradientBoostingClassifier</span><span class="p">(</span><span class="n">max_iter</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">0</span><span class="p">))]:</span>
     <span class="n">p</span> <span class="o">=</span> <span class="n">cross_val_predict</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="n">h</span><span class="p">[</span><span class="n">feats</span><span class="p">],</span> <span class="n">yv</span><span class="p">,</span> <span class="n">cv</span><span class="o">=</span><span class="n">GroupKFold</span><span class="p">(</span><span class="mi">5</span><span class="p">),</span> <span class="n">groups</span><span class="o">=</span><span class="n">grp</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"predict_proba"</span><span class="p">)[:,</span> <span class="mi">1</span><span class="p">]</span>
     <span class="n">out</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">yv</span><span class="p">,</span> <span class="n">p</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"valve worn or not, AUC with blocks held out:"</span><span class="p">,</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">out</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
-</code></pre><pre class='out'>valve worn or not, AUC with blocks held out: {&#x27;best single sensor feature&#x27;: 0.782, &#x27;tree, 2 questions&#x27;: 0.845, &#x27;gradient boosting, 85 features&#x27;: 0.995}</pre></div>
-<details><summary>The memo to the client</summary><div class='fold'>
-<p><strong>Subject: a pump-leak alarm you can explain in one minute</strong></p>
-<p><strong>What to do.</strong> Switch on a new pump-leak alarm, but run it silently for three weeks first, then connect it to the light. For the valve, do not change the light yet.</p>
-<p><strong>The rule.</strong> After every cooler service, record 300 cycles with a healthy pump and take the average efficiency factor (SE). Raise the alarm when SE has been more than 1.4 points below that average for three cycles in a row. Reset the baseline after any cooler service: it was 60.3 with the cooler at 3%, 59.7 at 20% and 58.9 at 100%.</p>
-<p><strong>What it did on test data.</strong> The line 1.4 sits in the gap between the worst healthy cycle (1.08 below baseline) and the mildest leak (1.66 below). On the last third of the log, which the choice never saw, it raised 0 false alarms in 195 healthy cycles, 185 of them with a worn valve or accumulator, and caught 240 of 246 leaking cycles. The six missed are the first two cycles of three of the six leak runs, so those leaks are flagged within about three minutes.</p>
-<p><strong>What it cannot promise.</strong> Over 381 healthy cycles tested we saw no false alarm, but that only limits the rate: at 2,400 cycles a week it could still be as high as 19 a week (95% limit). To show fewer than one a week you need about 7,200 clean cycles, three weeks of silent running. With a cooler near failure (3%) the rule gave 8 false alarm cycles in 186: fix the cooler first.</p>
-<p><strong>The valve.</strong> One sensor reaches an AUC of 0.78 and a two-question tree 0.85. A model using all 85 features reaches 0.995 with blocks held out, but nobody can explain it in a minute. Treat it as an advisory score in a later phase.</p>
-<p><strong>Caveat.</strong> These are lab-rig data with faults set on purpose.</p>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"valve AUC (first score in sample, learned models block-held-out):"</span><span class="p">,</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">out</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
+</code></pre><pre class='out'>valve AUC (first score in sample, learned models block-held-out): {&#x27;best single sensor feature&#x27;: 0.782, &#x27;tree, 2 questions&#x27;: 0.845, &#x27;gradient boosting, 85 features&#x27;: 0.995}</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Valve score</th>
+<th style="text-align:right">AUC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Best single feature screened on all rows</td>
+<td style="text-align:right">0.782</td>
+</tr>
+<tr>
+<td>Tree with at most two questions per prediction</td>
+<td style="text-align:right">0.845</td>
+</tr>
+<tr>
+<td>Boosted trees using 85 features</td>
+<td style="text-align:right">0.995</td>
+</tr>
+</tbody>
+</table></div>
+<p>A high AUC describes ranking across thresholds. The operator needs a particular threshold with tolerable false alarms and delays. Keep the boosted score as a candidate for later evaluation with technicians.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>GroupKFold</code> puts an entire batch in one fold. <code>cross_val_predict</code> fits on the other folds and returns a prediction for each held-out row. The probability array has a column per class. <code>[:, 1]</code> takes the worn-valve score. Boosting builds a sequence of trees that improve the combined prediction.</p>
+</div></details>
+<details><summary>Memo to the client</summary><div class='fold'>
+<p><strong>Subject — A silent pilot for the pump-leak rule</strong></p>
+<p>Pilot the pump rule with the light disconnected. In each 300-cycle calibration window the rig supplied 218 verified healthy readings. For field commissioning after cooler service, average 300 confirmed healthy cycles as a proposed protocol. Recheck the threshold under that new protocol before relying on it. Flag after three consecutive readings more than 1.4 percentage points below that baseline. Leave the valve light as it is.</p>
+<p>The final rig block gave zero false alarm cycles out of 195 healthy-pump cycles. All six leak runs raised a flag by their third cycle. With the cooler near failure, the rule flagged 8 of 186 healthy-pump cycles. Service the cooler first.</p>
+<p>Three weeks is a starting estimate based on the assumed shift and independent healthy cycles. Set the review date using the actual healthy runtime, clustering of alerts and evidence on detection. These faults were staged on a rig. Commission each field press separately.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These figures are assumptions to adapt. A first engagement like this could be quoted as 12 to 16 hours at USD 60 to 75 an hour, so USD 800 to 1,200, fixed price, with the silent pilot report as a separate small item. Spend about three hours on the split and baseline questions, four on the rule and chart, three on the valve check, four on the memo and pilot plan.</p>
-<p>Say no to:</p>
-<ul>
-<li><strong>&quot;Zero false alarms&quot;.</strong> Nobody can promise it from a finite log. Offer the limit and the trial.</li>
-<li><strong>A black-box valve alarm for the operators.</strong> Offer an advisory score for technicians, after the pilot.</li>
-<li><strong>Tuning the threshold on the live light.</strong> Run silently, then switch.</li>
-<li><strong>Guaranteeing detection on a different press.</strong> The baseline is per machine and per service state.</li>
-</ul>
+<p>Allow 12 to 16 hours at an assumed USD 60 to 75 per hour. A fixed quote of USD 800 to 1,200 covers the rule, chart, test report and memo. Quote the silent pilot report separately. An example work plan is three hours on the split and baseline, four on the rule and chart, three on the valve and four on the memo and pilot plan.</p>
+<p>Decline a zero-false-alarm promise, live tuning on the operator's light and a detection guarantee for another press. Offer silent commissioning with a baseline for each machine and service state. Scope any valve advisory score as a later test with technicians.</p>
 <div class='ends'><a href='B06-steel-power-bill.html'>Previous: Our power bill keeps going up</a><a href='B08-solar-bank-estimate.html'>Next: The estimate for the bank</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

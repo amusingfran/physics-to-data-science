@@ -5,11 +5,21 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--satellite)'><p class='facts'>Week 14, about 22 hours</p><h1>Listening to a machine</h1><p>Turn sensor waveforms into features, tell which sensors reveal a worn valve or cooler, and watch a machine with control charts, a Kalman filter and drift tests that you can trust.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/14-sensors-hydraulic.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/14-sensors-hydraulic.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='14-sensors-hydraulic'> Done</label></div></div><div class='wrap' style='--p:var(--satellite)'><main><h2 id='the-problem'>The problem</h2>
-<p>A maker of hydraulic power units wants to stop shipping a unit and hoping. It wants to know when a valve is wearing, when the oil cooler is losing efficiency, and when the pump starts to leak, from the sensors already on the machine. A new alarm must also be cheap to believe: if it cries wolf twice a week, operators will ignore it.</p>
-<p>You have a test rig whose faults were set on purpose, 2,205 cycles of one minute each. Three things can go wrong with your analysis. The cycles come in runs of near-identical neighbours, so a random split will flatter every model. A control chart built on a calm stretch will fire on perfectly normal changes. And the tools that watch a signal, a chart or a Kalman filter, rest on assumptions you can test. You test them.</p>
+<p>A hydraulic-unit maker wants to detect a leaking pump with the pressure sensors already on the machine. An operator needs a warning early enough to act and infrequent enough to trust. Cycles on a test rig often resemble their neighbours. Use some cycles to train a rule and set others aside to test it. A random split can put nearly identical neighbours on opposite sides. Holding out a whole block of consecutive cycles makes that shortcut harder.</p>
+<p>A rule that looks good on randomly held-out cycles may fail on a new machine, and a pressure change can have several causes.</p>
+<p>By the end you can</p>
+<ul>
+<li>turn a sensor trace into features and rank them for a fault,</li>
+<li>compare rules on held-out blocks of cycles,</li>
+<li>set a sequential leak alarm and estimate its wait between false alarms,</li>
+<li>check the errors from a filter and prioritise changes across sensors.</li>
+</ul>
+<p>Use <a href="07-magic-signal-background.html">ROC and grouped validation</a>, <a href="02-probability-by-simulation.html">standard scores</a>, <a href="05-goodness-of-fit-2.html">multiple tests</a> and <a href="12-forecasting-load.html">serial dependence</a>.</p>
 <h2 id='the-data'>The data</h2>
-<p>A row of <code>hydraulic</code> is one 60-second cycle of a test rig at a university lab in Germany (UCI &quot;Condition monitoring of hydraulic systems&quot;). Seventeen sensors record pressures, flows, temperatures, motor power, vibration and cooler figures. The course table keeps five numbers per sensor per cycle (mean, standard deviation, minimum, maximum and slope), 85 features in all, plus the true state of cooler, valve, pump leak and accumulator. <code>hydraulic_ps1</code> keeps the raw pressure PS1 at 10 Hz for every twentieth cycle: 110 cycles of 600 points.</p>
-<p>The raw sensors run at 100 Hz (pressures, motor power), 10 Hz (flows) or 1 Hz (the rest), which is why we summarise. The data are tidy. The dirt is in the design. The rig cycles through conditions in runs of about ten cycles, and the cooler state changes only twice, at cycles 733 and 1465. Consecutive cycles are almost copies: the lag-1 correlation of <code>ps1_mean</code> is 0.716, and for the slowly warming <code>ts1_mean</code> it is above 0.999. A real plant does not hand you labelled faults, so this is easier than a plant.</p>
+<p>One row of <code>hydraulic</code> is a <strong>cycle</strong>, one 60-second operating interval on a German university test rig. The source is UCI's “Condition monitoring of hydraulic systems”. The rig operators set the cooler, valve, pump leak and accumulator conditions, so you have labels, or known states. An accumulator stores pressurised fluid. Plant records rarely give you this level of certainty about the fault labels.</p>
+<p>A <strong>waveform</strong> is the time-ordered sequence of readings within one cycle. The original pressure and motor power channels record at 100 Hz, the flow channels at 10 Hz and the other channels at 1 Hz. Hz means readings per second. The raw table <code>hydraulic_ps1</code> retains PS1 pressure at 10 Hz for every twentieth cycle.</p>
+<p>The main table summarises 17 channels of pressure, flow, temperature, motor power, vibration and cooling. Each channel contributes five features, or inputs for analysis, per cycle. A mean describes the level, the standard deviation the spread, the minimum and maximum the extremes, and the slope the direction and rate of change.</p>
+<p>Load both tables and check their shapes and label ranges. <code>shift()</code> lines up the previous row beside the current one. The code marks where any label changes, then uses a cumulative sum to give each unchanged run a common ID.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -29,6 +39,41 @@
 cycles per cooler state: {3: {&#x27;min&#x27;: 1, &#x27;max&#x27;: 732}, 20: {&#x27;min&#x27;: 733, &#x27;max&#x27;: 1464}, 100: {&#x27;min&#x27;: 1465, &#x27;max&#x27;: 2205}}
 median run of cycles with an unchanged condition: 10
 lag-1 correlation of consecutive cycles, ps1_mean: 0.716 | ts1_mean: 1.0</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Design check</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Main table</td>
+<td>2,205 cycles by 91 columns</td>
+</tr>
+<tr>
+<td>Raw PS1 table</td>
+<td>66,000 rows from 110 cycles</td>
+</tr>
+<tr>
+<td>Cooler transitions</td>
+<td>Cycles 733 and 1,465</td>
+</tr>
+<tr>
+<td>Median run of the same condition</td>
+<td>10 cycles</td>
+</tr>
+<tr>
+<td>Lag-one correlation of <code>ps1_mean</code></td>
+<td>0.716</td>
+</tr>
+<tr>
+<td>Lag-one correlation of <code>ts1_mean</code></td>
+<td>1.000 at printed precision</td>
+</tr>
+</tbody>
+</table></div>
+<p>Lag-one correlation measures how readings one cycle apart move together, as in <a href="12-forecasting-load.html">Chapter 12</a>. Time order matters here. Plot one raw pressure trace from each cooler setting and compare them at the same time within the cycle.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="k">for</span> <span class="n">cyc</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">lab</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">20</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">red</span><span class="p">,</span> <span class="s2">"cooler 3%"</span><span class="p">),</span> <span class="p">(</span><span class="mi">760</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="s2">"cooler 20%"</span><span class="p">),</span> <span class="p">(</span><span class="mi">1480</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="s2">"cooler 100%"</span><span class="p">)]:</span>
     <span class="n">g</span> <span class="o">=</span> <span class="n">ps1</span><span class="p">[</span><span class="n">ps1</span><span class="o">.</span><span class="n">cycle</span> <span class="o">==</span> <span class="n">cyc</span><span class="p">]</span>
@@ -39,12 +84,12 @@ lag-1 correlation of consecutive cycles, ps1_mean: 0.716 | ts1_mean: 1.0</pre></
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-3-0.png' alt='Chart: Every cycle repeats the same load profile'></figure></div>
+<p>Find the flat sections, or plateaus, at matching times. The 100% cooler trace sits a few bar higher across them. The plot compares example cycles under different settings and leaves open what other conditions contribute.</p>
 <h2 id='from-waveforms-to-features'>From waveforms to features</h2>
-<p>A waveform has up to 6,000 points per cycle and the load profile repeats every minute, so the pressure trace in the figure is nearly the same in every cycle. What changes with condition is small: here the cooler at 100% lifts every plateau of PS1 by a few bar. Summaries are the standard first step. Mean, spread and slope per cycle turn a trace into a handful of numbers that a chart or a tree can use. You lose shape, so keep the raw trace for diagnosis.</p>
-<p>Which sensors tell which fault? Rank each feature by the AUC of a single threshold (0.5 is useless, 1 or 0 is perfect; below 0.5 only means the feature goes down with the fault). The cooler is trivial: <code>ce_mean</code>, the cooling efficiency, has AUC 0.0, a perfect separation. The valve is not: the best single feature, <code>se_mean</code>, has AUC 0.218, equivalent to 0.78. The pump leak is carried by the efficiency factor and the flow, both with AUC 0.01.</p>
-<aside class='note'><strong>Physics bridge</strong>
-<p>This is a sensor survey, like finding which observable carries a parameter. The cooler removes heat, so temperatures and cooling power respond directly: a sensor close to the cause. The valve acts on dynamics, how fast pressure moves between plateaus, and a mean over 60 seconds blurs that. Slopes and spreads help, but no single number carries it.</p>
-</aside>
+<p>What survives when you average a cycle? Take pressure readings <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>6</mn></mrow></math></span> bar and compare with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>6</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span> bar at the same equally spaced times. The means are both 4 bar and the extremes match. The slope changes sign. Here a summary keeps the level while discarding when the extremes occurred. Keep raw traces for diagnosis, especially for a valve whose wear can affect how fast pressure moves between plateaus.</p>
+<p>Which feature orders faulty cycles ahead of healthy ones? Recall the <strong>ROC curve</strong> from <a href="07-magic-signal-background.html">Chapter 7</a>. It compares the fraction of faults you catch with the fraction of healthy cycles you flag as you vary the cutoff. The <strong>AUC</strong>, area under that curve, also measures the probability that a randomly chosen faulty cycle scores higher than a randomly chosen healthy cycle, counting a tie as half. A score of 0.5 gives chance-level pair ranking.</p>
+<p>Try faulty scores <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span> and healthy scores <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002C;</mo><mn>4</mn></mrow></math></span>. All four faulty–healthy pairs have the faulty score lower, so the AUC is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002F;</mo><mn>4</mn><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>. Reverse the score's sign and you win all four pairs. For the sensor survey, rank features by distance from 0.5 so that a strong decrease can stand out.</p>
+<p>Use the suffix of each column name to select the features. <code>roc_auc_score</code> uses the binary fault label and the numeric feature as its score. The output lists the feature name and its AUC in the original direction.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">feats</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">h</span><span class="o">.</span><span class="n">columns</span> <span class="k">if</span> <span class="n">c</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"_"</span><span class="p">)[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"mean"</span><span class="p">,</span> <span class="s2">"std"</span><span class="p">,</span> <span class="s2">"min"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">,</span> <span class="s2">"slope"</span><span class="p">)]</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="n">roc_auc_score</span>
 
@@ -60,7 +105,41 @@ lag-1 correlation of consecutive cycles, ps1_mean: 0.716 | ts1_mean: 1.0</pre></
 valve below 100%:  [(&#x27;se_mean&#x27;, 0.218), (&#x27;ps2_slope&#x27;, 0.765), (&#x27;fs1_mean&#x27;, 0.26), (&#x27;ps2_std&#x27;, 0.689)]
 pump leaking:      [(&#x27;se_mean&#x27;, 0.01), (&#x27;fs1_mean&#x27;, 0.01), (&#x27;fs1_slope&#x27;, 0.059), (&#x27;se_slope&#x27;, 0.202)]
 sensor groups: {&#x27;ce&#x27;: 5, &#x27;cp&#x27;: 5, &#x27;se&#x27;: 5, &#x27;ts1&#x27;: 5, &#x27;vs1&#x27;: 5, &#x27;fs1&#x27;: 5, &#x27;ps1&#x27;: 5, &#x27;eps1&#x27;: 5}</pre></div>
-<p>The cooler is easy: cooling efficiency <code>ce_mean</code> alone separates it. A baseline threshold, chosen on training blocks only, is the first thing to try.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Fault label</th>
+<th>Leading feature</th>
+<th style="text-align:right">AUC in original direction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cooler below 100%</td>
+<td>Cooling efficiency <code>ce_mean</code></td>
+<td style="text-align:right">0.000</td>
+</tr>
+<tr>
+<td>Valve below 100%</td>
+<td>Efficiency factor <code>se_mean</code></td>
+<td style="text-align:right">0.218</td>
+</tr>
+<tr>
+<td>Pump leaking</td>
+<td>Efficiency factor <code>se_mean</code> and flow <code>fs1_mean</code></td>
+<td style="text-align:right">0.010 each</td>
+</tr>
+</tbody>
+</table></div>
+<p>Cooling efficiency is close to the physical process affected by the cooler. Flow also makes sense for the pump. For the valve, pressure dynamics that matter may occur within a cycle even when its average pressure barely changes. These rankings use the whole rig data as a sensor survey.</p>
+<p><strong>Quick check.</strong> If a leak always reduces the flow below every healthy reading, does a low raw AUC disqualify that sensor?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use lower flow as the fault score, or reverse the sign to use a higher score for leaks. The raw AUC tells you the direction of separation.</p>
+</div></details>
+<h2 id='splits-that-respect-blocks-of-cycles'>Splits that respect blocks of cycles</h2>
+<p>Would a cooler rule work on cycles held out during fitting? A <strong>fold</strong> is a portion held out in one round of cross-validation. Fit on the other folds and test on the held-out fold. Keep whole blocks of consecutive cycles together so that fewer near-duplicates cross the split.</p>
+<p>For a hand example use positions <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>3</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>5</mn></mrow></math></span>, blocks of two and two folds. Floor division <code>//</code> produces block IDs <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span>. The remainder operator <code>%</code> cycles them through folds <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn></mrow></math></span>. A final short block stays together.</p>
+<p>Fit a baseline, a reference rule for comparison, using cooling efficiency alone. In each training set, take the two class medians and put the threshold halfway between them. Evaluate accuracy, the fraction correctly labelled at that threshold, on the held-out blocks. <code>tr &amp; good</code> selects rows that are both in training and labelled healthy.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">block_fold</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">5</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""fold of each row when blocks of `size` consecutive cycles stay together"""</span>
     <span class="k">return</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">//</span> <span class="n">size</span><span class="p">)</span> <span class="o">%</span> <span class="n">k</span>
@@ -76,13 +155,34 @@ sensor groups: {&#x27;ce&#x27;: 5, &#x27;cp&#x27;: 5, &#x27;se&#x27;: 5, &#x27;t
 <span class="nb">print</span><span class="p">(</span><span class="s2">"ce_mean by cooler state:"</span><span class="p">,</span> <span class="n">h</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"cooler"</span><span class="p">)</span><span class="o">.</span><span class="n">ce_mean</span><span class="o">.</span><span class="n">agg</span><span class="p">([</span><span class="s2">"mean"</span><span class="p">,</span> <span class="s2">"std"</span><span class="p">])</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">to_dict</span><span class="p">(</span><span class="s2">"index"</span><span class="p">))</span>
 </code></pre><pre class='out'>cooler OK/not OK with one threshold on ce_mean (threshold about 33.8): accuracy per block fold [0.998 1.    1.    1.    1.   ]
 ce_mean by cooler state: {3: {&#x27;mean&#x27;: 19.57, &#x27;std&#x27;: 1.05}, 20: {&#x27;mean&#x27;: 27.2, &#x27;std&#x27;: 0.6}, 100: {&#x27;mean&#x27;: 46.93, &#x27;std&#x27;: 0.56}}</pre></div>
-<h2 id='splits-that-respect-blocks-of-cycles'>Splits that respect blocks of cycles</h2>
-<p>The baseline for the cooler is one threshold on <code>ce_mean</code>, set midway between the medians of good and degraded cooler on the training blocks. On held-out blocks of 100 cycles it scores accuracies of 0.998, 1, 1, 1 and 1. The three cooler states sit at 19.6, 27.2 and 46.9 with standard deviations near 1: nothing needs a model.</p>
-<p>For the valve and accumulator you do want a model. The question that decides whether you can believe its score is how you cut the data. Random folds put cycle 500 in training and cycle 501 in test, and cycle 501 is a copy of 500. Hold out whole blocks of consecutive cycles instead (<code>GroupKFold</code> with blocks of 100). The gradient-boosted model gets AUC 1.000 for the accumulator with random folds and 0.893 with blocks. For the cooler the numbers are 1.000 and 0.995, and for the valve 0.999 and 0.994.</p>
-<p>The accumulator drops the most because its state stays the same for a median of 133 cycles at a time, longer than the neighbour effect on the others. The blocks of 100 still leave some leakage at their edges, so even 0.893 is, if anything, a little optimistic. The rule is the same as in time series: split so that what the model sees in training cannot be a near-duplicate of what you test on.</p>
-<aside class='note'><strong>When blocks are not enough</strong>
-<p>Blocks of cycles protect against neighbours. They do not protect against a different machine or a different year. A model that has seen one rig has still seen one rig.</p>
-</aside>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Cooler setting</th>
+<th style="text-align:right">Mean cooling efficiency</th>
+<th style="text-align:right">SD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>3%</td>
+<td style="text-align:right">19.57</td>
+<td style="text-align:right">1.05</td>
+</tr>
+<tr>
+<td>20%</td>
+<td style="text-align:right">27.20</td>
+<td style="text-align:right">0.60</td>
+</tr>
+<tr>
+<td>100%</td>
+<td style="text-align:right">46.93</td>
+<td style="text-align:right">0.56</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last fold's fitted threshold is about 33.8. Accuracy is 0.998 in one fold and 1.000 in the other four. The wide separation of cooling efficiency makes the threshold a credible baseline for this rig. Feature selection from the survey used the whole data, so evaluation on a fresh machine would also test that choice.</p>
+<p>Some faults may need several inputs. Compare random folds with <code>GroupKFold</code>, which keeps each 100-cycle block in a single fold. The classifier uses gradient boosting, fitting a sequence of decision trees that improve the current predictions. <code>cross_val_predict</code> returns a score for every row using the model from the round when that row was held out. Pool those scores and compute AUC for each split.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.model_selection</span><span class="w"> </span><span class="kn">import</span> <span class="n">KFold</span><span class="p">,</span> <span class="n">GroupKFold</span><span class="p">,</span> <span class="n">cross_val_predict</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.ensemble</span><span class="w"> </span><span class="kn">import</span> <span class="n">HistGradientBoostingClassifier</span>
 
@@ -102,6 +202,33 @@ target
 accumulator &lt; 130   0.893   1.000
 cooler &lt; 100%       0.995   1.000
 valve &lt; 100%        0.994   0.999</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Target</th>
+<th style="text-align:right">Random folds</th>
+<th style="text-align:right">Held-out blocks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Accumulator below 130</td>
+<td style="text-align:right">1.000</td>
+<td style="text-align:right">0.893</td>
+</tr>
+<tr>
+<td>Cooler below 100%</td>
+<td style="text-align:right">1.000</td>
+<td style="text-align:right">0.995</td>
+</tr>
+<tr>
+<td>Valve below 100%</td>
+<td style="text-align:right">0.999</td>
+<td style="text-align:right">0.994</td>
+</tr>
+</tbody>
+</table></div>
+<p>Plot the same scores to see which result is most sensitive to how you split the data.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">res</span><span class="p">))</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">bar</span><span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="mf">0.2</span><span class="p">,</span> <span class="n">res</span><span class="p">[</span><span class="s2">"random"</span><span class="p">],</span> <span class="mf">0.4</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"random folds"</span><span class="p">)</span>
@@ -113,14 +240,22 @@ valve &lt; 100%        0.994   0.999</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper center"</span><span class="p">,</span> <span class="n">bbox_to_anchor</span><span class="o">=</span><span class="p">(</span><span class="mf">.5</span><span class="p">,</span> <span class="o">-</span><span class="mf">.1</span><span class="p">),</span> <span class="n">ncol</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-11-0.png' alt='Chart: Random folds flatter the model, most for the accumulator'></figure></div>
+<p>How long can one state span the split? For readings A, A, B, B, B, the run lengths are two and three. Compare each raw accumulator label with its predecessor using <code>shift()</code>. The cumulative sum of the change flags assigns one identifier to each uninterrupted run.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">state_change</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">accumulator</span><span class="o">.</span><span class="n">ne</span><span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">accumulator</span><span class="o">.</span><span class="n">shift</span><span class="p">())</span>
+<span class="n">state_lengths</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">state_change</span><span class="o">.</span><span class="n">cumsum</span><span class="p">())</span><span class="o">.</span><span class="n">size</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"Median cycles per accumulator state:"</span><span class="p">,</span> <span class="n">state_lengths</span><span class="o">.</span><span class="n">median</span><span class="p">())</span>
+</code></pre><pre class='out'>Median cycles per accumulator state: 133.0</pre></div>
+<p>The median run lasts 133 cycles, longer than one block. This measures the original state labels. Combining several labels into a binary fault flag can make a run longer still.</p>
+<p>The accumulator shows the largest drop. Its state persists in long stretches, making a randomly held-out neighbour easier to rank. Blocks reduce train/test leakage, here the sharing of near-duplicate cycles, but neighbouring blocks still meet at their edges. For a future-time or new-machine decision, use later cycles or separate machines as held-out units. This rig cannot estimate performance across machines.</p>
+<p><strong>Quick check.</strong> Would shuffling the rows before assigning consecutive blocks protect against temporal leakage?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Keep the original order when you assign blocks. Shuffling first breaks the neighbouring cycles you intended to keep together.</p>
+</div></details>
 <h2 id='control-charts-and-cusum'>Control charts and CUSUM</h2>
-<p>A control chart asks, cycle by cycle, whether the signal still comes from the reference distribution. Estimate mean and standard deviation on a calm stretch (cycles 733 to 932, cooler at 20%, nothing else changing), then flag points more than three standard deviations away. If the reference stream were normal and nothing changed, a point would cross a given side with probability 0.00135, 0.27% for both sides. The null distribution is the normal; the discrepancy is the largest <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><mi>z</mi><mo stretchy="false">&#x0007C;</mo></mrow></math></span>.</p>
-<p>We watch pressure PS3 on the next 532 cycles, which contain leaks of both levels and changes in the valve and accumulator. The reference is 1.782 bar with a standard deviation of only 0.014. Among 204 healthy-pump cycles 0 fell beyond three standard deviations, against 0.6 expected: no complaint. Among the 328 leaking cycles, 154 did, so the plain chart misses about half of them even though the leak is large: a weak leak sits between one and three standard deviations below the reference, inside the limits.</p>
-<p>The CUSUM, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mo>max</mo><mo stretchy="false">&#x00028;</mo><mn>0</mn><mo>&#x0002C;</mo><mspace width="0.167em" /><msub><mi>S</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><msub><mi>z</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span> and alarm at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003E;</mo><mn>5</mn></mrow></math></span>, adds the evidence. It raised the alarm at cycle 944, one cycle after the first leak at 943. Its price is the false alarm rate: a simulation of the in-control stream gives an average run length of 945 cycles, against about 741 for a one-sided three-sigma chart. In this data the shift is huge, so the extra sensitivity is not needed. It matters when the shift is a fraction of a standard deviation and builds up over hours.</p>
-<aside class='note'><strong>Physics bridge</strong>
-<p>A CUSUM is Wald's sequential probability ratio test for a shifted Gaussian mean. The threshold plays the role of the log-likelihood ratio you tolerate before you decide, and the average run length is the expected number of samples before a decision.</p>
-</aside>
-<p>The limits come from 200 calm cycles, which understates the variation the machine will show later. The standard deviation itself is uncertain by about 5% with 200 points. Rebuild the baseline after each service, and say how many cycles it came from.</p>
+<p>Can you detect a drop in pump pressure as it happens? A <strong>control chart</strong> compares a sequence of measurements with limits based on a reference process. Use PS3, a pressure channel measured in bar. Estimate its centre and spread from a calm stretch where the cooler is at 20% and the other settings are unchanged.</p>
+<p>Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mi>t</mi></msub><mo>&#x02212;</mo><msub><mi>&#x003BC;</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>&#x003C3;</mi></mrow></math></span>, with pressure <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mi>t</mi></msub></mrow></math></span> on cycle <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, reference mean <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003BC;</mi><mn>0</mn></msub></mrow></math></span> and reference standard deviation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C3;</mi></mrow></math></span>. For a hand example, if the reference is 10 with SD 2, a reading of 4 gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>4</mn><mo>&#x02212;</mo><mn>10</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>3</mn></mrow></math></span>. The rule below flags values strictly beyond either limit.</p>
+<p>For a standard normal observation the probability of exceeding three SDs on a specified side is about 0.00135, giving 0.27% for both sides. This is a per-cycle reference. To judge whether any cycle in a window crosses a limit, the score is the maximum <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><msub><mi>z</mi><mi>t</mi></msub><mo stretchy="false">&#x0007C;</mo></mrow></math></span> over that window. Its probability depends on window length and dependence.</p>
+<p>Build the reference from cycles 733–932. Standardise the subsequent cycles through 1,464 and compare flags with the known pump labels. A <strong>false alarm</strong> is a flag when the target fault is absent. The code counts such flags and prints the expected count under the ideal normal reference.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">col</span> <span class="o">=</span> <span class="s2">"ps3_mean"</span>                      <span class="c1"># pressure PS3, bar</span>
 <span class="n">ref</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">733</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">932</span><span class="p">)][</span><span class="n">col</span><span class="p">]</span>           <span class="c1"># 200 stable cycles after the cooler change</span>
 <span class="n">mu</span><span class="p">,</span> <span class="n">sd</span> <span class="o">=</span> <span class="n">ref</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="n">ref</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
@@ -132,8 +267,47 @@ valve &lt; 100%        0.994   0.999</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"beyond 3 sigma on healthy-pump cycles:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="n">beyond</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"of"</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="o">~</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span>
       <span class="s2">"| expected under a normal in-control stream:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="mf">0.0027</span> <span class="o">*</span> <span class="p">(</span><span class="o">~</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="mi">1</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"beyond 3 sigma on leaking cycles:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="n">beyond</span> <span class="o">&amp;</span> <span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"of"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
-
-<span class="k">def</span><span class="w"> </span><span class="nf">cusum_down</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">h_</span><span class="o">=</span><span class="mf">5.0</span><span class="p">):</span>
+</code></pre><pre class='out'>reference 1.782 +- 0.014; monitored cycles 532
+beyond 3 sigma on healthy-pump cycles: 0 of 204 | expected under a normal in-control stream: 0.6
+beyond 3 sigma on leaking cycles: 154 of 328</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>PS3 check</th>
+<th style="text-align:right">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Reference mean and SD</td>
+<td style="text-align:right">1.782 and 0.014 bar</td>
+</tr>
+<tr>
+<td>Monitored cycles</td>
+<td style="text-align:right">532</td>
+</tr>
+<tr>
+<td>Healthy cycles beyond the limits</td>
+<td style="text-align:right">0 of 204</td>
+</tr>
+<tr>
+<td>Expected flags among healthy cycles under the normal model</td>
+<td style="text-align:right">0.6</td>
+</tr>
+<tr>
+<td>Leaking cycles beyond the limits</td>
+<td style="text-align:right">154 of 328</td>
+</tr>
+</tbody>
+</table></div>
+<p>The point rule misses many leaking cycles. Weak leaks can move the pressure below the reference while keeping it inside the limit. Zero observed false flags gives limited evidence about the real false alarm rate. The calm baseline can also understate later variation. Under independent normal sampling, the relative standard error of the sample SD is approximately <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>2</mn><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></msqrt></mrow></math></span>, about 5% for the 200 reference cycles. Dependence can make that estimate too small.</p>
+<p>What if several small drops arrive in a row? A lower <strong>CUSUM</strong>, short for cumulative sum, accumulates downward deviations beyond an allowance and resets to zero when evidence reverses.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mo>max</mo><mo stretchy="false">&#x00028;</mo><mn>0</mn><mo>&#x0002C;</mo><msub><mi>S</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><msub><mi>z</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Start at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mn>0</mn></msub><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> before reading the first cycle. A sufficiently negative <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub></mrow></math></span> raises the score. The allowance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> determines which sustained drops accumulate, and the threshold <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span> sets when the score alarms. In the example behind exercise 14.2, four successive <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub></mrow></math></span> values of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn></mrow></math></span> each add <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x02212;</mo><mn>0.5</mn><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span>. The successive scores are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.5</mn><mo>&#x0002C;</mo><mn>3</mn><mo>&#x0002C;</mo><mn>4.5</mn><mo>&#x0002C;</mo><mn>6</mn></mrow></math></span>, so the fourth crosses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x0003D;</mo><mn>5</mn></mrow></math></span>.</p>
+<p>Compute the running scores on the monitored cycles and extract the first labelled leak and first score above the threshold. <code>enumerate</code> supplies an array position and the corresponding reading together.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">cusum_down</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">h_</span><span class="o">=</span><span class="mf">5.0</span><span class="p">):</span>
     <span class="n">s</span><span class="p">,</span> <span class="n">out</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">z</span><span class="p">))</span>
     <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">z</span><span class="p">):</span>
         <span class="n">s</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">s</span> <span class="o">-</span> <span class="n">v</span> <span class="o">-</span> <span class="n">k</span><span class="p">)</span>
@@ -144,7 +318,10 @@ valve &lt; 100%        0.994   0.999</pre></div>
 <span class="n">first_leak</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">mon</span><span class="o">.</span><span class="n">cycle</span><span class="p">[</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
 <span class="n">first_alarm</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">mon</span><span class="o">.</span><span class="n">cycle</span><span class="p">[</span><span class="n">mon</span><span class="o">.</span><span class="n">cusum</span> <span class="o">&gt;</span> <span class="mi">5</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"first leak cycle </span><span class="si">{</span><span class="n">first_leak</span><span class="si">}</span><span class="s2">; first CUSUM alarm at cycle </span><span class="si">{</span><span class="n">first_alarm</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-<span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+</code></pre><pre class='out'>first leak cycle 943; first CUSUM alarm at cycle 944</pre></div>
+<p>The first leak is at cycle 943 and the alarm is at 944. The <strong>detection delay</strong> is the time from onset to the first flag, here one cycle. This episode has a strong shift. Smaller persistent drops give a better reason to test the cumulative rule.</p>
+<p>An alarm threshold also sets the wait for a false flag. The <strong>average run length</strong> is the expected number of cycles before a first alarm under stated conditions. For independent readings with per-cycle alarm probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span>, a point rule has average run length <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mi>p</mi></mrow></math></span>. A CUSUM uses previous values, so simulate whole streams to estimate its wait. Here the simulated healthy stream has independent standard normal readings.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">run_length</span><span class="p">(</span><span class="n">n_max</span><span class="o">=</span><span class="mi">5000</span><span class="p">):</span>
     <span class="n">s</span> <span class="o">=</span> <span class="mf">0.0</span>
     <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">n_max</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
@@ -152,13 +329,17 @@ valve &lt; 100%        0.994   0.999</pre></div>
         <span class="k">if</span> <span class="n">s</span> <span class="o">&gt;</span> <span class="mi">5</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">t</span>
     <span class="k">return</span> <span class="n">n_max</span>
-<span class="n">arl</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">([</span><span class="n">run_length</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1500</span><span class="p">)])</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"in-control average run length of this CUSUM by simulation: </span><span class="si">{</span><span class="n">arl</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> cycles; for a 3-sigma chart: </span><span class="si">{</span><span class="mi">1</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">0.00135</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> (one side)"</span><span class="p">)</span>
-</code></pre><pre class='out'>reference 1.782 +- 0.014; monitored cycles 532
-beyond 3 sigma on healthy-pump cycles: 0 of 204 | expected under a normal in-control stream: 0.6
-beyond 3 sigma on leaking cycles: 154 of 328
-first leak cycle 943; first CUSUM alarm at cycle 944
-in-control average run length of this CUSUM by simulation: 945 cycles; for a 3-sigma chart: 741 (one side)</pre></div>
+<span class="n">waits</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">run_length</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1500</span><span class="p">)])</span>
+<span class="n">arl</span> <span class="o">=</span> <span class="n">waits</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"Fraction reaching the cap (including any last-cycle alarms):"</span><span class="p">,</span> <span class="p">(</span><span class="n">waits</span> <span class="o">==</span> <span class="mi">5000</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"capped in-control mean wait for this CUSUM: </span><span class="si">{</span><span class="n">arl</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> cycles; for a 3-sigma chart: </span><span class="si">{</span><span class="mi">1</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">0.00135</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2"> (one side)"</span><span class="p">)</span>
+</code></pre><pre class='out'>Fraction reaching the cap (including any last-cycle alarms): 0.007333333333333333
+capped in-control mean wait for this CUSUM: 945 cycles; for a 3-sigma chart: 741 (one side)</pre></div>
+<p>The one-sided point rule gives about 741 cycles and the lower CUSUM simulation gives 945. The simulation stops at 5,000 cycles. A stream without an alarm by then has a censored wait, meaning we only know it lasted at least that long. The average of the capped waits can underestimate the true mean. Changing the baseline, threshold or dependence changes the result. Re-estimate the baseline on verified healthy cycles after service and validate the rule on later runs.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>For independent normal readings, the log-likelihood ratio for a specified lower mean is proportional to the evidence increment <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><msub><mi>z</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>k</mi></mrow></math></span> when <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> is half the target drop in SD units. The reset lets the CUSUM accumulate evidence from an unknown onset. This is related to Wald's sequential likelihood reasoning. The simulation caps waits at 5,000 cycles, so it estimates a restricted mean and can undercount long waits.</p>
+</div></details>
+<p>Plot the point readings and the accumulated evidence on a shared cycle axis.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">7.2</span><span class="p">,</span> <span class="mf">5.0</span><span class="p">),</span> <span class="n">sharex</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="n">a</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">mon</span><span class="o">.</span><span class="n">cycle</span><span class="p">,</span> <span class="n">mon</span><span class="o">.</span><span class="n">z</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">0.8</span><span class="p">)</span>
 <span class="n">a</span><span class="o">.</span><span class="n">scatter</span><span class="p">(</span><span class="n">mon</span><span class="o">.</span><span class="n">cycle</span><span class="p">[</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">],</span> <span class="n">mon</span><span class="o">.</span><span class="n">z</span><span class="p">[</span><span class="n">mon</span><span class="o">.</span><span class="n">leak</span><span class="p">],</span> <span class="n">s</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"pump leaking"</span><span class="p">,</span> <span class="n">zorder</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
@@ -172,12 +353,21 @@ in-control average run length of this CUSUM by simulation: 945 cycles; for a 3-s
 <span class="n">b</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"lower CUSUM"</span><span class="p">)</span>
 <span class="n">b</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"cycle"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-15-0.png' alt='Chart: A leak pulls PS3 down; the CUSUM reacts to the sum, not to one point'></figure></div>
+</code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-21-0.png' alt='Chart: A leak pulls PS3 down; the CUSUM reacts to the sum, not to one point'></figure></div>
+<p>In the lower panel, a threshold crossing marks an alarm. Values after the crossing keep accumulating in this plot. An operating procedure would specify what the operator checks and when the alarm resets.</p>
+<p><strong>Quick check.</strong> A sustained small drop clears the CUSUM allowance each cycle while staying inside the point limits. Which rule can flag it?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The CUSUM adds the positive increments until it crosses its threshold. The point chart checks each cycle separately.</p>
+</div></details>
 <h2 id='a-kalman-filter-in-one-dimension'>A Kalman filter in one dimension</h2>
-<p>A Kalman filter keeps a belief about a hidden quantity that changes slowly and is measured with noise. The simplest version has one state, the local-level model: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>w</mi><mi>t</mi></msub></mrow></math></span> with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span>, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>y</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>x</mi><mi>t</mi></msub><mo>&#x0002B;</mo><msub><mi>e</mi><mi>t</mi></msub></mrow></math></span> with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span>. At each step the filter predicts the state with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo>&#x0002B;</mo><mi>q</mi></mrow></math></span>, compares the new reading with the prediction, and moves the estimate by a fraction <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>K</mi><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mi>P</mi><mo>&#x0002B;</mo><mi>q</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>P</mi><mo>&#x0002B;</mo><mi>q</mi><mo>&#x0002B;</mo><mi>r</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> of the difference. That difference is the innovation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>t</mi></msub></mrow></math></span>, and its variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>P</mi><mo>&#x0002B;</mo><mi>q</mi><mo>&#x0002B;</mo><mi>r</mi></mrow></math></span>.</p>
-<p>The innovation is where goodness of fit lives. If the model is right, the standardised innovations <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msqrt><mrow><msub><mi>S</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span> are independent standard normal. Whatever the filter did not predict is noise. You test that in two parts: whiteness (Ljung-Box on 10 lags) and normality (Shapiro-Wilk), plus a standard deviation near 1. Fit <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span> by maximum likelihood; each innovation adds <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mstyle displaystyle="false" scriptlevel="0"><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle><mo stretchy="false">[</mo><mi>log</mi><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0002B;</mo><msubsup><mi>v</mi><mi>t</mi><mn>2</mn></msubsup><mo>&#x0002F;</mo><msub><mi>S</mi><mi>t</mi></msub><mo stretchy="false">]</mo></mrow></math></span> to the negative log-likelihood.</p>
-<p>Two signals from the same 200 stable cycles show the contrast. For the volume flow <code>fs1_mean</code>, the fitted <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mn>7.5</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>6</mn></mrow></msup></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi><mo>&#x0003D;</mo><mn>2.3</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>5</mn></mrow></msup></mrow></math></span> give innovations with standard deviation 1.00, Ljung-Box p = 0.602 and Shapiro p = 0.398: the model passes. For the temperature <code>ts1_mean</code>, which is the oil warming up after the cooler change, the fit pushes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span> to zero, the innovations have SD 0.94 and both tests give p of about 0.000. The figure shows why: the first innovations are far below zero and recover slowly. A local level model tracks a plateau but lags a ramp, and that lag is a systematic pattern.</p>
-<p>Two honest limits. Ljung-Box is exact for raw data; applied to innovations of a model with fitted parameters the null is only approximate, and a small p still means something while a borderline one does not. And a Gaussian filter that passes is not proof that the world is Gaussian. It is proof that these 200 points do not contradict it.</p>
+<p>Is a noisy reading evidence that the underlying level changed? A <strong>Kalman filter</strong> predicts a hidden state, measures how far the reading is from that prediction and updates its estimate. A <strong>local-level model</strong> treats the state as a level that changes by random increments, with a separate noise term for the sensor reading.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>x</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>x</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002B;</mo><msub><mi>w</mi><mi>t</mi></msub><mo>&#x0002C;</mo><mspace width="2em" /><msub><mi>y</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>x</mi><mi>t</mi></msub><mo>&#x0002B;</mo><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>x</mi><mi>t</mi></msub></mrow></math></span> is the hidden level, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>y</mi><mi>t</mi></msub></mrow></math></span> the observed value, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>w</mi><mi>t</mi></msub></mrow></math></span> a process increment of variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span>, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>e</mi><mi>t</mi></msub></mrow></math></span> a measurement error of variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span>. The Gaussian model assumes independent, zero-mean increments and errors. Process variance describes how much the machine level moves between readings. Measurement variance describes how far the sensor reading wanders around the level.</p>
+<p>Do the first update from exercise 14.3. Let the old estimate be <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span>. Take <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> and a new reading <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>y</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span>. Predict the same level with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0003D;</mo><mi>P</mi><mo>&#x0002B;</mo><mi>q</mi><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span>. The <strong>innovation</strong> <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>y</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>m</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> is the reading minus its prediction made before seeing it. Its variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0002B;</mo><mi>r</mi><mo>&#x0003D;</mo><mn>2.5</mn></mrow></math></span>.</p>
+<p>The <strong>gain</strong> <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>K</mi><mo>&#x0003D;</mo><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0002F;</mo><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mn>0.6</mn></mrow></math></span> weights the innovation. The updated estimate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mo>&#x0002B;</mo><mi>K</mi><msub><mi>v</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mn>0.6</mn></mrow></math></span>, and the updated variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>K</mi><mo stretchy="false">&#x00029;</mo><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0003D;</mo><mn>0.6</mn></mrow></math></span>. Record the standardised innovation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msqrt><mrow><msub><mi>S</mi><mi>t</mi></msub></mrow></msqrt><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>2.5</mn></mrow></msqrt></mrow></math></span> before updating. Use the updated estimate and variance to predict the next cycle.</p>
+<p>Implement that recursion. <code>np.empty</code> allocates an array whose entries the loop fills. Return the updated means, the innovations and their predicted variances in separate arrays.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">minimize</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats.diagnostic</span><span class="w"> </span><span class="kn">import</span> <span class="n">acorr_ljungbox</span>
 
@@ -192,20 +382,58 @@ in-control average run length of this CUSUM by simulation: 945 cycles; for a 3-s
         <span class="n">m</span><span class="p">,</span> <span class="n">P</span> <span class="o">=</span> <span class="n">m</span> <span class="o">+</span> <span class="n">K</span> <span class="o">*</span> <span class="n">v</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">K</span><span class="p">)</span> <span class="o">*</span> <span class="n">Pp</span>
         <span class="n">mean</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">m</span>
     <span class="k">return</span> <span class="n">mean</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">S</span>
-
-<span class="k">def</span><span class="w"> </span><span class="nf">fit_and_test</span><span class="p">(</span><span class="n">y</span><span class="p">):</span>
+</code></pre></div>
+<p>Each position in the returned innovation array describes the error made before that position's update. Check this sequence for information the model missed. Under the correctly specified Gaussian model with known parameters and appropriate initialisation, the standardised innovations are independent standard normals. Look for a mean near zero and an SD near one.</p>
+<p>Use Ljung–Box from <a href="12-forecasting-load.html">Chapter 12</a> to check for autocorrelation jointly through lag 10. Use Shapiro–Wilk to check whether the distribution departs from normality. Both diagnostics flag specific departures. A p-value that stays above the rejection threshold leaves that departure unresolved. The Ljung–Box reference is approximate even for raw data and its calibration can change after fitting the model.</p>
+<p>Fit <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0002C;</mo><mi>r</mi></mrow></math></span> by maximising the likelihood of the innovation sequence. The first reading starts the filter in this code, so exclude its innovation from fitting and diagnostics.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The Gaussian negative log-likelihood contribution of one innovation is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mstyle displaystyle="false" scriptlevel="0"><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle><mo stretchy="false">[</mo><mi>log</mi><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0002B;</mo><msubsup><mi>v</mi><mi>t</mi><mn>2</mn></msubsup><mo>&#x0002F;</mo><msub><mi>S</mi><mi>t</mi></msub><mo stretchy="false">]</mo></mrow></math></span> up to a constant. This charges for both a large assigned variance and an error large relative to that variance. The optimiser works with log variances, then <code>np.exp</code> maps them back to positive <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0002C;</mo><mi>r</mi></mrow></math></span>. The helper reruns the filter at each candidate pair.</p>
+</div></details>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">fit_and_test</span><span class="p">(</span><span class="n">y</span><span class="p">):</span>
     <span class="n">nll</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">th</span><span class="p">:</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">local_level</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">th</span><span class="p">))[</span><span class="mi">2</span><span class="p">][</span><span class="mi">1</span><span class="p">:])</span> <span class="o">+</span> <span class="p">(</span><span class="k">lambda</span> <span class="n">v</span><span class="p">,</span> <span class="n">S</span><span class="p">:</span> <span class="n">v</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">/</span> <span class="n">S</span><span class="p">[</span><span class="mi">1</span><span class="p">:])(</span><span class="o">*</span><span class="n">local_level</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">*</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">th</span><span class="p">))[</span><span class="mi">1</span><span class="p">:]))</span>
     <span class="n">q</span><span class="p">,</span> <span class="n">r</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">minimize</span><span class="p">(</span><span class="n">nll</span><span class="p">,</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="n">method</span><span class="o">=</span><span class="s2">"Nelder-Mead"</span><span class="p">)</span><span class="o">.</span><span class="n">x</span><span class="p">)</span>
     <span class="n">mean</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">S</span> <span class="o">=</span> <span class="n">local_level</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">q</span><span class="p">,</span> <span class="n">r</span><span class="p">)</span>
     <span class="n">z</span> <span class="o">=</span> <span class="p">(</span><span class="n">v</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">S</span><span class="p">))[</span><span class="mi">1</span><span class="p">:]</span>                       <span class="c1"># drop the first, which only starts the filter</span>
     <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">q</span><span class="o">=</span><span class="n">q</span><span class="p">,</span> <span class="n">r</span><span class="o">=</span><span class="n">r</span><span class="p">,</span> <span class="n">mean</span><span class="o">=</span><span class="n">mean</span><span class="p">,</span> <span class="n">z</span><span class="o">=</span><span class="n">z</span><span class="p">,</span> <span class="n">sd</span><span class="o">=</span><span class="n">z</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">lb</span><span class="o">=</span><span class="n">acorr_ljungbox</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">lags</span><span class="o">=</span><span class="p">[</span><span class="mi">10</span><span class="p">])</span><span class="o">.</span><span class="n">lb_pvalue</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">sw</span><span class="o">=</span><span class="n">stats</span><span class="o">.</span><span class="n">shapiro</span><span class="p">(</span><span class="n">z</span><span class="p">)</span><span class="o">.</span><span class="n">pvalue</span><span class="p">)</span>
-
-<span class="n">win</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">733</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">932</span><span class="p">)]</span>
+</code></pre></div>
+<p>The fit helper returns a dictionary with estimates and diagnostics. Apply it to flow <code>fs1_mean</code> and temperature <code>ts1_mean</code> in the same reference interval used above.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">win</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">733</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">932</span><span class="p">)]</span>
 <span class="n">fits</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"fs1_mean"</span><span class="p">:</span> <span class="n">fit_and_test</span><span class="p">(</span><span class="n">win</span><span class="o">.</span><span class="n">fs1_mean</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()),</span> <span class="s2">"ts1_mean"</span><span class="p">:</span> <span class="n">fit_and_test</span><span class="p">(</span><span class="n">win</span><span class="o">.</span><span class="n">ts1_mean</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())}</span>
 <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">fits</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">k</span><span class="si">}</span><span class="s2">: q=</span><span class="si">{</span><span class="n">f</span><span class="p">[</span><span class="s1">'q'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3g</span><span class="si">}</span><span class="s2"> r=</span><span class="si">{</span><span class="n">f</span><span class="p">[</span><span class="s1">'r'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3g</span><span class="si">}</span><span class="s2"> | innovations SD </span><span class="si">{</span><span class="n">f</span><span class="p">[</span><span class="s1">'sd'</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, Ljung-Box(10) p=</span><span class="si">{</span><span class="n">f</span><span class="p">[</span><span class="s1">'lb'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, Shapiro p=</span><span class="si">{</span><span class="n">f</span><span class="p">[</span><span class="s1">'sw'</span><span class="p">]</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>fs1_mean: q=7.47e-06 r=2.31e-05 | innovations SD 1.00, Ljung-Box(10) p=0.602, Shapiro p=0.398
 ts1_mean: q=0.0169 r=1.08e-16 | innovations SD 0.94, Ljung-Box(10) p=0.000, Shapiro p=0.000</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Signal</th>
+<th style="text-align:right">Process variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span></th>
+<th style="text-align:right">Sensor variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span></th>
+<th style="text-align:right">Innovation SD</th>
+<th style="text-align:right">Ljung–Box p</th>
+<th style="text-align:right">Shapiro–Wilk p</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flow</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>7.47</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>6</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2.31</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>5</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right">1.00</td>
+<td style="text-align:right">0.602</td>
+<td style="text-align:right">0.398</td>
+</tr>
+<tr>
+<td>Temperature</td>
+<td style="text-align:right">0.0169</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.08</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>16</mn></mrow></msup></mrow></math></span></td>
+<td style="text-align:right">0.94</td>
+<td style="text-align:right">rounds to 0.000</td>
+<td style="text-align:right">rounds to 0.000</td>
+</tr>
+</tbody>
+</table></div>
+<p>Plot the standardised errors at successive cycles. Notice how a plausible SD can coexist with long stretches on one side of zero.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">7.2</span><span class="p">,</span> <span class="mf">3.4</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">ax</span><span class="p">,</span> <span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">f</span><span class="p">),</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">((</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">),</span> <span class="n">fits</span><span class="o">.</span><span class="n">items</span><span class="p">(),</span> <span class="p">(</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">)):</span>
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">f</span><span class="p">[</span><span class="s2">"z"</span><span class="p">])</span> <span class="o">+</span> <span class="mi">1</span><span class="p">),</span> <span class="n">f</span><span class="p">[</span><span class="s2">"z"</span><span class="p">],</span> <span class="n">color</span><span class="o">=</span><span class="n">col</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
@@ -215,14 +443,17 @@ ts1_mean: q=0.0169 r=1.08e-16 | innovations SD 0.94, Ljung-Box(10) p=0.000, Shap
 <span class="n">a</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"normalised innovation"</span><span class="p">)</span>
 <span class="n">fig</span><span class="o">.</span><span class="n">suptitle</span><span class="p">(</span><span class="s2">"White innovations: flow yes, temperature no"</span><span class="p">,</span> <span class="n">x</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">ha</span><span class="o">=</span><span class="s2">"left"</span><span class="p">,</span> <span class="n">fontweight</span><span class="o">=</span><span class="s2">"bold"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-19-0.png' alt='Chart: {k}: Ljung-Box p = {f[; White innovations: flow yes, temperature no'></figure></div>
+</code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-29-0.png' alt='Chart: {k}: Ljung-Box p = {f[; White innovations: flow yes, temperature no'></figure></div>
+<p>The flow diagnostics are compatible with the local-level model in this interval. The temperature errors start below zero and recover slowly as the oil warms following the cooler change. The fitted measurement variance is close to zero, while the errors show systematic structure. Treat that fit as a reason to revise the model before interpreting its noise estimates.</p>
+<p><strong>Quick check.</strong> When a forecast is late to follow a rising temperature, what pattern would you expect in its innovations?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Repeated positive innovations indicate the observations run above the predictions. A pattern in either direction can reveal missed temperature dynamics.</p>
+</div></details>
 <h2 id='drift-over-many-sensors'>Drift over many sensors</h2>
-<p>With 85 features you have 85 chances to find a difference. The two-sample KS test compares distributions of one feature in two windows, and Benjamini-Hochberg (BH) controls the expected share of false discoveries among those you report. Sort the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> p-values, find the largest <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo>&#x02264;</mo><mi>q</mi><mi>i</mi><mo>&#x0002F;</mo><mi>m</mi></mrow></math></span>, and reject all up to it.</p>
-<p>Start with a null you know: compare alternate blocks of ten cycles inside one stable window. No feature drifted by construction. Nothing is rejected, 0 below 0.05 and 0 under BH. But look at the distribution of the p-values: the median is 0.70 and a uniformity test rejects with p = 0.000. The p-values are too large, not uniform. Interleaved blocks come from the same slowly moving signal and look more alike than two independent samples. The KS null assumes independent draws. That does not break this check, it makes it conservative, but it means an exact &quot;5% false positives&quot; claim does not hold for neighbours in time.</p>
-<p>Real contrasts are not subtle. Cooler 20% against 100%: 80 of the 85 features have p below 0.05, and BH rejects the same 80. The most different are the cooling efficiency, then temperatures TS3 and TS4, and the flow FS1. A later window with the same cooler but valve, pump and accumulator faults: 73 of 85. The lesson for monitoring is that &quot;something changed&quot; is never the same sentence as &quot;the pump changed&quot;. A drift alarm on 85 sensors tells you where to look. The diagnosis comes from the labels or the physics.</p>
-<aside class='note'><strong>Multiple testing in practice</strong>
-<p>With p-values saturated near zero BH adds little, which is the case here. It earns its keep for the borderline sensors: the ones that decide whether you tell a technician to open the machine.</p>
-</aside>
+<p>Which feature distributions changed between two time windows? A change in the distribution of a measured input is <strong>drift</strong>. Use the two-sample Kolmogorov–Smirnov (KS) statistic, the largest gap between the sample cumulative fractions at a common cutoff, as in <a href="02-probability-by-simulation.html">Chapter 2</a>. For samples <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002C;</mo><mn>4</mn></mrow></math></span>, the cutoff 2 puts all of the first sample below or at it and none of the second, giving a gap of one.</p>
+<p>One p-value per feature gives many chances to flag something by accident. Recall <a href="05-goodness-of-fit-2.html">Benjamini–Hochberg</a> (BH). It aims to control the <strong>false discovery rate</strong>, the expected false fraction among rejections, counting zero when there are no rejections. This requires valid p-values and independence or suitable positive dependence.</p>
+<p>Sort <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> p-values from smallest to largest. Find the last rank <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> for which <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo>&#x02264;</mo><mi>q</mi><mi>i</mi><mo>&#x0002F;</mo><mi>m</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub></mrow></math></span> is the p-value at rank <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> is the target false discovery rate. Reject through that rank. For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.010</mn><mo>&#x0002C;</mo><mn>0.025</mn><mo>&#x0002C;</mo><mn>0.20</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mn>0.06</mn></mrow></math></span>, the cutoffs are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.02</mn><mo>&#x0002C;</mo><mn>0.04</mn><mo>&#x0002C;</mo><mn>0.06</mn></mrow></math></span>. The last passing rank is the second, so flag the first two.</p>
+<p>Define the rule. <code>np.argsort</code> returns the positions that sort the input. Use those positions to return the flags in the original feature order.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">ks_2samp</span>
 
 <span class="k">def</span><span class="w"> </span><span class="nf">bh</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">q</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
@@ -234,10 +465,11 @@ ts1_mean: q=0.0169 r=1.08e-16 | innovations SD 0.94, Ljung-Box(10) p=0.000, Shap
     <span class="n">out</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">p</span><span class="p">),</span> <span class="nb">bool</span><span class="p">)</span>
     <span class="n">out</span><span class="p">[</span><span class="n">order</span><span class="p">[:</span><span class="n">k</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
     <span class="k">return</span> <span class="n">out</span>
-
-<span class="n">A</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">733</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">932</span><span class="p">)]</span>            <span class="c1"># stable window, cooler 20%</span>
+</code></pre></div>
+<p>The result is a Boolean array with one flag per feature. Now compare alternating blocks within a stable reference window, a later stable window at another cooler setting and a later window where other faults vary at the same cooler setting. The first comparison checks how the procedure behaves within one labelled regime. It can still contain temporal changes.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">A</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">733</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">932</span><span class="p">)]</span>            <span class="c1"># stable window, cooler 20%</span>
 <span class="n">B</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">1465</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">1664</span><span class="p">)]</span>          <span class="c1"># stable window, cooler 100%</span>
-<span class="n">chunk</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">A</span><span class="p">))</span> <span class="o">//</span> <span class="mi">10</span><span class="p">)</span> <span class="o">%</span> <span class="mi">2</span>                 <span class="c1"># alternate blocks of ten cycles inside A: no drift by construction</span>
+<span class="n">chunk</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">A</span><span class="p">))</span> <span class="o">//</span> <span class="mi">10</span><span class="p">)</span> <span class="o">%</span> <span class="mi">2</span>                 <span class="c1"># alternate blocks of ten cycles inside A: comparison within one operating window</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">ks_table</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">w</span><span class="p">):</span>
     <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">({</span><span class="n">f</span><span class="p">:</span> <span class="n">ks_2samp</span><span class="p">(</span><span class="n">u</span><span class="p">[</span><span class="n">f</span><span class="p">],</span> <span class="n">w</span><span class="p">[</span><span class="n">f</span><span class="p">])</span><span class="o">.</span><span class="n">pvalue</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">feats</span><span class="p">})</span>
 <span class="n">Cw</span> <span class="o">=</span> <span class="n">h</span><span class="p">[(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&gt;=</span> <span class="mi">1033</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;=</span> <span class="mi">1232</span><span class="p">)]</span>          <span class="c1"># same cooler, but valve, pump and accumulator now vary</span>
@@ -252,6 +484,34 @@ Cooler 20% vs 100%: p&lt;0.05 for 80, BH rejects 80
 Cooler 20% stable window vs 200 later cycles with other faults: p&lt;0.05 for 73, BH rejects 73
 most different sensors: [&#x27;ce_mean&#x27;, &#x27;ts3_max&#x27;, &#x27;ts4_mean&#x27;, &#x27;ts4_min&#x27;, &#x27;ts4_max&#x27;, &#x27;fs1_mean&#x27;]
 null p-values: median 0.70, uniformity KS p = 0.000</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Comparison across 85 features</th>
+<th style="text-align:right">Raw p below 0.05</th>
+<th style="text-align:right">BH flags</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Alternating blocks of the same window</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td>Cooler 20% versus 100%</td>
+<td style="text-align:right">80</td>
+<td style="text-align:right">80</td>
+</tr>
+<tr>
+<td>Same cooler, later cycles with other faults</td>
+<td style="text-align:right">73</td>
+<td style="text-align:right">73</td>
+</tr>
+</tbody>
+</table></div>
+<p>The same-window p-values have median 0.70 and the uniformity check prints 0.000 at its display precision. Nearby blocks can move together and make the two samples look more similar than independent draws. The KS reference assumes independent observations, and features on the same rig also produce dependent test results. Treat this check as descriptive evidence about calibration. The nominal BH rate may not apply to these windows.</p>
+<p>Plot sorted p-values against the BH cutoffs. Look for the last rank at or below the red line and use the whole prefix through that rank.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">m</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">feats</span><span class="p">)</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="k">for</span> <span class="n">p_</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">lab</span> <span class="ow">in</span> <span class="p">[(</span><span class="n">p_null</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">aqua</span><span class="p">,</span> <span class="s2">"same window, alternate blocks"</span><span class="p">),</span> <span class="p">(</span><span class="n">p_mid</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="s2">"later cycles, other faults"</span><span class="p">),</span> <span class="p">(</span><span class="n">p_real</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="s2">"cooler 20% vs 100%"</span><span class="p">)]:</span>
@@ -264,9 +524,41 @@ null p-values: median 0.70, uniformity KS p = 0.000</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Where a curve sits under the red line, BH calls drift"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-23-0.png' alt='Chart: Where a curve sits under the red line, BH calls drift'></figure></div>
+</code></pre></div></details><figure><img loading='lazy' src='img/14-sensors-hydraulic-35-0.png' alt='Chart: Where a curve sits under the red line, BH calls drift'></figure></div>
+<p>The smallest p-values in the cooler comparison include cooling efficiency, temperatures TS3 and TS4, and flow FS1. BH changes little here because so many p-values are tiny. A list of changed features helps prioritise investigation. Check the magnitude and direction of the shifts and compare them with operating labels before attributing a cause.</p>
+<p><strong>Quick check.</strong> The cooler setting stays fixed and several features change together. What can you tell the operator?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Report which readings changed and by how much. Check other machine settings, the time order and the physical pathways to diagnose the source of those changes.</p>
+</div></details>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Neighbouring cycles with similar labels</td>
+<td>Hold out blocks and check for similarity across edges</td>
+</tr>
+<tr>
+<td>A persistent downward pressure shift</td>
+<td>Lower CUSUM with a validated reference</td>
+</tr>
+<tr>
+<td>Structure in the prediction errors</td>
+<td>Inspect the standardised innovations and revise the state model</td>
+</tr>
+<tr>
+<td>Several feature distributions changing</td>
+<td>Rank shifts and assess the validity of the test reference</td>
+</tr>
+</tbody>
+</table></div>
+<p>Keep time order when you validate. Measure alarm delay and false flags separately. Use diagnostics to decide which part of a rule or model to revisit.</p>
 <h2 id='exercises'>Exercises</h2>
-<p><strong>14.1</strong> Write <code>block_folds(n, block, k)</code>. It returns an integer array of length <code>n</code> giving the fold (0 to <code>k-1</code>) of each row, so that rows in the same block of <code>block</code> consecutive positions share a fold and the folds are as even as possible.</p>
+<p><strong>14.1</strong> Write <code>block_folds(n, block, k)</code> to return a fold ID from 0 to <code>k-1</code> for each of <code>n</code> rows. Keep consecutive blocks of <code>block</code> rows together, including a short final block, and distribute blocks as evenly as possible.</p>
 <div class='cell'><div class='exercise' id='ex-14.1'><p class='exn'>Exercise 14.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">block_folds</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">block</span><span class="p">,</span> <span class="n">k</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Fold id for each of n rows; consecutive blocks of `block` rows stay together."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -285,7 +577,7 @@ null p-values: median 0.70, uniformity KS p = 0.000</pre></div>
 <div class='cell'><details class='solution'><summary>Solution for 14.1</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">block_folds</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">block</span><span class="p">,</span> <span class="n">k</span><span class="p">):</span>
     <span class="k">return</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">//</span> <span class="n">block</span><span class="p">)</span> <span class="o">%</span> <span class="n">k</span>
 </code></pre></div></details></div>
-<p><strong>14.2</strong> Write <code>cusum_first_alarm(x, mu0, sigma, k=0.5, h=5.0)</code> for a drop in the mean. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><msub><mi>x</mi><mi>t</mi></msub><mo>&#x02212;</mo><msub><mi>&#x003BC;</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>&#x003C3;</mi></mrow></math></span> keep <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mo>max</mo><mo stretchy="false">&#x00028;</mo><mn>0</mn><mo>&#x0002C;</mo><mspace width="0.167em" /><msub><mi>S</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><msub><mi>z</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> and return the index of the first <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003E;</mo><mi>h</mi></mrow></math></span>, or <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>.</p>
+<p><strong>14.2</strong> Write <code>cusum_first_alarm(x, mu0, sigma, k=0.5, h=5.0)</code> for a drop in the mean. Standardise each reading and update the lower CUSUM. Subtract the allowance from the evidence for a drop. Check the sign by asking what a reading at the target mean should add to a score of zero. Return the zero-based position of the first value strictly above <code>h</code>, or <code>-1</code> if it never crosses.</p>
 <div class='cell'><div class='exercise' id='ex-14.2'><p class='exn'>Exercise 14.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">cusum_first_alarm</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">mu0</span><span class="p">,</span> <span class="n">sigma</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mf">5.0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Index of the first lower-CUSUM alarm, or -1."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -305,7 +597,7 @@ null p-values: median 0.70, uniformity KS p = 0.000</pre></div>
             <span class="k">return</span> <span class="n">i</span>
     <span class="k">return</span> <span class="o">-</span><span class="mi">1</span>
 </code></pre></div></details></div>
-<p><strong>14.3</strong> Write <code>innovations(y, q, r, m0, P0)</code> for the local-level filter. Predict <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0003D;</mo><mi>P</mi><mo>&#x0002B;</mo><mi>q</mi></mrow></math></span>, form the innovation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>y</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>m</mi></mrow></math></span> with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0002B;</mo><mi>r</mi></mrow></math></span>, return the standardised innovations <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>v</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msqrt><mrow><msub><mi>S</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span> for all <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, then update with gain <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>K</mi><mo>&#x0003D;</mo><msup><mi>P</mi><mo>&#x02212;</mo></msup><mo>&#x0002F;</mo><msub><mi>S</mi><mi>t</mi></msub></mrow></math></span>.</p>
+<p><strong>14.3</strong> Write <code>innovations(y, q, r, m0, P0)</code> for the local-level filter. Start at mean <code>m0</code> and variance <code>P0</code>. At each step save the standardised innovation before updating the mean and variance. Return every saved value, including the first.</p>
 <div class='cell'><div class='exercise' id='ex-14.3'><p class='exn'>Exercise 14.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">innovations</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">q</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="n">m0</span><span class="p">,</span> <span class="n">P0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Standardised innovations of a local-level Kalman filter."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -330,7 +622,7 @@ null p-values: median 0.70, uniformity KS p = 0.000</pre></div>
         <span class="n">m</span><span class="p">,</span> <span class="n">P</span> <span class="o">=</span> <span class="n">m</span> <span class="o">+</span> <span class="n">K</span> <span class="o">*</span> <span class="n">v</span><span class="p">,</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">K</span><span class="p">)</span> <span class="o">*</span> <span class="n">Pp</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">out</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>14.4</strong> Write <code>bh_reject(p, q)</code>: the Benjamini-Hochberg procedure. Return a boolean array in the original order that is <code>True</code> for the hypotheses rejected at false discovery rate <code>q</code>.</p>
+<p><strong>14.4</strong> Write <code>bh_reject(p, q)</code>. Sort the p-values, find the largest passing rank, then return the flagged prefix as a Boolean array in the original input order.</p>
 <div class='cell'><div class='exercise' id='ex-14.4'><p class='exn'>Exercise 14.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">bh_reject</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">q</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""True where Benjamini-Hochberg rejects."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -357,28 +649,30 @@ null p-values: median 0.70, uniformity KS p = 0.000</pre></div>
     <span class="k">return</span> <span class="n">out</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>&quot;Can you tell us which fault is coming from the sensors we have?&quot;</strong> A good answer says which faults the data carry (cooler and pump leak easily, valve with a model, accumulator weakly), gives block-split performance, and states that the test rig is easier than a plant.</p>
-<p><strong>&quot;Give us an alarm for the pump and tell us how often it will be wrong.&quot;</strong> A good answer delivers a rule one technician can explain, the baseline procedure after each service, and the false alarm rate as an upper bound from the number of healthy cycles tested.</p>
-<p><strong>&quot;Our dashboards show 300 sensors; can you flag the ones that drifted?&quot;</strong> A good answer uses a two-sample test per sensor with a multiple-testing correction, lists them ranked by effect size, and warns that most of the list will be consequences of one cause.</p>
+<ul>
+<li><strong>“Which faults can you identify with our sensors?”</strong> Give results on held-out blocks and explain which faults have a direct signal. State what evidence a trial on a second machine would add.</li>
+<li><strong>“How often will the pump alarm be wrong?”</strong> Give the rule, baseline procedure after service and observed delay. Report an upper bound on the false alarm rate from healthy exposure with the assumptions used to handle repeated cycles.</li>
+<li><strong>“Which of our dashboard sensors drifted?”</strong> Report ranked changes with effect sizes, the windows and the multiple-testing rule. Use operating context to connect several changed readings to a possible common cause.</li>
+</ul>
 <h2 id='interview'>Interview</h2>
-<p><strong>Why is a random train/test split optimistic for sensor data?</strong></p>
+<p><strong>Why can a random train/test split overstate performance on sensor data?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Consecutive cycles are almost copies, so a random test row has a near twin in training. The model memorises the twin and its score reflects interpolation, not generalisation. Hold out blocks, or whole machines, or later time. Here the accumulator AUC falls from 1.000 to 0.893.</p>
+<p>The test fold can contain neighbours of cycles in training, with almost the same conditions and readings. Hold out contiguous blocks, later periods or whole machines, depending on where the rule will be used.</p>
 </div></details>
 <p><strong>What do you check after fitting a Kalman filter?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The standardised innovations: mean near 0, standard deviation near 1, no autocorrelation (Ljung-Box), and approximate normality. Structure in them means the model misses dynamics, as the local level model did for the warming temperature. Also compare the average innovation variance with the one the filter predicts.</p>
+<p>Inspect the standardised innovations for a mean near zero, variance near one, little autocorrelation and approximate normality. Compare observed error sizes with the predicted innovation variances. Repeated structure suggests dynamics that the model missed.</p>
 </div></details>
-<p><strong>You test 85 sensors for drift and 4 have p below 0.05. What do you do?</strong></p>
+<p><strong>Four of 85 features have p below 0.05. What do you do?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Expect about 4 false positives from 85 independent tests at 5%, so this is no evidence. Apply Benjamini-Hochberg, look at effect sizes and plots, and check that the p-values are not saturated by correlation between neighbouring cycles. Report the sensors that survive, with the size of the shift.</p>
+<p>If all nulls hold and the tests have valid uniform p-values, the expected count at that cutoff is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>85</mn><mo stretchy="false">&#x00028;</mo><mn>0.05</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>4.25</mn></mrow></math></span>. Inspect individual p-values, effect sizes and plots. Apply a multiple-testing procedure with attention to time dependence and the validity of the p-values.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p>Replace the local level by a local linear trend (two states, level and slope) and refit the temperature. Do the innovations become white? Then try the raw PS1 traces: which plateau shifts first when the cooler degrades?</p>
+<p>Add a slope to the hidden state to make a <strong>local linear trend</strong> model. Refit the temperature and check whether its innovations lose their autocorrelation. Then inspect the raw PS1 traces to determine which plateau responds first when the cooler degrades.</p>
 <ul>
-<li>Montgomery, D. C. <em>Introduction to Statistical Quality Control</em> (Wiley): control charts and CUSUM.</li>
-<li>Durbin, J. and Koopman, S. J. <em>Time Series Analysis by State Space Methods</em> (Oxford University Press): the filter and its diagnostics.</li>
-<li>Benjamini, Y. and Hochberg, Y. (1995), &quot;Controlling the false discovery rate&quot;, <em>Journal of the Royal Statistical Society B</em> 57.</li>
+<li>Montgomery, D. C. <em>Introduction to Statistical Quality Control</em> (Wiley).</li>
+<li>Durbin, J. and Koopman, S. J. <em>Time Series Analysis by State Space Methods</em> (Oxford University Press).</li>
+<li>Benjamini, Y. and Hochberg, Y. (1995), “Controlling the false discovery rate”, <em>Journal of the Royal Statistical Society B</em> 57.</li>
 </ul>
 <div class='ends'><a href='13-ship-it.html'>Previous: Ship it</a><a href='15-reservoir-from-space.html'>Next: Measure a reservoir from space</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#from-waveforms-to-features'>From waveforms to features</a><a href='#splits-that-respect-blocks-of-cycles'>Splits that respect blocks of cycles</a><a href='#control-charts-and-cusum'>Control charts and CUSUM</a><a href='#a-kalman-filter-in-one-dimension'>A Kalman filter in one dimension</a><a href='#drift-over-many-sensors'>Drift over many sensors</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>

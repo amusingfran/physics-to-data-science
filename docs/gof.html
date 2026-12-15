@@ -1,22 +1,28 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Goodness of fit</title><meta name="description" content="Every test here asks the same thing: if this model were true, how often would data disagree with it at least this much?">
+<title>Goodness of fit</title><meta name="description" content="You have a curve that looks plausible. How much of the mismatch could ordinary measurement noise explain? Use this page to choose a measure of disagreement, build a fair comparison and decide what the result justifies.">
 <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}catch{}</script>
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html' aria-current=page>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
-<div class='band'><h1>Goodness of fit</h1><p>Every test here asks the same thing: if this model were true, how often would data disagree with it at least this much?</p></div><div class='wrap one' style='--p:var(--industry)'><main><h2>The one idea</h2>
-<p>Every goodness-of-fit test has four steps. Only the third one changes.</p>
+<div class='band'><h1>Goodness of fit</h1><p>You have a curve that looks plausible. How much of the mismatch could ordinary measurement noise explain? Use this page to choose a measure of disagreement, build a fair comparison and decide what the result justifies.</p></div><div class='wrap one' style='--p:var(--industry)'><main><h2>The one idea</h2>
+<p>Imagine three independent measurements with known Gaussian errors. After subtracting a prediction fixed in advance and dividing by each measurement's standard error, the differences are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span>. These standardised differences are called <strong>pulls</strong>.</p>
+<p>Square them so opposite signs cannot cancel. Their sum is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>1</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mn>0</mn><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mn>2</mn><mn>2</mn></msup><mo>&#x0003D;</mo><mn>5</mn></mrow></math></span>. That number is the <strong>discrepancy</strong>, a score for how far the data depart from the prediction. How unusual is it?</p>
 <ol>
-<li><strong>Choose a discrepancy.</strong> One number that grows as the data move away from the model: a sum of squared pulls, the largest gap between two cumulative curves, a ratio of likelihoods.</li>
-<li><strong>Compute it on your data.</strong></li>
-<li><strong>Find its null distribution:</strong> what that number looks like when the model is true. It comes from theory, from a table, or from simulation.</li>
-<li><strong>Read the tail.</strong> The p-value is the fraction of the null distribution at least as extreme as your number.</li>
+<li><strong>State the null hypothesis.</strong> Here the predictions and the error model are both correct. Choose a discrepancy sensitive to the failure you care about before looking at the result.</li>
+<li><strong>Measure the discrepancy.</strong> Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><msub><mo>&#x02211;</mo><mi>i</mi></msub><msubsup><mi>r</mi><mi>i</mi><mn>2</mn></msubsup></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mi>i</mi></msub></mrow></math></span> is the pull for reading <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span>.</li>
+<li><strong>Build the null distribution.</strong> Imagine repeating the entire experiment under the null hypothesis and recording the score each time. In this example the scores follow a chi-square distribution with three degrees of freedom, one per independent pull.</li>
+<li><strong>Choose the relevant tail.</strong> For unusually large discrepancies, the p-value is the probability of a score at least as large as yours under that null hypothesis. Here you can compute it with <code>stats.chi2.sf(5, 3)</code>. The survival function <code>sf</code> gives the probability above the cutoff.</li>
 </ol>
-<p>Most mistakes are in step 3. You use a null distribution that belongs to a different situation, almost always one where no parameter was fitted.</p>
-<aside class='note'><strong>When in doubt, simulate</strong>
-<p>The parametric bootstrap works whenever you can simulate from your model. Fit the model. Simulate a data set of the same size from the fit. <strong>Refit on the simulated data</strong>, compute the discrepancy, repeat a thousand times. If you skip the refit, your p-values come out too large and bad models pass.</p>
-</aside>
+<p>Suppose you fitted a common offset to the readings. The residuals now satisfy one constraint, leaving two independent directions. Recompute the pulls after fitting and compare their new squared sum with the two-degree reference. The <a href="04-goodness-of-fit-1.html">worked curve example</a> explains when subtracting a parameter is justified.</p>
+<p><strong>Quick check.</strong> A lab fits an unknown width to the sample. In simulated samples, should the lab keep that fitted width fixed when scoring the fit?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use the fitted width to generate each sample, then estimate the width again from that sample before scoring it. Otherwise the observed fit had a chance to adapt to noise that the simulated fits lacked.</p>
+</div></details>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>This simulation is a <strong>parametric bootstrap</strong>. Generate samples from the fitted model, matching the original design, sample size and dependence. Repeat fitting and any selection in every sample. For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math></span> simulations and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi></mrow></math></span> scores at least as extreme as the observed score, use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>b</mi><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>B</mi><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span> to avoid reporting zero on a finite run. For a fitted composite hypothesis the calibration can still be approximate. Check sensitivity to simulation count and plausible model choices, particularly near boundaries. See <a href="05-goodness-of-fit-2.html">Chapter 5</a>.</p>
+</div></details>
 <h2>Which test do I need?</h2>
+<p>Start in the first column. Ask what was fixed before you saw the data and what was estimated. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> counts observations, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> counts categories, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> or <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> counts fitted parameters. For a table <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> count rows and columns. The chi-square references below are large-sample approximations unless an exact model is specified.</p>
 <div class='scroll'><table>
 <thead>
 <tr>
@@ -32,7 +38,7 @@
 <td>Measurements with known errors, a fitted curve with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> parameters</td>
 <td>Chi-square of the residuals</td>
 <td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x02212;</mo><mi>p</mi></mrow></math></span> degrees of freedom</td>
-<td>Wrong or correlated errors. Exact only for linear models with Gaussian errors</td>
+<td>Wrong or correlated errors. Exact for full-rank linear fits with independent Gaussian errors weighted by inverse variance, or after whitening with known covariance</td>
 <td><code>stats.chi2.sf(c2, n - p)</code></td>
 </tr>
 <tr>
@@ -43,31 +49,31 @@
 <td><code>stats.f.sf</code></td>
 </tr>
 <tr>
-<td>Counts in categories, known probabilities</td>
+<td>Multinomial counts, fixed total and known probabilities</td>
 <td>Pearson chi-square</td>
 <td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span></td>
 <td>Expected counts under about 5</td>
 <td><code>stats.chisquare(obs, exp)</code></td>
 </tr>
 <tr>
-<td>Binned counts, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> parameters fitted to those counts</td>
+<td>Multinomial counts, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> parameters fitted to those counts</td>
 <td>Pearson or deviance</td>
 <td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>m</mi></mrow></math></span></td>
-<td>Fitting on the unbinned data: the truth lies between <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>m</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span></td>
-<td><code>stats.chisquare(obs, exp, ddof=m)</code></td>
+<td>For a fixed total and regular grouped fit. If fitted before binning, simulate the full procedure</td>
+<td><code>stats.chisquare(obs, exp, ddof=m)</code> for Pearson</td>
 </tr>
 <tr>
 <td>Histogram with few counts per bin</td>
 <td>Poisson deviance</td>
 <td>Simulate</td>
 <td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> is a poor approximation here</td>
-<td><code>stats.power_divergence(..., lambda_=&quot;log-likelihood&quot;)</code></td>
+<td><a href="06-cern-find-a-particle.html">Poisson example</a></td>
 </tr>
 <tr>
 <td>Continuous sample, model fully specified in advance</td>
-<td>KS, Cramér-von Mises, Anderson-Darling</td>
-<td>Known, the same for every continuous model</td>
-<td>KS is weak in the tails; Anderson-Darling is not</td>
+<td>Kolmogorov–Smirnov (KS), Cramér–von Mises, Anderson–Darling</td>
+<td>Distribution-free for independent draws and a fixed continuous CDF</td>
+<td>Anderson–Darling gives more weight to tail gaps</td>
 <td><code>stats.kstest</code>, <code>stats.cramervonmises</code></td>
 </tr>
 <tr>
@@ -87,7 +93,7 @@
 <tr>
 <td>Are two samples from the same distribution?</td>
 <td>Two-sample KS, or a permutation test</td>
-<td>Exact, or by shuffling</td>
+<td>Continuous independent samples for standard KS, exchangeable labels for shuffling</td>
 <td>Many features: correct for multiple tests</td>
 <td><code>stats.ks_2samp</code>, <code>stats.permutation_test</code></td>
 </tr>
@@ -99,7 +105,7 @@
 <td><code>stats.chi2_contingency</code></td>
 </tr>
 <tr>
-<td>Does the bigger, nested model fit better?</td>
+<td>Regular nested models with identifiable parameters and an interior null</td>
 <td>Likelihood ratio</td>
 <td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with the number of extra parameters</td>
 <td>Parameter on a boundary (a peak with zero height) or a peak of unknown position: simulate</td>
@@ -116,48 +122,72 @@
 <td>Predicted probabilities</td>
 <td>Reliability curve, Hosmer-Lemeshow</td>
 <td>About <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>g</mi><mo>&#x02212;</mo><mn>2</mn></mrow></math></span> on the training data, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>g</mi></mrow></math></span> on fresh data</td>
-<td>Depends on the bins</td>
+<td>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>g</mi></mrow></math></span> counts groups. Sparse groups or fitted probabilities can distort the reference</td>
 <td><code>calibration_curve</code></td>
 </tr>
 <tr>
 <td>Predicted distributions or intervals</td>
 <td>PIT histogram, coverage</td>
-<td>Uniform on 0 to 1</td>
-<td>Serial correlation makes plain KS too strict</td>
+<td>Uniform for a correct continuous probability integral transform (PIT). Coverage is the share inside the interval</td>
+<td>Dependence changes the reference</td>
 <td><code>stats.kstest(pit, &quot;uniform&quot;)</code></td>
 </tr>
 <tr>
 <td>Is anything left in the residuals of a time series?</td>
 <td>Ljung-Box</td>
-<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with lags minus fitted ARMA terms</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with lags minus the sum of fitted autoregressive and moving-average orders</td>
 <td>Forgetting to subtract them</td>
-<td><code>acorr_ljungbox(r, model_df=p)</code></td>
+<td><code>acorr_ljungbox(r, model_df=p+q)</code></td>
 </tr>
 <tr>
-<td>Counts, &quot;is it Poisson?&quot;</td>
+<td>Independent Poisson counts with equal means</td>
 <td>Dispersion, variance over mean</td>
 <td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><msup><mi>s</mi><mn>2</mn></msup><mo>&#x0002F;</mo><mover><mrow><mi>x</mi></mrow><mo stretchy="true">&#x000AF;</mo></mover></mrow></math></span></td>
-<td>Overdispersion is the rule in business data</td>
+<td>Dependence and varying exposure can inflate variance</td>
 <td><code>stats.chi2.sf</code></td>
 </tr>
 <tr>
 <td>VaR exceedances</td>
 <td>Kupiec, Christoffersen</td>
-<td>$\chi^2$ with 1 and 2</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C7;</mi><mn>2</mn></msup></mrow></math></span> with 1 for frequency, 1 for independence, 2 for the joint test</td>
 <td>Few exceedances, so little power</td>
 <td>By hand, chapter 20</td>
 </tr>
 </tbody>
 </table></div>
 <p><code>stats</code> is <code>scipy.stats</code>; <code>lilliefors</code> and <code>acorr_ljungbox</code> live in <code>statsmodels.stats.diagnostic</code>.</p>
+<p>Use the cumulative distribution function (CDF) of a fixed model with the one-sample KS or Cramér–von Mises routines. For a fitted normal model, simulate with refitting. Anderson–Darling calibration depends on the procedure, so check which distribution and parameter fit a table assumes.</p>
+<p>A reliability diagram compares average predictions with observed event rates in groups. It does not run a Hosmer–Lemeshow test. For predictive distributions, compare independent PIT values with a uniform reference. For intervals, compare observed coverage with the promised fraction. Check for clusters of misses in both cases.</p>
+<p>In the time-series row, <code>p</code> counts autoregressive terms and <code>q</code> counts moving-average terms. Pick a lag count larger than their sum. The Poisson reference uses sample variance with denominator <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>.</p>
 <h2>Five sentences to keep</h2>
 <ul>
-<li><strong>Not rejected is not the same as correct.</strong> With 20 points almost everything passes.</li>
-<li><strong>Rejected is not the same as useless.</strong> With a million rows everything fails. Ask how big the misfit is and whether it changes the decision.</li>
-<li><strong>A fit can be too good.</strong> A chi-square far below its degrees of freedom usually means overestimated errors.</li>
-<li><strong>Reduced chi-square has a width.</strong> It is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mi>&#x000B1;</mi><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mi>&#x003BD;</mi></mrow></msqrt></mrow></math></span>. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>50</mn></mrow></math></span> degrees of freedom, 1.2 is ordinary; with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>5000</mn></mrow></math></span> it is a disaster.</li>
-<li><strong>Look before you test.</strong> Residuals, QQ plots and PIT histograms tell you <em>how</em> a model fails. A p-value only says that it does.</li>
+<li><strong>A large p-value leaves alternatives open.</strong> Power is the chance of detecting a specified departure when it is present. Small samples may have little power.</li>
+<li><strong>A small p-value calls for a size check.</strong> A large dataset can expose a small discrepancy. Compare it with the tolerance of the decision.</li>
+<li><strong>A fit can look too close.</strong> A very small chi-square can reflect inflated error bars or dependence. Inspect the measurement process.</li>
+<li><strong>Reduced chi-square has a spread.</strong> Divide the score by its degrees of freedom <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span>. Under the chi-square model its mean is one and its standard deviation is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mi>&#x003BD;</mi></mrow></msqrt></mrow></math></span>.</li>
+<li><strong>Inspect the pattern.</strong> Plot residuals against inputs or compare observed and predicted quantiles in a QQ plot. A tail probability alone cannot locate a failure.</li>
 </ul>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Degrees of freedom</th>
+<th>Standard deviation</th>
+<th>Distance of 1.2 from one</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>50</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mn>50</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>0.2</mn></mrow></math></span></td>
+<td>One standard deviation</td>
+</tr>
+<tr>
+<td>5,000</td>
+<td><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mn>5000</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>0.02</mn></mrow></math></span></td>
+<td>Ten standard deviations</td>
+</tr>
+</tbody>
+</table></div>
 <h2>Where you will use it</h2>
 <div class='scroll'><table>
 <thead>

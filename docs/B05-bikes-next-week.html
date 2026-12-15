@@ -12,9 +12,16 @@
 <p>Cheers, Mia</p>
 </blockquote>
 <h2 id='what-you-have'>What you have</h2>
-<p>Hourly rentals for two years, 1 January 2011 to 31 December 2012: total, casual and registered users, plus the calendar (hour, weekday, holiday, working day) and the weather in each hour. The data is real, from the Capital Bikeshare system in Washington D.C. (UCI &quot;Bike Sharing Dataset&quot;); the company and the owner are invented. The weather columns are what happened, not what was forecast.</p>
-<p>What it does not have: bike counts per station, ride length, prices, or a weather forecast. Mia's 45-minute ride, 40 rentals per desk hour and 12-dollar desk hour are her numbers. The 3-dollar margin lost per rental that cannot be served is our assumption.</p>
-<p>Budget: 12 to 16 hours. Deadline: ten days, in time for the January schedule.</p>
+<p>The UCI “Bike Sharing Dataset” records hourly rentals from Capital Bikeshare in Washington, D.C., from 1 January 2011 through 31 December 2012. The owner and start-up in this brief are fictional. A row contains counts of rentals, calendar fields and weather observed during that hour.</p>
+<p>The file lacks station inventories, ride lengths, prices and weather forecasts. Use Mia's desk capacity, wage and ride duration from the message. Assume a lost margin of USD 3 per unserved rental, the contribution Mia would have kept from serving that rental. You have ten days and 12 to 16 hours of work.</p>
+<p>By the end you can</p>
+<ul>
+<li>make an hourly forecast, an estimate of future rentals, using information available when the plan is issued,</li>
+<li>compare a fitted model with the same hour last week and the average of that hour over the previous four weeks,</li>
+<li>check exceedances, the hours when actual rentals rise above the planning bound,</li>
+<li>turn forecasts into staffing and bike estimates with explicit cost assumptions.</li>
+</ul>
+<p>Review <a href="07-magic-signal-background.html">baselines</a> and <a href="12-forecasting-load.html">forecast backtests</a>. Run the cells in order. First make one timestamp per row by adding the hour to its date. <code>date_range</code> builds the complete hourly index, and <code>difference</code> finds hours on that index that have no row.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.ensemble</span><span class="w"> </span><span class="kn">import</span> <span class="n">HistGradientBoostingRegressor</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -32,39 +39,42 @@
 missing hours by hour of day (night hours dominate): {0: 5, 1: 7, 2: 16, 3: 34, 4: 34, 5: 14, 6: 6, 7: 4}
 days with the most missing hours: {&#x27;2012-10-29&#x27;: 23, &#x27;2011-01-27&#x27;: 16, &#x27;2012-10-30&#x27;: 13}
 average rentals per hour, 2011: 144 | 2012: 235</pre></div>
+<p>There are 165 missing hours. Many fall before dawn, but 29 October 2012 alone has 23. A gap could mean zero rentals, a closure or missing reporting. The reference fills historical gaps with zeros and carries that assumption into its error and cost estimates.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>What exactly is being forecast, and for when?</summary><div class='fold'>
-<p>Rentals starting in each hour of the next seven days, made on Sunday night. That fixes what you may use: the calendar, and the demand of the weeks before. It does not include the weather of next week, because nobody has it. Say what the weather would add if somebody gave it to you.</p>
+<details><summary>What will you know at the forecast origin?</summary><div class='fold'>
+<p>The forecast origin is the time you issue the prediction. Fix it at Sunday night after the latest rentals are recorded. Next week's calendar and prior rental counts are available. Use actual weather from those future hours only in a separate diagnostic.</p>
 </div></details>
-<details><summary>Why not a random 80/20 split?</summary><div class='fold'>
-<p>Neighbouring hours are nearly copies of each other, and demand grew by 63% from 2011 to 2012. A random split lets the model peek at the hours around every test hour. Test on the last weeks, as if you were forecasting them. Show how optimistic a random split is.</p>
+<details><summary>What is a good spreadsheet comparison?</summary><div class='fold'>
+<p>A baseline is a rule the model has to beat. The training cutoff is the time before which the model can use observed counts to learn. Try the same hour a week ago and the average of the same hour in the previous four weeks. Compare all rules on the same later hours. Keep the spreadsheet option if a more complex method gives too little improvement.</p>
 </div></details>
-<details><summary>What is the baseline to beat?</summary><div class='fold'>
-<p>&quot;Same hour last week&quot; and &quot;average of the last four weeks, same hour&quot;. If a model does not beat them clearly, use them. Mia can run them in a spreadsheet.</p>
+<details><summary>What does rent out of bikes mean for this analysis?</summary><div class='fold'>
+<p>The recorded count is the number of rentals that took place. If customers gave up before renting, the count can understate demand. The file also lacks the station inventories and return patterns needed to explain stockouts.</p>
 </div></details>
-<details><summary>What is a gap in the file?</summary><div class='fold'>
-<p>Hours with no rows are mostly night hours, where no rental is plausible. They also cluster on a few days, such as the end of October 2012. Decide what they are before you fill them, and say what you filled with.</p>
-</div></details>
-<details><summary>What does a &quot;number that is right when it matters&quot; mean?</summary><div class='fold'>
-<p>Mia cares about busy hours, so the useful figure is an upper bound that is exceeded rarely, not the average. Say what share of hours exceed it, and check that share on weeks the model has not seen.</p>
+<details><summary>Is an hourly bound the same as a staffing promise?</summary><div class='fold'>
+<p>The bound is a planning number you expect actual rentals to exceed in a small share of hours. Staff come in whole people. Their rounded capacity can still cover an hour whose count passes the bound.</p>
 </div></details>
 <h2 id='deliverable'>Deliverable</h2>
+<p>Assume the desk opens at 06:00 and closes at 22:00. Include the hour starting at 21:00. Rentals measure demand served. Without station stocks and trips you cannot infer a unique number of physical bikes.</p>
+<p>Before opening the solution, put fit dates, error dates and test dates on one timeline. Decide what the two spreadsheet rules know on Sunday. Write down how you will turn the bound into whole people and how you will charge for shortages.</p>
 <ol>
-<li><strong>A table for next week</strong>: for each day, the peak hour, the expected rentals, an upper bound, the bikes to have ready, the people at the desk.</li>
-<li><strong>A staffing rule</strong> Mia can apply herself, with the evidence that it beats her current habit (same as last week) on weeks that were held out.</li>
-<li><strong>A one-page note</strong> in plain English: what to do on Sunday night, what it costs, how often it will be wrong, what you do not know.</li>
-<li><strong>The code</strong>, runnable from the raw file, with the time split visible.</li>
+<li>Give Mia an hourly plan and a daily table with the point-forecast peak, its upper bound, and the maximum bikes and staff needed during opening hours.</li>
+<li>Give her a staffing rule she can rerun and show how it compares with “same as last week.”</li>
+<li>Write a one-page note that opens with the action and explains cost, errors and limits.</li>
+<li>Deliver rerunnable code with the time split visible.</li>
 </ol>
 <p>Scoring (10 points):</p>
 <ul>
-<li><strong>2</strong> The split is by time, a baseline is beaten or honestly kept, and a random split is shown to be optimistic.</li>
-<li><strong>2</strong> The gaps in the file are examined and handled on purpose.</li>
-<li><strong>2</strong> The upper bound is checked on held-out weeks and its real exceedance rate is reported.</li>
-<li><strong>2</strong> The staffing rule is compared with Mia's current habit in hours and in money, with the assumptions written down.</li>
-<li><strong>2</strong> The note starts with the action, has no jargon, and says what is not known (weather, holidays, growth).</li>
+<li><strong>2</strong> Test later weeks, compare both baselines and explain the random-split diagnostic.</li>
+<li><strong>2</strong> Inspect missing hours and document the fill assumption.</li>
+<li><strong>2</strong> Measure exceedances on held-out weeks.</li>
+<li><strong>2</strong> Compare staffing rules in desk hours and money under stated assumptions.</li>
+<li><strong>2</strong> Give a clear action and discuss weather, holidays and growth.</li>
 </ul>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>Fill the gaps with zero rentals (and say so), add the calendar, and build features that exist on Sunday night: the same hour one to four weeks earlier, and the level of the week before that.</p>
+<h3>What can the week ahead borrow from previous weeks?</h3>
+<p>Suppose the same hour over the last four weeks had 40, 60, 80 and 100 rentals, in that order. The same-hour-last-week rule predicts 100. The four-week rule predicts <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>40</mn><mo>&#x0002B;</mo><mn>60</mn><mo>&#x0002B;</mo><mn>80</mn><mo>&#x0002B;</mo><mn>100</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>4</mn><mo>&#x0003D;</mo><mn>70</mn></mrow></math></span>. Each earlier count is a lag, a value observed at a fixed time before the target.</p>
+<p>In the cell, <code>reindex</code> adds one row for each missing historical hour and seven future days. Fill historic counts only. <code>shift(168)</code> brings forward the corresponding hour one week earlier because <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>7</mn><mo>&#x000D7;</mo><mn>24</mn><mo>&#x0003D;</mo><mn>168</mn></mrow></math></span>. The rolling level averages the 168 hours ending one week before the target hour. It gives the model a recent demand level even for a noisy individual hour.</p>
+<p>Measure mean absolute error (MAE), the average distance between actual and predicted counts. For actual counts 40 and 70 and predictions 50 and 65, the MAE is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mo stretchy="false">&#x0007C;</mo><mn>40</mn><mo>&#x02212;</mo><mn>50</mn><mo stretchy="false">&#x0007C;</mo><mo>&#x0002B;</mo><mo stretchy="false">&#x0007C;</mo><mn>70</mn><mo>&#x02212;</mo><mn>65</mn><mo stretchy="false">&#x0007C;</mo><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>7.5</mn></mrow></math></span> rentals per hour. In general, average <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><msub><mi>y</mi><mi>i</mi></msub><mo>&#x02212;</mo><msub><mover accent="true"><mi>y</mi><mo>&#x0005E;</mo></mover><mi>i</mi></msub><mo stretchy="false">&#x0007C;</mo></mrow></math></span> across the test hours <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>y</mi><mi>i</mi></msub></mrow></math></span> observed and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>y</mi><mo>&#x0005E;</mo></mover><mi>i</mi></msub></mrow></math></span> forecast.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">df</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">"ts"</span><span class="p">)</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">date_range</span><span class="p">(</span><span class="n">b</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="n">b</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">days</span><span class="o">=</span><span class="mi">7</span><span class="p">),</span> <span class="n">freq</span><span class="o">=</span><span class="s2">"h"</span><span class="p">))</span>
 <span class="n">future</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">index</span> <span class="o">&gt;</span> <span class="n">b</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
 <span class="n">df</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="o">~</span><span class="n">future</span><span class="p">,</span> <span class="s2">"cnt"</span><span class="p">]</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="o">~</span><span class="n">future</span><span class="p">,</span> <span class="s2">"cnt"</span><span class="p">]</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>          <span class="c1"># gaps: assumed no rentals</span>
@@ -89,7 +99,10 @@ average rentals per hour, 2011: 144 | 2012: 235</pre></div>
 </code></pre><pre class='out'>train 14,664 hours, test 2,208 hours (2012-10-01 to 2012-12-31)
 mean demand in test: 215 rentals per hour
 MAE same hour last week: 75.9 | average of last four weeks: 63.7</pre></div>
-<p>A first model on the log scale (counts vary by orders of magnitude between night and rush hour), and what a random split would have told us.</p>
+<p>The October split leaves 14,664 training hours and 2,208 later hours. The test average is 215 rentals per hour. Read the two printed errors as the starting comparison for the model.</p>
+<h3>How much does the model improve the forecast?</h3>
+<p>Rentals vary from quiet nights to rush hours. Fit on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>log</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>y</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi></mrow></math></span> is the hourly count. Adding one allows zero rentals. For example, if equally likely counts are 0 and 8, their mean is 4. Their average on the transformed scale is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>log</mi><mn>1</mn><mo>&#x0002B;</mo><mi>log</mi><mn>9</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mi>log</mi><mn>3</mn></mrow></math></span>, which back-transforms to 2. Treat the back-transformed prediction as a typical count for planning. The output column later called <code>expected</code> uses that prediction.</p>
+<p>The code fits small trees in sequence to reduce prediction error, a method called gradient boosting. Read the first <code>fit</code> as learning from the earlier rows and <code>predict</code> as scoring later rows. <code>log1p</code> and <code>expm1</code> carry the counts to the transformed scale and back. Clipping keeps the forecast nonnegative.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">gb</span> <span class="o">=</span> <span class="k">lambda</span><span class="p">:</span> <span class="n">HistGradientBoostingRegressor</span><span class="p">(</span><span class="n">max_iter</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">learning_rate</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">max_leaf_nodes</span><span class="o">=</span><span class="mi">15</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 <span class="n">model</span> <span class="o">=</span> <span class="n">gb</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">train</span><span class="p">[</span><span class="n">F</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">train</span><span class="o">.</span><span class="n">cnt</span><span class="p">))</span>
 <span class="n">pred</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">test</span><span class="p">[</span><span class="n">F</span><span class="p">]))</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
@@ -105,7 +118,70 @@ MAE same hour last week: 75.9 | average of last four weeks: 63.7</pre></div>
 </code></pre><pre class='out'>MAE model, time split: 59.3
 MAE of the same model on a random 20% of hours: 42.1 (too good to be true)
 MAE if next week&#x27;s observed weather were known (it is not): 46.3</pre></div>
-<p>Intervals. Weather is the big unknown, so the errors change from season to season. Fit the model to the end of July, measure its errors in each of the eight weeks before every test week, and use those errors to build the upper bound. The error pattern depends on the time of day, so the bands are by hour group.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Forecast or diagnostic</th>
+<th style="text-align:right">MAE (rentals per hour)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Same hour last week</td>
+<td style="text-align:right">75.9</td>
+</tr>
+<tr>
+<td>Same hour, average of last four weeks</td>
+<td style="text-align:right">63.7</td>
+</tr>
+<tr>
+<td>Model fitted through September</td>
+<td style="text-align:right">59.3</td>
+</tr>
+<tr>
+<td>Model evaluated on randomly held-out hours</td>
+<td style="text-align:right">42.1</td>
+</tr>
+<tr>
+<td>October split with realized weather</td>
+<td style="text-align:right">46.3</td>
+</tr>
+</tbody>
+</table></div>
+<p>The model beats the four-week rule by 4.4 rentals per hour on the forward split. The random split puts nearby hours and later dates in training. It also leaks held-out rental counts into training because later training rows can include those counts in lag and rolling features. The test hours cover a different mix of periods. Its lower error does not estimate what Mia can expect on future weeks.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The weather comparison keeps the forward split and adds actual weather in the scored hour. The reduction shows the potential value of weather information. Measuring the value of a real Sunday forecast requires archived forecasts available at that cutoff. The random split also changes the mix of test hours, so the difference in MAE cannot isolate the effect of the split alone.</p>
+</div></details>
+<p><strong>Quick check.</strong> When you issue the whole week at once, can Friday use Thursday's actual rentals from that same week?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>They arrive after the forecast origin. Last week's Thursday rentals are already available, as are calendar features for the coming Friday.</p>
+</div></details>
+<h3>How far above the forecast should you plan?</h3>
+<p>Look at recent underpredictions for similar hours. With a forecast of 19 and an observed count of 29, the transformed error is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>log</mi><mo stretchy="false">&#x00028;</mo><mn>30</mn><mo stretchy="false">&#x00029;</mo><mo>&#x02212;</mo><mi>log</mi><mo stretchy="false">&#x00028;</mo><mn>20</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>log</mi><mo stretchy="false">&#x00028;</mo><mn>1.5</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>. If the chosen error cutoff were <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mo>&#x0003D;</mo><mi>log</mi><mo stretchy="false">&#x00028;</mo><mn>1.5</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>, a future forecast of 39 would get an upper bound of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>39</mn><mo stretchy="false">&#x00029;</mo><mo>&#x000D7;</mo><mn>1.5</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0003D;</mo><mn>59</mn></mrow></math></span>.</p>
+<p>In general the bound is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>exp</mi><mo stretchy="false">[</mo><mi>log</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mover accent="true"><mi>y</mi><mo>&#x0005E;</mo></mover><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>q</mi><mo stretchy="false">]</mo><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>y</mi><mo>&#x0005E;</mo></mover></mrow></math></span> is the forecast and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> is a quantile of recent transformed errors, a cutoff with a specified fraction of errors at or below it. A 90% cutoff aims for about 10% exceedances, hours when observed counts go above the bound.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Job</th>
+<th>Time used</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>First point forecast and baseline comparison</td>
+<td>Fit through September. Score October through December.</td>
+</tr>
+<tr>
+<td>Weekly upper-bound backtest</td>
+<td>Fit a separate model through July. From August onward, save transformed errors. Use only the previous eight weeks of errors for each October–December test week.</td>
+</tr>
+<tr>
+<td>Final plan</td>
+<td>Fit through December. Reuse recent errors from the model fitted through July. Predict 1–7 January.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The backtest replays decisions with the information available at each forecast origin. One fitted model stays fixed after July for this comparison. <code>np.select</code> puts hours in separate groups, such as overnight and morning rush. In <code>add_bounds</code>, <code>hist</code> supplies the earlier errors and <code>cur</code> supplies the hours to plan. <code>map</code> looks up the cutoff for each row's group.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">fit_end</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="s2">"2012-08-01"</span><span class="p">)</span>
 <span class="n">m1</span> <span class="o">=</span> <span class="n">gb</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">past</span><span class="p">[</span><span class="n">past</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="n">fit_end</span><span class="p">][</span><span class="n">F</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">past</span><span class="o">.</span><span class="n">cnt</span><span class="p">[</span><span class="n">past</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="n">fit_end</span><span class="p">]))</span>
 <span class="n">ev</span> <span class="o">=</span> <span class="n">past</span><span class="p">[</span><span class="n">past</span><span class="o">.</span><span class="n">index</span> <span class="o">&gt;=</span> <span class="n">fit_end</span><span class="p">]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
@@ -130,18 +206,100 @@ MAE if next week&#x27;s observed weather were known (it is not): 46.3</pre></div
 <span class="n">w</span> <span class="o">=</span> <span class="n">t</span><span class="p">[</span><span class="s2">"2012-10-22"</span><span class="p">:</span><span class="s2">"2012-11-04"</span><span class="p">]</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">fill_between</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">up90</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">.15</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"Up to the 90</span><span class="si">% u</span><span class="s2">pper bound"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">pred</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">1.2</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"Forecast"</span><span class="p">)</span>
-<span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">cnt</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">1.2</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"Actual rentals"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">cnt</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">lw</span><span class="o">=</span><span class="mf">1.2</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"Rental counts (gaps filled with zero)"</span><span class="p">)</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.dates</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">mdates</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">xaxis</span><span class="o">.</span><span class="n">set_major_locator</span><span class="p">(</span><span class="n">mdates</span><span class="o">.</span><span class="n">DayLocator</span><span class="p">(</span><span class="n">interval</span><span class="o">=</span><span class="mi">2</span><span class="p">));</span> <span class="n">ax</span><span class="o">.</span><span class="n">xaxis</span><span class="o">.</span><span class="n">set_major_formatter</span><span class="p">(</span><span class="n">mdates</span><span class="o">.</span><span class="n">DateFormatter</span><span class="p">(</span><span class="s2">"</span><span class="si">%d</span><span class="s2"> %b"</span><span class="p">))</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"Rentals per hour"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Day (22 Oct to 4 Nov 2012)"</span><span class="p">)</span>
-<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"A storm week breaks any forecast; the bound covers normal days"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Forecasts and rental counts around the late-October disruption"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper left"</span><span class="p">,</span> <span class="n">ncol</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre><pre class='out'>test weeks: 13; MAE of this model: 60.9
 upper bound 90%: exceeded in 9.1% of hours (target 10%)
 upper bound 95%: exceeded in 4.7% of hours (target 5%)
-share of rush hours (7-9 and 16-19) above the 90% bound: 7.0%</pre><figure><img loading='lazy' src='img/B05-bikes-next-week-7-1.png' alt='Chart: A storm week breaks any forecast; the bound covers normal days'></figure></div>
-<p>The staffing rule: staff for the upper bound, one person per 40 rentals, at least one person in the open hours (6 to 21). Compare with Mia's habit, &quot;same as last week&quot;, on the held-out weeks. The wage and the lost margin are assumptions.</p>
+share of rush hours (7-9 and 16-19) above the 90% bound: 7.0%</pre><figure><img loading='lazy' src='img/B05-bikes-next-week-7-1.png' alt='Chart: Forecasts and rental counts around the late-October disruption'></figure></div>
+<p>The fixed July model has MAE 60.9 on the replay. Compare exceedances with their targets.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Bound and hours</th>
+<th style="text-align:right">Observed exceedance</th>
+<th style="text-align:right">Overall target</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>90%, all test hours</td>
+<td style="text-align:right">9.1%</td>
+<td style="text-align:right">10%</td>
+</tr>
+<tr>
+<td>95%, all test hours</td>
+<td style="text-align:right">4.7%</td>
+<td style="text-align:right">5%</td>
+</tr>
+<tr>
+<td>90%, morning and evening rush hours</td>
+<td style="text-align:right">7.0%</td>
+<td style="text-align:right">10%</td>
+</tr>
+</tbody>
+</table></div>
+<p>These are averages across the replay periods. Look at the late-October disruption separately. Counts far below the forecast can leave a costly excess of staff while still counting as successful coverage.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The plot shades from zero to the upper bound. Crossing the top is the exceedance counted in the table. The shaded region is one-sided. Changes in season and unusual events can shift future exceedance rates. The check below measures what happens when the forecast model is refitted at each origin.</p>
+</div></details>
+<h3>What happens when the forecast model is refitted at issue time?</h3>
+<p>Replay the January procedure on the 13 complete Monday-start weeks from October through December. At each cutoff, refit on all earlier hours and use the same eight-week window of errors from the fixed July model that the January plan uses. Each week gets its own cutoffs by hour band. The final Monday is outside this complete-week comparison.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">refitted_weeks</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="n">week</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">weeks</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="n">pd</span><span class="o">.</span><span class="n">date_range</span><span class="p">(</span><span class="n">split</span><span class="p">,</span> <span class="n">test</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">week</span><span class="p">,</span> <span class="n">freq</span><span class="o">=</span><span class="s2">"7D"</span><span class="p">):</span>
+    <span class="n">earlier</span> <span class="o">=</span> <span class="n">past</span><span class="p">[</span><span class="n">past</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="n">start</span><span class="p">]</span>
+    <span class="n">cur</span> <span class="o">=</span> <span class="n">ev</span><span class="p">[(</span><span class="n">ev</span><span class="o">.</span><span class="n">index</span> <span class="o">&gt;=</span> <span class="n">start</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">ev</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="n">start</span> <span class="o">+</span> <span class="n">week</span><span class="p">)]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">refit</span> <span class="o">=</span> <span class="n">gb</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">earlier</span><span class="p">[</span><span class="n">F</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">earlier</span><span class="o">.</span><span class="n">cnt</span><span class="p">))</span>
+    <span class="n">cur</span><span class="p">[</span><span class="s2">"pred"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">refit</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">cur</span><span class="p">[</span><span class="n">F</span><span class="p">]))</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">errors</span> <span class="o">=</span> <span class="n">ev</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">ev</span><span class="o">.</span><span class="n">index</span> <span class="o">&lt;</span> <span class="n">start</span><span class="p">]</span>
+    <span class="n">recent</span> <span class="o">=</span> <span class="n">errors</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">errors</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="o">-</span> <span class="mi">8</span> <span class="o">*</span> <span class="n">week</span><span class="p">:]</span>
+    <span class="k">for</span> <span class="n">level</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">90</span><span class="p">,</span> <span class="mi">95</span><span class="p">):</span>
+        <span class="n">cutoff</span> <span class="o">=</span> <span class="n">recent</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"band"</span><span class="p">)</span><span class="o">.</span><span class="n">err</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">level</span> <span class="o">/</span> <span class="mi">100</span><span class="p">)</span>
+        <span class="n">cur</span><span class="p">[</span><span class="sa">f</span><span class="s2">"up</span><span class="si">{</span><span class="n">level</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">cur</span><span class="o">.</span><span class="n">pred</span><span class="p">)</span> <span class="o">+</span> <span class="n">cur</span><span class="o">.</span><span class="n">band</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">cutoff</span><span class="p">))</span>
+    <span class="n">refitted_weeks</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">cur</span><span class="p">)</span>
+<span class="n">refitted</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">concat</span><span class="p">(</span><span class="n">refitted_weeks</span><span class="p">)</span>
+<span class="n">fixed_same_weeks</span> <span class="o">=</span> <span class="n">t</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">refitted</span><span class="o">.</span><span class="n">index</span><span class="p">]</span>
+<span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">hours</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"fixed July fit"</span><span class="p">,</span> <span class="n">fixed_same_weeks</span><span class="p">),</span> <span class="p">(</span><span class="s2">"refit at issue time"</span><span class="p">,</span> <span class="n">refitted</span><span class="p">)):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">hours</span><span class="p">)</span><span class="si">}</span><span class="s2"> hours, MAE </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">hours</span><span class="o">.</span><span class="n">cnt</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">hours</span><span class="o">.</span><span class="n">pred</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">, "</span>
+          <span class="sa">f</span><span class="s2">"90% exceedance </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">hours</span><span class="o">.</span><span class="n">cnt</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">hours</span><span class="o">.</span><span class="n">up90</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, "</span>
+          <span class="sa">f</span><span class="s2">"95% exceedance </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">hours</span><span class="o">.</span><span class="n">cnt</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">hours</span><span class="o">.</span><span class="n">up95</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
+</code></pre><pre class='out'>fixed July fit: 2184 hours, MAE 60.7, 90% exceedance 8.9%, 95% exceedance 4.6%
+refit at issue time: 2184 hours, MAE 61.1, 90% exceedance 11.8%, 95% exceedance 6.5%</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Replay on 2,184 hours</th>
+<th style="text-align:right">MAE</th>
+<th style="text-align:right">Above 90% bound</th>
+<th style="text-align:right">Above 95% bound</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Original fixed July procedure on the same weeks</td>
+<td style="text-align:right">60.7</td>
+<td style="text-align:right">8.9%</td>
+<td style="text-align:right">4.6%</td>
+</tr>
+<tr>
+<td>January-style refit at each cutoff</td>
+<td style="text-align:right">61.1</td>
+<td style="text-align:right">11.8%</td>
+<td style="text-align:right">6.5%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The refit replay exceeded both targets. It matches the January calibration window, including the error at its lower endpoint, which adds one hour relative to the original fixed-fit window. These are historical rates over complete Monday-start weeks. The January plan starts on Tuesday and includes New Year's Day.</p>
+<h3>How much does one more person cost?</h3>
+<p>Suppose the bound is 85 rentals, staff can each serve 40 and the observed count is 105. Round <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>85</mn><mo>&#x0002F;</mo><mn>40</mn></mrow></math></span> up to three staff, with capacity 120, so the hour has an exceedance and zero unserved rentals. Two staff could handle 80, leaving 25 unserved. At Mia's wages and the assumed lost margin, three cost <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x000D7;</mo><mn>12</mn><mo>&#x0003D;</mo><mn>36</mn></mrow></math></span> dollars. Two would cost <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x000D7;</mo><mn>12</mn><mo>&#x0002B;</mo><mn>25</mn><mo>&#x000D7;</mo><mn>3</mn><mo>&#x0003D;</mo><mn>99</mn></mrow></math></span> dollars including lost margin.</p>
+<p>For a planning count <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi></mrow></math></span> in an open hour, set staff to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi><mo>&#x0003D;</mo><mo>max</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002C;</mo><mi>&#x02308;</mi><mi>b</mi><mo>&#x0002F;</mo><mn>40</mn><mi>&#x02309;</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, where the ceiling rounds up to a whole person. An hour with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi></mrow></math></span> observed rentals has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0003D;</mo><mo>max</mo><mo stretchy="false">&#x00028;</mo><mn>0</mn><mo>&#x0002C;</mo><mi>y</mi><mo>&#x02212;</mo><mn>40</mn><mi>s</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> unserved under the desk-capacity assumption. Compare costs of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>12</mn><mi>s</mi><mo>&#x0002B;</mo><mi>&#x02113;</mi><mi>u</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x02113;</mi></mrow></math></span> is lost margin per rental.</p>
+<p>In the cell, the open-hour mask selects 06:00 through the hour starting at 21:00. <code>np.ceil</code> rounds up and <code>clip</code> enforces the minimum. The cost calculation reports weekly averages. There are 13 full weeks plus the final Monday in the scored hours, so the code divides by the corresponding fractional number of weeks.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">PER</span><span class="p">,</span> <span class="n">WAGE</span><span class="p">,</span> <span class="n">LOSS</span> <span class="o">=</span> <span class="mi">40</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">3</span>
 <span class="n">open_h</span> <span class="o">=</span> <span class="n">t</span><span class="p">[(</span><span class="n">t</span><span class="o">.</span><span class="n">hour</span> <span class="o">&gt;=</span> <span class="mi">6</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">t</span><span class="o">.</span><span class="n">hour</span> <span class="o">&lt;=</span> <span class="mi">21</span><span class="p">)]</span>
 <span class="n">rules</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"same as last week"</span><span class="p">:</span> <span class="n">open_h</span><span class="o">.</span><span class="n">lag168</span><span class="p">,</span> <span class="s2">"forecast"</span><span class="p">:</span> <span class="n">open_h</span><span class="o">.</span><span class="n">pred</span><span class="p">,</span> <span class="s2">"90</span><span class="si">% u</span><span class="s2">pper bound"</span><span class="p">:</span> <span class="n">open_h</span><span class="o">.</span><span class="n">up90</span><span class="p">,</span> <span class="s2">"95</span><span class="si">% u</span><span class="s2">pper bound"</span><span class="p">:</span> <span class="n">open_h</span><span class="o">.</span><span class="n">up95</span><span class="p">}</span>
@@ -173,8 +331,81 @@ forecast                         927.7                     40.1                 
 lost margin 0 USD per rental: cheapest rule is forecast (11,133 USD per week)
 lost margin 1 USD per rental: cheapest rule is forecast (14,103 USD per week)
 lost margin 3 USD per rental: cheapest rule is 90% upper bound (15,823 USD per week)
-lost margin 5 USD per rental: cheapest rule is 90% upper bound (16,292 USD per week)</pre><figure><img loading='lazy' src='img/B05-bikes-next-week-9-1.png' alt='Chart: Staffing for the upper bound costs least'></figure></div>
-<p>Next week: 1 to 7 January 2013. The model is refitted on everything up to 31 December, and the error quantiles come from the last eight weeks of the check above.</p>
+lost margin 5 USD per rental: cheapest rule is 90% upper bound (16,292 USD per week)</pre><figure><img loading='lazy' src='img/B05-bikes-next-week-11-1.png' alt='Chart: Staffing for the upper bound costs least'></figure></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Staffing rule</th>
+<th style="text-align:right">Desk hours/week</th>
+<th style="text-align:right">Open hours short</th>
+<th style="text-align:right">Rentals unserved</th>
+<th style="text-align:right">USD/week at USD 3 lost margin</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Same as last week</td>
+<td style="text-align:right">964.1</td>
+<td style="text-align:right">32.5%</td>
+<td style="text-align:right">10.5%</td>
+<td style="text-align:right">22,132.9</td>
+</tr>
+<tr>
+<td>Point forecast</td>
+<td style="text-align:right">927.7</td>
+<td style="text-align:right">40.1%</td>
+<td style="text-align:right">8.9%</td>
+<td style="text-align:right">20,042.2</td>
+</tr>
+<tr>
+<td>90% upper bound</td>
+<td style="text-align:right">1,259.9</td>
+<td style="text-align:right">4.6%</td>
+<td style="text-align:right">0.7%</td>
+<td style="text-align:right">15,822.8</td>
+</tr>
+<tr>
+<td>95% upper bound</td>
+<td style="text-align:right">1,369.7</td>
+<td style="text-align:right">2.6%</td>
+<td style="text-align:right">0.4%</td>
+<td style="text-align:right">16,844.7</td>
+</tr>
+</tbody>
+</table></div>
+<p>The 90% rule costs least at the stated USD 3 margin. The output also checks USD 0, 1 and 5: the point forecast wins at 0 and 1, and the 90% rule still wins at 5.</p>
+<p><strong>Quick check.</strong> Why might Mia prefer a rule with more shortages?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>If the contribution from each rental is small, paying for extra desk hours can cost more than the margin those hours save. At the tested USD 1 per unserved rental, the point forecast is cheapest.</p>
+</div></details>
+<h3>How much do assumed zeros affect the scores?</h3>
+<p>Repeat the fixed-fit scoring with and without hours whose counts were filled, both overall and on 29–30 October, when 36 of 48 hourly records are missing. The code keeps the same forecasts, bounds and staffing rules so the comparison isolates treating a missing outcome as zero. Cost is per scored open hour in this check so both denominators are explicit. Wages for excluded hours would still be owed if the desk were open and staffed.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">for</span> <span class="n">period</span><span class="p">,</span> <span class="n">hours</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"full replay"</span><span class="p">,</span> <span class="n">t</span><span class="p">),</span> <span class="p">(</span><span class="s2">"29–30 October"</span><span class="p">,</span> <span class="n">t</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="s2">"2012-10-29"</span><span class="p">:</span><span class="s2">"2012-10-30"</span><span class="p">])):</span>
+    <span class="n">recorded</span> <span class="o">=</span> <span class="n">hours</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="o">~</span><span class="n">hours</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">gaps</span><span class="p">)]</span>
+    <span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">scored</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"zero-filled outcomes"</span><span class="p">,</span> <span class="n">hours</span><span class="p">),</span> <span class="p">(</span><span class="s2">"recorded outcomes"</span><span class="p">,</span> <span class="n">recorded</span><span class="p">)):</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">period</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">scored</span><span class="p">)</span><span class="si">}</span><span class="s2"> hours, MAE </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">scored</span><span class="o">.</span><span class="n">cnt</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">scored</span><span class="o">.</span><span class="n">pred</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">, "</span>
+              <span class="sa">f</span><span class="s2">"90% exceedance </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">scored</span><span class="o">.</span><span class="n">cnt</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">scored</span><span class="o">.</span><span class="n">up90</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%, "</span>
+              <span class="sa">f</span><span class="s2">"95% exceedance </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">scored</span><span class="o">.</span><span class="n">cnt</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">scored</span><span class="o">.</span><span class="n">up95</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
+        <span class="n">scored_open</span> <span class="o">=</span> <span class="n">scored</span><span class="p">[</span><span class="n">scored</span><span class="o">.</span><span class="n">hour</span><span class="o">.</span><span class="n">between</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="mi">21</span><span class="p">)]</span>
+        <span class="n">cost</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="k">for</span> <span class="n">rule</span><span class="p">,</span> <span class="n">planning_counts</span> <span class="ow">in</span> <span class="n">rules</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="n">staff</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">planning_counts</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">scored_open</span><span class="o">.</span><span class="n">index</span><span class="p">]</span> <span class="o">/</span> <span class="n">PER</span><span class="p">)</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lower</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="n">unserved</span> <span class="o">=</span> <span class="p">(</span><span class="n">scored_open</span><span class="o">.</span><span class="n">cnt</span> <span class="o">-</span> <span class="n">PER</span> <span class="o">*</span> <span class="n">staff</span><span class="p">)</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lower</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+            <span class="n">cost</span><span class="p">[</span><span class="n">rule</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">((</span><span class="n">WAGE</span> <span class="o">*</span> <span class="n">staff</span> <span class="o">+</span> <span class="n">LOSS</span> <span class="o">*</span> <span class="n">unserved</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span> <span class="mi">2</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  USD per scored open hour (</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">scored_open</span><span class="p">)</span><span class="si">}</span><span class="s2"> hours):"</span><span class="p">,</span> <span class="n">cost</span><span class="p">)</span>
+</code></pre><pre class='out'>full replay, zero-filled outcomes: 2208 hours, MAE 60.9, 90% exceedance 9.1%, 95% exceedance 4.7%
+  USD per scored open hour (1472 hours): {&#x27;same as last week&#x27;: 197.61, &#x27;forecast&#x27;: 178.95, &#x27;90% upper bound&#x27;: 141.28, &#x27;95% upper bound&#x27;: 150.4}
+full replay, recorded outcomes: 2168 hours, MAE 58.3, 90% exceedance 9.2%, 95% exceedance 4.8%
+  USD per scored open hour (1449 hours): {&#x27;same as last week&#x27;: 198.72, &#x27;forecast&#x27;: 180.14, &#x27;90% upper bound&#x27;: 141.2, &#x27;95% upper bound&#x27;: 150.27}
+29–30 October, zero-filled outcomes: 48 hours, MAE 226.2, 90% exceedance 0.0%, 95% exceedance 0.0%
+  USD per scored open hour (32 hours): {&#x27;same as last week&#x27;: 135.0, &#x27;forecast&#x27;: 111.0, &#x27;90% upper bound&#x27;: 155.62, &#x27;95% upper bound&#x27;: 169.12}
+29–30 October, recorded outcomes: 12 hours, MAE 238.2, 90% exceedance 0.0%, 95% exceedance 0.0%
+  USD per scored open hour (9 hours): {&#x27;same as last week&#x27;: 153.33, &#x27;forecast&#x27;: 129.33, &#x27;90% upper bound&#x27;: 180.0, &#x27;95% upper bound&#x27;: 196.0}</pre></div>
+<p>Across the full replay, removing the 40 filled outcomes lowers MAE from 60.9 to 58.3 and moves the 90% exceedance rate from 9.1% to 9.2%. The 90% rule still has the lowest cost at USD 3 lost margin, about USD 141 per scored open hour. On 29–30 October, MAE rises from 226.2 to 238.2 and there are zero exceedances among the 12 recorded hours. The point forecast is cheapest on the nine recorded open hours in that window. The check leaves zeros in the model's training counts, lag inputs and calibration errors. The missing demand and the reason for each gap remain unknown.</p>
+<h3>What goes on the schedule?</h3>
+<p>For this file, the next seven dates start on Tuesday 1 January after the final Monday's data. That is a different forecast origin from Mia's recurring Sunday routine. Set New Year's Day in the calendar, refit on the full history, and apply recent error quantiles from the July model.</p>
+<p>The bike calculation treats an hour's starts as evenly spread and each bike as busy for about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>45</mn><mo>&#x0002F;</mo><mn>60</mn><mo>&#x0003D;</mo><mn>0.75</mn></mrow></math></span> hours. Multiply the upper bound by 0.75 and round up. This approximates the number of serviceable bikes to have available to support concurrent rides at a steady rate. At a planning count of 41 rentals per hour, the rule calls for two desk staff and 31 bikes, since <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x02308;</mi><mn>41</mn><mo>&#x000D7;</mo><mn>0.75</mn><mi>&#x02309;</mi><mo>&#x0003D;</mo><mn>31</mn></mrow></math></span>. Station shortages, clustered starts and bikes still out from the previous hour can change inventory needs.</p>
+<p>The <code>groupby(...).pred.idxmax()</code> call finds the timestamp of the largest point forecast each day. The first table displays those rows. The second reports daily capacity maxima over open hours, which can fall at a different hour. Use the hourly plan in <code>nxt</code> to schedule shifts.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">final</span> <span class="o">=</span> <span class="n">gb</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">past</span><span class="p">[</span><span class="n">F</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">past</span><span class="o">.</span><span class="n">cnt</span><span class="p">))</span>
 <span class="n">nxt</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">future</span><span class="p">]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
 <span class="n">nxt</span><span class="p">[</span><span class="s2">"pred"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="n">final</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">nxt</span><span class="p">[</span><span class="n">F</span><span class="p">]))</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
@@ -185,35 +416,44 @@ lost margin 5 USD per rental: cheapest rule is 90% upper bound (16,292 USD per w
 <span class="n">nxt</span><span class="p">[</span><span class="s2">"bikes"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">nxt</span><span class="o">.</span><span class="n">up90</span> <span class="o">*</span> <span class="mf">0.75</span><span class="p">)</span>                  <span class="c1"># a ride lasts about 45 minutes</span>
 <span class="n">nxt</span><span class="p">[</span><span class="s2">"staff"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">nxt</span><span class="o">.</span><span class="n">up90</span> <span class="o">/</span> <span class="n">PER</span><span class="p">)</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lower</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 <span class="n">pk</span> <span class="o">=</span> <span class="n">nxt</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">nxt</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">nxt</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">date</span><span class="p">)</span><span class="o">.</span><span class="n">pred</span><span class="o">.</span><span class="n">idxmax</span><span class="p">()]</span>
-<span class="n">out</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"day"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"</span><span class="si">%a</span><span class="s2"> </span><span class="si">%d</span><span class="s2"> %b"</span><span class="p">),</span> <span class="s2">"peak hour"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">hour</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="s2">"expected"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">pred</span><span class="o">.</span><span class="n">round</span><span class="p">()</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span>
+<span class="n">out</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"day"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"</span><span class="si">%a</span><span class="s2"> </span><span class="si">%d</span><span class="s2"> %b"</span><span class="p">),</span> <span class="s2">"point peak hour"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">hour</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="s2">"expected"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">pred</span><span class="o">.</span><span class="n">round</span><span class="p">()</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span>
                     <span class="s2">"upper bound"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">up90</span><span class="o">.</span><span class="n">round</span><span class="p">()</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="s2">"bikes ready"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">bikes</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="s2">"people at desk"</span><span class="p">:</span> <span class="n">pk</span><span class="o">.</span><span class="n">staff</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()})</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">to_string</span><span class="p">(</span><span class="n">index</span><span class="o">=</span><span class="kc">False</span><span class="p">))</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"desk hours next week, 6 to 21:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">nxt</span><span class="p">[(</span><span class="n">nxt</span><span class="o">.</span><span class="n">hour</span> <span class="o">&gt;=</span> <span class="mi">6</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">nxt</span><span class="o">.</span><span class="n">hour</span> <span class="o">&lt;=</span> <span class="mi">21</span><span class="p">)]</span><span class="o">.</span><span class="n">staff</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
-</code></pre><pre class='out'>       day  peak hour  expected  upper bound  bikes ready  people at desk
-Tue 01 Jan         17       356          468          351              12
-Wed 02 Jan          8       637          832          624              21
-Thu 03 Jan          8       593          774          581              20
-Fri 04 Jan         17       583          767          576              20
-Sat 05 Jan         13       427          563          423              15
-Sun 06 Jan         12       331          437          328              11
-Mon 07 Jan          8       466          608          457              16
+<span class="n">next_open</span> <span class="o">=</span> <span class="n">nxt</span><span class="p">[</span><span class="n">nxt</span><span class="o">.</span><span class="n">hour</span><span class="o">.</span><span class="n">between</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="mi">21</span><span class="p">)]</span>
+<span class="n">daily_capacity</span> <span class="o">=</span> <span class="n">next_open</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">next_open</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"</span><span class="si">%a</span><span class="s2"> </span><span class="si">%d</span><span class="s2"> %b"</span><span class="p">),</span> <span class="n">sort</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">agg</span><span class="p">(</span>
+    <span class="n">max_bikes</span><span class="o">=</span><span class="p">(</span><span class="s2">"bikes"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">),</span> <span class="n">max_staff</span><span class="o">=</span><span class="p">(</span><span class="s2">"staff"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">)</span>
+<span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"Daily capacity maxima during opening hours"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">daily_capacity</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"desk hours next week, 6 to 21:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">next_open</span><span class="o">.</span><span class="n">staff</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
+</code></pre><pre class='out'>       day  point peak hour  expected  upper bound  bikes ready  people at desk
+Tue 01 Jan               17       356          468          351              12
+Wed 02 Jan                8       637          832          624              21
+Thu 03 Jan                8       593          774          581              20
+Fri 04 Jan               17       583          767          576              20
+Sat 05 Jan               13       427          563          423              15
+Sun 06 Jan               12       331          437          328              11
+Mon 07 Jan                8       466          608          457              16
+Daily capacity maxima during opening hours
+            max_bikes  max_staff
+Tue 01 Jan        351         12
+Wed 02 Jan        624         21
+Thu 03 Jan        581         20
+Fri 04 Jan        576         20
+Sat 05 Jan        423         15
+Sun 06 Jan        328         11
+Mon 07 Jan        457         16
 desk hours next week, 6 to 21: 980</pre></div>
+<p>Tuesday's point peak is at 17:00 with a displayed bound of 468 rentals. Tuesday's open-hour maxima are 351 bikes and 12 staff. The full week totals 980 desk hours during opening hours. Treat the holiday row with care because Christmas weeks supply some of its history.</p>
 <details><summary>Memo to the client</summary><div class='fold'>
-<p><strong>What to do on Sunday night.</strong> Staff each hour of next week by the table: one person for every 40 rentals in the upper bound, at least one person from 6 to 21. For next week that is 980 desk hours. Have ready, at the rush hours, the number of bikes in the table. Do not use &quot;same as last week&quot;: it is the most expensive of the rules we tried.</p>
-<p><strong>Why.</strong> We replayed the last 13 weeks of 2012 as if we were planning them each Sunday. The habit &quot;same as last week&quot; leaves the desk short in 32.5% of open hours and loses 10.5% of rentals. Staffing for the upper bound is short in 4.6% of hours and loses 0.7%. With your 12-dollar desk hour and an assumed 3 dollars of margin lost per rental that cannot be served, that is about 15,800 dollars a week against 22,100 for the habit. If a lost rental costs you 1 dollar or less, staffing for the plain forecast is cheaper; at 3 dollars or more the upper bound wins.</p>
-<p><strong>How often will it be wrong?</strong> The upper bound was built to be exceeded in about 10% of hours. On the weeks we held out it was exceeded in 9.1% of hours. That is on average. The week of the late-October storm was far below any forecast, and weeks with an unusual holiday are much less reliable. New Year's Day is a holiday, and the weeks before it were Christmas weeks, so treat Tuesday 1 January with extra care.</p>
-<p><strong>The model against the simple rules.</strong> The model is off by about 61 rentals an hour on average, against 76 for &quot;same hour last week&quot; and 64 for &quot;average of the last four weeks&quot;. That is better, not magic: the average hour has 215 rentals. If somebody could tell us next week's weather, the error would fall to about 46. The weather forecast is the biggest thing we cannot give you.</p>
-<p><strong>What is not known.</strong> We do not know how many bikes you own, how long a ride really lasts, or what a lost rental costs you. We filled missing hours with zero rentals. We have two years of history, so the winter that is coming has only one earlier winter to learn from. If your business grows the way this one did in 2012 (63% more rentals than in 2011), check the forecast against reality every Monday and tell us when it drifts.</p>
+<p><strong>What to do.</strong> For this first plan, use the 1–7 January schedule. Put one person on the desk per 40 rentals in the upper number, rounded up, with at least one person during opening hours. The schedule has 980 desk hours. Use the bike column as a starting estimate and check it against your fleet.</p>
+<p><strong>What it costs.</strong> At USD 12 per desk hour and USD 3 of margin lost per rental you cannot serve, the replay costs about USD 15,800 a week with this rule, versus USD 22,100 with last week's count. At USD 1 of lost margin, the plain forecast costs least among the tested rules.</p>
+<p><strong>How often it falls short.</strong> In the fixed July replay, rentals exceeded the upper number in 9.1% of hours and staffing fell short in 4.6% of open hours. When we replayed the January refit procedure on 13 complete weeks, rentals exceeded the 90% bound in 11.8% of hours. Overstaffing is possible during disruptions such as late October.</p>
+<p><strong>What to check each Sunday.</strong> Forecast the coming week using the calendar and recent rentals. The file lacks weather forecasts, station inventories and actual ride durations. We treated missing past hours as zero. Holiday schedules and rapid growth can change the error pattern. Average recorded hourly rentals rose from 144 to 235 between the two years, about 63% using the rounded averages.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These figures are assumptions to adapt, not market facts. 12 to 16 hours is about USD 600 to 1,000 (an assumption: hours x your rate), fixed, including a sheet or short script Mia can run each Sunday. A weekly check of the forecast against reality could be a small monthly fee.</p>
-<p>Say no to:</p>
-<ul>
-<li><strong>&quot;Exact&quot; numbers per hour.</strong> Give the expected value and the upper bound, and say how often the bound fails.</li>
-<li><strong>Promising to forecast storms and special events.</strong> The file has none of that information.</li>
-<li><strong>Using next week's observed weather in the model.</strong> In real life nobody has it. Say how much a forecast would add, and leave it there.</li>
-<li><strong>A live system.</strong> A script she runs on Sunday is the deliverable. A live feed is a separate project.</li>
-</ul>
+<p>A fixed USD 600 to 1,000 for 12 to 16 hours is an assumed hours-times-rate quote. Include a sheet or script Mia can run each Sunday. Price a recurring forecast review separately.</p>
+<p>Offer an hourly estimate, its upper bound and the measured exceedance rate. Storms and special events need information at the time of issue, and realized future weather belongs only in the diagnostic. A live feed is a separate project.</p>
 <div class='ends'><a href='B04-who-to-call-first.html'>Previous: Who do we call first?</a><a href='B06-steel-power-bill.html'>Next: Our power bill keeps going up</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

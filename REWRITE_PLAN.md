@@ -6,11 +6,11 @@ The original build changed four benchmark timings in 09 and test timings or form
 
 | File | Exact excerpt and learning obstacle | Scope | Status |
 |---|---|---|---|
-| chapters/01-python-for-julia-users.md | “The rest of the language in one block” combines function options, containers, formatting and exceptions before the reader can check any one skill. | full | Edited · pending final QA |
-| chapters/02-probability-by-simulation.md | “the p-values must be uniform” precedes the discrete exception. The first KS output also precedes the definition of a p-value. | full | Edited · pending final QA |
-| chapters/03-least-squares-nist.md | “A new reading will fall within 0.236 of it.” This promises certainty and obscures the repeated-sampling meaning of a prediction interval. | full | Edited · pending final QA |
-| chapters/04-goodness-of-fit-1.md | “The null is right” compresses moments, false alarms and power into one verdict. The reader needs to build the reference distribution and see what each check can establish. | full | Edited · pending final QA |
-| chapters/05-goodness-of-fit-2.md | “A $D$ of 0.006 will not change a decision” assumes a tolerance before asking which tail matters or what an error costs. | full | Edited · pending final QA |
+| chapters/01-python-for-julia-users.md | “The rest of the language in one block” combines function options, containers, formatting and exceptions before the reader can check any one skill. | full | Edited · checks passed |
+| chapters/02-probability-by-simulation.md | “the p-values must be uniform” precedes the discrete exception. The first KS output also precedes the definition of a p-value. | full | Edited · checks passed |
+| chapters/03-least-squares-nist.md | “A new reading will fall within 0.236 of it.” This promises certainty and obscures the repeated-sampling meaning of a prediction interval. | full | Edited · checks passed |
+| chapters/04-goodness-of-fit-1.md | “The null is right” compresses moments, false alarms and power into one verdict. The reader needs to build the reference distribution and see what each check can establish. | full | Edited · checks passed |
+| chapters/05-goodness-of-fit-2.md | “A $D$ of 0.006 will not change a decision” assumes a tolerance before asking which tail matters or what an error costs. | full | Edited · checks passed |
 
 ### Shared teaching pattern
 
@@ -125,15 +125,15 @@ Keep fixed sections, first imports, execution order, seeds, data, results and al
 
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
-| 06-cern-find-a-particle.md | “The block below defines everything once.” Nine helpers bury the contribution of one bin. | full | Edited · pending final QA |
-| 07-magic-signal-background.md | “Its gradient is” appears after the entire training loop. | full | Edited · pending final QA |
-| 08-sql-1-chinook.md | “The invoice header says one total, the invoice lines say another” implies disagreement before the join introduces it. | partial | Edited · pending final QA |
-| 09-sql-2-messy-retail.md | “First, flag every line with a window function” assumes syntax taught later. | full | Edited · pending final QA |
-| 10-experiments.md | “because the e-mail works for everyone” infers individual benefit from subgroup averages. | full | Edited · pending final QA |
-| 11-credit-risk.md | “The file has PD only.” The file records outcomes. The model estimates probabilities. | full | Edited · pending final QA |
-| 12-forecasting-load.md | “A lag of 24 hours is fine” conflicts with midnight on D−1 for later hours of D. | full | Edited · pending final QA |
-| 13-ship-it.md | “The app below is the real file” leads into an entire module before tracing one interaction. | partial | Edited · pending final QA |
-| 90-sql-gym.md | “If you need more than five minutes” offers a time limit without diagnosing the failed skill. | partial | Edited · pending final QA |
+| 06-cern-find-a-particle.md | “The block below defines everything once.” Nine helpers bury the contribution of one bin. | full | Edited · checks passed |
+| 07-magic-signal-background.md | “Its gradient is” appears after the entire training loop. | full | Edited · checks passed |
+| 08-sql-1-chinook.md | “The invoice header says one total, the invoice lines say another” implies disagreement before the join introduces it. | partial | Edited · checks passed |
+| 09-sql-2-messy-retail.md | “First, flag every line with a window function” assumes syntax taught later. | full | Edited · checks passed |
+| 10-experiments.md | “because the e-mail works for everyone” infers individual benefit from subgroup averages. | full | Edited · checks passed |
+| 11-credit-risk.md | “The file has PD only.” The file records outcomes. The model estimates probabilities. | full | Edited · checks passed |
+| 12-forecasting-load.md | “A lag of 24 hours is fine” conflicts with midnight on D−1 for later hours of D. | full | Edited · checks passed |
+| 13-ship-it.md | “The app below is the real file” leads into an entire module before tracing one interaction. | partial | Edited · checks passed |
+| 90-sql-gym.md | “If you need more than five minutes” offers a time limit without diagnosing the failed skill. | partial | Edited · checks passed |
 
 ## Teaching plans
 
@@ -350,16 +350,16 @@ Each path gives the dependency order with the typical error in parentheses. Star
 
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
-| chapters/14-sensors-hydraulic.md | “AUC of a single threshold” confuses score ranking across cutoffs with accuracy at one cutoff. | full | Edited · pending final QA |
-| chapters/15-reservoir-from-space.md | “The first three combine in quadrature” gives a rule without explaining dependence or what the resulting bar measures. | full | Edited · pending final QA |
-| chapters/16-solar-and-weather.md | “There is no trend in the series” turns a noisy slope estimate into certainty. | full | Edited · pending final QA |
-| chapters/17-extreme-rain.md | “whatever the parent distribution” omits conditions for a limiting law and suggests an exact fit. | full | Edited · pending final QA |
-| chapters/18-production.md | “at least `days` days before” reverses the lower bound in the 18.3 prompt. The code uses the preceding window. | partial | Edited · pending final QA |
-| chapters/19-returns.md | “would make the excess kurtosis” attributes fourth-moment scaling to a finite-variance limit theorem. | full | Edited · pending final QA |
-| chapters/20-value-at-risk.md | “monotone, translation invariant, positively homogeneous and subadditive” lists four properties without showing their implications for losses. | full | Edited · pending final QA |
-| chapters/21-factors.md | “Alpha is what is left” leaves the intercept and daily residual easy to confuse. | full | Edited · pending final QA |
-| chapters/22-honest-backtest.md | “A significant p-value says the timing is not luck.” The inference depends on the chosen shifts and search family. | full | Edited · pending final QA |
-| chapters/23-black-scholes.md | “Put $x = \ln S$” conflicts with the strike-scaled payoff and code, which require $x=\ln(S/K)$. | full | Edited · pending final QA |
+| chapters/14-sensors-hydraulic.md | “AUC of a single threshold” confuses score ranking across cutoffs with accuracy at one cutoff. | full | Edited · checks passed |
+| chapters/15-reservoir-from-space.md | “The first three combine in quadrature” gives a rule without explaining dependence or what the resulting bar measures. | full | Edited · checks passed |
+| chapters/16-solar-and-weather.md | “There is no trend in the series” turns a noisy slope estimate into certainty. | full | Edited · checks passed |
+| chapters/17-extreme-rain.md | “whatever the parent distribution” omits conditions for a limiting law and suggests an exact fit. | full | Edited · checks passed |
+| chapters/18-production.md | “at least `days` days before” reverses the lower bound in the 18.3 prompt. The code uses the preceding window. | partial | Edited · checks passed |
+| chapters/19-returns.md | “would make the excess kurtosis” attributes fourth-moment scaling to a finite-variance limit theorem. | full | Edited · checks passed |
+| chapters/20-value-at-risk.md | “monotone, translation invariant, positively homogeneous and subadditive” lists four properties without showing their implications for losses. | full | Edited · checks passed |
+| chapters/21-factors.md | “Alpha is what is left” leaves the intercept and daily residual easy to confuse. | full | Edited · checks passed |
+| chapters/22-honest-backtest.md | “A significant p-value says the timing is not luck.” The inference depends on the chosen shifts and search family. | full | Edited · checks passed |
+| chapters/23-black-scholes.md | “Put $x = \ln S$” conflicts with the strike-scaled payoff and code, which require $x=\ln(S/K)$. | full | Edited · checks passed |
 
 ## Teaching plans
 
@@ -536,22 +536,22 @@ Full means rebuild the teaching sequence throughout the guidance and solution. P
 
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
-| briefs/B01-disagreeing-spreadsheets.md | “Prove it with the rows.” Distinct keys hide repeat counts. The memo also risks confusing cleaned December totals with net goods. | full | Edited · pending final QA |
-| briefs/B02-best-customers.md | “It is not an exodus.” The long memo blends selection effects, guest sales and unobserved histories into a categorical verdict. | full | Edited · pending final QA |
-| briefs/B03-who-gets-the-email.md | “If the groups differ before the e-mail” introduces an absolute veto even though random allocation allows imbalance. | full | Edited · pending final QA |
-| briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Edited · pending final QA |
-| briefs/B05-bikes-next-week.md | “Intervals.” Several fit dates and error windows follow without a timeline or a distinction between demand and staffing failures. | full | Edited · pending final QA |
-| briefs/B06-steel-power-bill.md | “when nothing is made” infers production from a fitted low-use group without output records. | full | Edited · pending final QA |
-| briefs/B07-alarm-nobody-trusts.md | “three weeks of silent running” sounds conclusive despite dependent windows and reuse of development cycles. | full | Edited · pending final QA |
-| briefs/B08-solar-bank-estimate.md | “would cut the 4% to about 2%” presents an assumed measurement scenario as a guaranteed improvement. | full | Edited · pending final QA |
-| briefs/B09-motor-tariff.md | “Multiply by the relativities for the others.” Frequency multipliers alone cannot reproduce the combined model tested. | full | Edited · pending final QA |
-| briefs/B10-ai-for-the-fab.md | “never before the split” conflicts with the initial screen for missing and constant columns on all units. | full | Edited · pending final QA |
-| briefs/B11-fraud-two-hundred-a-day.md | “half of the daily capacity” halves the budget for half of two days while comparing with a full day. | full | Edited · pending final QA |
-| briefs/B12-bot-that-made-forty-percent.md | “Luck explains the rest.” A timing test cannot establish the cause of the surviving gain. | full | Edited · pending final QA |
-| pages/career.md | “Publish from 70.” An additive score can reward a project with leakage or no reproducible run. | partial | Edited · pending final QA |
-| pages/gof.md | “Only the third one changes.” The choice of discrepancy and relevant tail also depends on the question. | partial | Edited · pending final QA |
-| pages/guide.md | “Commit and push” assumes Git knowledge and a configured destination. Friday alone cannot fit a full brief. | partial | Edited · pending final QA |
-| pages/interviews.md | “the mismatch is not chance” overstates a test. The SQL growth answer also skips absent months. | partial | Edited · pending final QA |
+| briefs/B01-disagreeing-spreadsheets.md | “Prove it with the rows.” Distinct keys hide repeat counts. The memo also risks confusing cleaned December totals with net goods. | full | Edited · checks passed |
+| briefs/B02-best-customers.md | “It is not an exodus.” The long memo blends selection effects, guest sales and unobserved histories into a categorical verdict. | full | Edited · checks passed |
+| briefs/B03-who-gets-the-email.md | “If the groups differ before the e-mail” introduces an absolute veto even though random allocation allows imbalance. | full | Edited · checks passed |
+| briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Edited · checks passed |
+| briefs/B05-bikes-next-week.md | “Intervals.” Several fit dates and error windows follow without a timeline or a distinction between demand and staffing failures. | full | Edited · checks passed |
+| briefs/B06-steel-power-bill.md | “when nothing is made” infers production from a fitted low-use group without output records. | full | Edited · checks passed |
+| briefs/B07-alarm-nobody-trusts.md | “three weeks of silent running” sounds conclusive despite dependent windows and reuse of development cycles. | full | Edited · checks passed |
+| briefs/B08-solar-bank-estimate.md | “would cut the 4% to about 2%” presents an assumed measurement scenario as a guaranteed improvement. | full | Edited · checks passed |
+| briefs/B09-motor-tariff.md | “Multiply by the relativities for the others.” Frequency multipliers alone cannot reproduce the combined model tested. | full | Edited · checks passed |
+| briefs/B10-ai-for-the-fab.md | “never before the split” conflicts with the initial screen for missing and constant columns on all units. | full | Edited · checks passed |
+| briefs/B11-fraud-two-hundred-a-day.md | “half of the daily capacity” halves the budget for half of two days while comparing with a full day. | full | Edited · checks passed |
+| briefs/B12-bot-that-made-forty-percent.md | “Luck explains the rest.” A timing test cannot establish the cause of the surviving gain. | full | Edited · checks passed |
+| pages/career.md | “Publish from 70.” An additive score can reward a project with leakage or no reproducible run. | partial | Edited · checks passed |
+| pages/gof.md | “Only the third one changes.” The choice of discrepancy and relevant tail also depends on the question. | partial | Edited · checks passed |
+| pages/guide.md | “Commit and push” assumes Git knowledge and a configured destination. Friday alone cannot fit a full brief. | partial | Edited · checks passed |
+| pages/interviews.md | “the mismatch is not chance” overstates a test. The SQL growth answer also skips absent months. | partial | Edited · checks passed |
 
 ## Teaching plans
 
@@ -733,3 +733,7 @@ First chapter identifies the initial teaching location for the indicated meaning
 |B09|Exposure|Time at risk expressed in policy-years.|
 |B11|Review capacity|Number of transactions a team can investigate in a specified period.|
 |Guide|Progress export|Browser checkmarks and card history saved separately from notebook work.|
+
+## Release verification
+
+All 40 source files passed individual checks. The combined build verified 132 exercises. The test suite passed 24 tests. Browser checks covered 43 pages at 390 and 1440 CSS pixels. Reader reviews used simulated learners. The reviews cannot establish how well a human learner will perform.

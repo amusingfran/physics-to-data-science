@@ -5,15 +5,26 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--industry)'><p class='facts'>Week 8, about 24 hours</p><h1>SQL II: messy retail data</h1><p>Clean a million-line retail log with a documented waterfall, then use window functions, cohorts and RFM to describe customers, and know what the engine does with your query.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/09-sql-2-messy-retail.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/09-sql-2-messy-retail.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='09-sql-2-messy-retail'> Done</label></div></div><div class='wrap' style='--p:var(--industry)'><main><h2 id='the-problem'>The problem</h2>
-<p>A UK online shop sells gifts and homeware, mostly to trade buyers. The finance director asks two plain questions: how much did we sell, and are customers coming back? The log of every invoice line answers both, but it is a raw export. It contains cancellations, postage, bank charges, test products, lines with no customer and the same line twice.</p>
-<p>The choice of what to count moves the answer by hundreds of thousands of pounds, and nobody will remember your choices in six months. So the cleaning has to be written down as queries, with a count and a revenue figure for every rule, and the pieces must add up to the raw total. Only then do cohorts and customer segments mean anything. This chapter does the cleaning first, then the analysis.</p>
+<p>A UK retailer selling gifts and homeware wants a sales figure for finance and a list of customers the sales team should call. The invoice export contains postage, cancellations and repeated lines. Some purchases have no customer identifier. Which rows belong in the sales figure, and which can tell you whether a specific buyer returned?</p>
+<p>By the end you can</p>
+<ul>
+<li>reconcile the sales figure with the raw export and show how cleaning choices affect it,</li>
+<li>compare months and rank products within countries,</li>
+<li>measure repeat buying for groups with comparable follow-up,</li>
+<li>describe customers by how recently and often they buy and how much they spend,</li>
+<li>read a query plan and distinguish estimates from measured row counts.</li>
+</ul>
+<p>You will use <a href="08-sql-1-chinook.html">grain, grouping, CASE, NULL, joins and named intermediate query results</a>.</p>
 <h2 id='the-data'>The data</h2>
-<p>Each row is one line of one invoice: a product, a quantity, a unit price in pounds, a time, a customer and a country. The file is the Online Retail II data set from the UCI repository. It covers a real UK retailer from December 2009 to December 2011. The raw sum of quantity times price is only a starting point, as the next sections show.</p>
+<p>A reconciliation waterfall tracks how each cleaning choice changes a starting total. The final customer view uses RFM, short for recency, frequency and monetary value.</p>
+<p>Online Retail II from the UCI repository records a real UK retailer. The grain is one invoice line. <code>invoice</code> identifies the order, <code>stock_code</code> identifies an item, and <code>invoice_date</code> records the purchase date and time. <code>price</code> is per unit in pounds sterling (GBP). Multiply it by <code>quantity</code> to get the signed value of the line. A negative value lowers the raw sum. <code>customer_id</code> identifies known buyers and <code>country</code> records the country in the export.</p>
+<p>Import the helpers for tables and queries. The <code>time</code> module is for the timing comparison near the end. This cell produces no table.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
 <span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
 </code></pre></div>
+<p>Define the folded exercise helpers. <code>run</code> shortens error messages and <code>same_table</code> compares query results, allowing small rounding differences. These definitions produce no visible output.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="o">**</span><span class="n">tables</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Run a student query and turn any DuckDB error into a short, readable message."""</span>
     <span class="k">try</span><span class="p">:</span>
@@ -52,7 +63,7 @@
                                  <span class="sa">f</span><span class="s2">"(</span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">bad</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">bad</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows differ</span><span class="si">{</span><span class="s1">''</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">ordered</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="s1">'; rows were sorted before comparing'</span><span class="si">}</span><span class="s2">.)"</span><span class="p">)</span>
     <span class="k">return</span> <span class="kc">True</span>
 </code></pre></div></details></div>
-<p>Load it once as a DataFrame for the pandas checks. The SQL queries read the same data as the table <code>online_retail</code>.</p>
+<p>Load the file as a DataFrame for pandas. DuckDB can also query the course table <code>online_retail</code>. In the preview, read across a line to find the quantity and the unit price. In the printed summary, <code>.nunique()</code> counts distinct filled identifiers, so the count of known customers excludes missing IDs.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">retail</span> <span class="o">=</span> <span class="n">load</span><span class="p">(</span><span class="s2">"online_retail"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">retail</span><span class="p">)</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> lines, </span><span class="si">{</span><span class="n">retail</span><span class="p">[</span><span class="s1">'invoice'</span><span class="p">]</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> invoices, </span><span class="si">{</span><span class="n">retail</span><span class="p">[</span><span class="s1">'customer_id'</span><span class="p">]</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> customers"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">retail</span><span class="p">[</span><span class="s2">"invoice_date"</span><span class="p">]</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="s2">"to"</span><span class="p">,</span> <span class="n">retail</span><span class="p">[</span><span class="s2">"invoice_date"</span><span class="p">]</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
@@ -113,7 +124,41 @@ gross value of all lines: 19,287,250.57</pre><div class='scroll out'><div>
   </tbody>
 </table>
 </div></div></div>
-<p>The file has 1,067,371 lines on 53,628 invoices from 5,942 customers, between 2009-12-01 and 2011-12-09 12:50. The sum of quantity times price over every line is 19,287,250.57 pounds. Notice the end date: the data stop on 9 December 2011, so the last month is not a month.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Raw export check</th>
+<th style="text-align:right">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lines</td>
+<td style="text-align:right">1,067,371</td>
+</tr>
+<tr>
+<td>Distinct invoices</td>
+<td style="text-align:right">53,628</td>
+</tr>
+<tr>
+<td>Distinct known customers</td>
+<td style="text-align:right">5,942</td>
+</tr>
+<tr>
+<td>First timestamp</td>
+<td style="text-align:right">2009-12-01 07:45</td>
+</tr>
+<tr>
+<td>Last timestamp</td>
+<td style="text-align:right">2011-12-09 12:50</td>
+</tr>
+<tr>
+<td>Signed sum of all lines</td>
+<td style="text-align:right">GBP 19,287,250.57</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last timestamp is the first thing to check before making a month-to-month claim. Group by the start of the month as in <a href="08-sql-1-chinook.html">Chapter 8</a>, then sort latest first to see how much of the most recent period is present.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">SELECT date_trunc('month', invoice_date) AS month, COUNT(*) AS lines, COUNT(DISTINCT invoice) AS invoices</span>
 <span class="s2">FROM online_retail</span>
@@ -158,9 +203,49 @@ gross value of all lines: 19,287,250.57</pre><div class='scroll out'><div>
   </tbody>
 </table>
 </div></div></div>
+<p>December 2011 has 25,526 lines and November has 84,711. December stops on the ninth. A full-month comparison needs the rest of December, or you can explicitly compare equal spans of the two months.</p>
 <h2 id='cleaning-as-a-waterfall'>Cleaning as a waterfall</h2>
-<p>December 2011 has 25,526 lines against 84,711 in November. Any &quot;sales fell in December&quot; statement from this table is false until the missing three weeks are accounted for.</p>
-<p>The cleaning rules come from looking at the data, and each one is a SQL expression. A line is a cancellation if its invoice number starts with <code>C</code>. It is a non-product line if the stock code does not start with five digits: postage, bank charges, manual adjustments, samples, gift vouchers, test products. It is a bad quantity or bad price if either is zero or negative. It is an exact duplicate if an identical line (all eight columns) appears earlier. It is anonymous if there is no customer id. First, flag every line with a window function and count what each rule catches on its own:</p>
+<h3>Which lines belong in product sales?</h3>
+<p>Start with rules you can explain to finance. A <strong>flag</strong> is a true-or-false column that marks an observation meeting a condition.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Rule and purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cancellation</td>
+<td>Invoice starts with <code>C</code>. Report these reversal records separately.</td>
+</tr>
+<tr>
+<td>Non-product</td>
+<td>Stock code lacks five opening digits. This rule screens for postage, charges, manual adjustments, vouchers and other exceptional codes.</td>
+</tr>
+<tr>
+<td>Bad quantity</td>
+<td>Quantity is zero or negative. The kept sales measure requires positive units.</td>
+</tr>
+<tr>
+<td>Bad price</td>
+<td>Unit price is zero or negative. The kept measure requires a positive price.</td>
+</tr>
+<tr>
+<td>Exact duplicate</td>
+<td>Every field matches an earlier line under the chosen rule. Keep one copy.</td>
+</tr>
+<tr>
+<td>Anonymous</td>
+<td>Customer ID is missing. Keep otherwise qualifying sales and omit them from customer histories.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The code pattern is a rule for this export. An unusual code could still be a real product, and matching fields alone cannot establish that a line was recorded twice by mistake.</p>
+<h3>How can you count extra copies and keep the rows?</h3>
+<p>Consider three lines with the same invoice and item, with quantities 2, 2 and 3 and the same unit price. If all other fields also agree, the first two lines belong to one group of exact matches. Number them 1 and 2. The line with quantity 3 is in a different group and gets number 1. Flag the row numbered 2 as a duplicate.</p>
+<p>A <strong>window function</strong> calculates something for each row while retaining the input rows. <code>OVER</code> describes how the function sees the rows. <code>PARTITION BY</code> splits them into groups called <strong>partitions</strong>. <code>ROW_NUMBER()</code> numbers the rows within each partition, starting at 1. <code>ORDER BY</code> gives the order within the partition. Here all fields tie within an exact-match partition, so any copy can come first and their values are identical.</p>
+<p>Flag the raw lines. <code>LIKE 'C%'</code> checks for an initial C followed by any suffix. A <strong>regular expression</strong> describes a text pattern. In <code>'^[0-9]{5}'</code>, <code>^</code> means the start of the code, <code>[0-9]</code> means a digit, and <code>{5}</code> requires five. pandas adds up each flag, treating true as one and false as zero. <code>.loc</code> selects the corresponding lines for each revenue sum.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">flagged</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">SELECT *, quantity * price AS revenue,</span>
 <span class="s2">       invoice LIKE 'C%'                          AS is_cancellation,</span>
@@ -214,7 +299,10 @@ gross value of all lines: 19,287,250.57</pre><div class='scroll out'><div>
   </tbody>
 </table>
 </div></div></div>
-<p>The rules overlap. Quantity at or below zero flags 22,950 lines, but 19,493 of those are the cancellations already counted in the first row. Adding the rows of this table would count lines twice, so the counts alone cannot be reconciled. A waterfall fixes this by giving every line to the first rule it breaks, in a stated order. Each line then falls in exactly one row, and the rows must add up to everything.</p>
+<p>The flag totals overlap. For example, a cancellation with quantity −2 and price GBP 3 contributes −6 to the cancellation total and −6 to the bad-quantity total. Adding both entries would count the same −6 twice.</p>
+<h3>Which number goes in the sales report?</h3>
+<p>A <strong>waterfall</strong> assigns each row to the first applicable rule in a stated order. For a cancellation worth −6, a postage line worth 4 and a kept product line worth 10, the signed raw sum is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>6</mn><mo>&#x0002B;</mo><mn>4</mn><mo>&#x0002B;</mo><mn>10</mn><mo>&#x0003D;</mo><mn>8</mn></mrow></math></span>. The kept sum is 10. The cancellation always goes to the cancellation row, even though it also fails the quantity rule.</p>
+<p>Use <code>CASE</code> to assign one reason per line, followed by <code>COUNT(*)</code> and <code>SUM(revenue)</code> for each reason. Here <code>GROUP BY 1</code> groups by the first output expression, the reason. Inspect both columns in the resulting waterfall.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">waterfall</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">SELECT CASE WHEN is_cancellation  THEN '1 cancellation'</span>
 <span class="s2">            WHEN is_non_product   THEN '2 non-product code'</span>
@@ -279,8 +367,12 @@ gross value of all lines: 19,287,250.57</pre><div class='scroll out'><div>
   </tbody>
 </table>
 </div></div></div>
-<p>The sum of all steps is the raw total, 19,287,250.57 pounds, and the line counts add up to 1,067,371. Cancellations remove 19,494 lines worth minus 1,526,667.86 pounds. The non-product codes remove 4,884 lines worth plus 704,923.03, mostly postage, so removing them lowers revenue by 0.7 million pounds. The 3,426 lines with quantity at or below zero and the 2,690 with price at or below zero carry exactly 0.00 pounds: they are stock adjustments, harmless in a sum and harmful in an average. Exact duplicates are 33,663 lines worth 466,303.25 pounds, and 1,003,214 lines are kept, worth 19,642,692.15 pounds.</p>
-<p>The kept total is higher than the raw one, because the cleaning removes more negative value (cancellations) than it removes positive value. This is why you must not describe cleaning as &quot;removing bad rows&quot; and assume revenue falls. The assertion below compares the SQL waterfall with an independent pandas version, line for line and to the cent:</p>
+<p>The cancellations remove GBP 1,526,667.86 of negative value, while excluded non-product lines account for GBP 704,923.03 of positive value. The kept sum is higher than the raw sum because the negative value removed is larger in magnitude than the positive exclusions combined. The quantity and price buckets have zero total at this stage. The earlier rules have already claimed rows that may carry nonzero amounts.</p>
+<p><strong>Quick check.</strong> If a line is both non-product and a cancellation, which bucket changes?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Only the cancellation bucket. The earlier rule wins, so the non-product bucket describes lines that survived the cancellation rule.</p>
+</div></details>
+<p>Reconcile all reasons to the raw count and signed value. Then repeat in pandas using <code>.duplicated(keep=&quot;first&quot;)</code> to mark extra copies and <code>np.select</code> to take the first true rule. The comparison uses <code>.to_numpy()</code> to compare the values by position after both tables put the reasons in the same order.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">gross</span> <span class="o">=</span> <span class="p">(</span><span class="n">retail</span><span class="p">[</span><span class="s2">"quantity"</span><span class="p">]</span> <span class="o">*</span> <span class="n">retail</span><span class="p">[</span><span class="s2">"price"</span><span class="p">])</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"sum of all steps </span><span class="si">{</span><span class="n">waterfall</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">:</span><span class="s2">,.2f</span><span class="si">}</span><span class="s2"> | gross value in pandas </span><span class="si">{</span><span class="n">gross</span><span class="si">:</span><span class="s2">,.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">waterfall</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="n">gross</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">0.05</span><span class="p">)</span> <span class="ow">and</span> <span class="n">waterfall</span><span class="p">[</span><span class="s2">"lines"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">==</span> <span class="nb">len</span><span class="p">(</span><span class="n">retail</span><span class="p">)</span>
@@ -296,10 +388,12 @@ gross value of all lines: 19,287,250.57</pre><div class='scroll out'><div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"pandas waterfall matches SQL line for line and to the cent"</span><span class="p">)</span>
 </code></pre><pre class='out'>sum of all steps 19,287,250.57 | gross value in pandas 19,287,250.57
 pandas waterfall matches SQL line for line and to the cent</pre></div>
-<aside class='note'><strong>Dialects</strong>
-<p><code>regexp_matches(x, '^[0-9]{5}')</code> is DuckDB. PostgreSQL writes <code>x ~ '^[0-9]{5}'</code> and BigQuery <code>REGEXP_CONTAINS(x, r'^[0-9]{5}')</code>. <code>GROUP BY ALL</code> and <code>SELECT * EXCLUDE (...)</code> are DuckDB conveniences with no PostgreSQL equivalent.</p>
-</aside>
-<p>Now the working table. <code>sales</code> keeps the lines that break no rule. Two judgements are visible in the numbers:</p>
+<p>The count across the waterfall is 1,067,371 and the signed sum is GBP 19,287,250.57, as in the raw file. The reason counts agree with pandas. The printed “to the cent” describes the displayed agreement. The code allows an absolute tolerance plus NumPy's default relative tolerance, which grows with the amounts. For a strict penny reconciliation, use integer pence with an explicit rounding policy, or set the relative tolerance to zero and choose the absolute tolerance for that policy.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>DuckDB uses <code>regexp_matches</code> for the pattern here. PostgreSQL can use its <code>~</code> operator and BigQuery uses <code>REGEXP_CONTAINS</code>. DuckDB offers <code>GROUP BY ALL</code> to group by selected expressions that are outside aggregates and <code>SELECT * EXCLUDE (...)</code> to omit named columns. Check the equivalent syntax before moving a query between engines.</p>
+</div></details>
+<h3>Which rows can contribute to which answers?</h3>
+<p>Create <code>sales</code> from the lines with no exclusion flag. <code>.any(axis=1)</code> asks whether any rule is true across the columns of a row. The tilde <code>~</code> reverses that mask, a true-or-false selector. Read the clean total, the anonymous portion and the cancellation total separately.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">sales</span> <span class="o">=</span> <span class="n">flagged</span><span class="p">[</span><span class="o">~</span><span class="n">flagged</span><span class="p">[</span><span class="n">rules</span><span class="p">]</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)]</span><span class="o">.</span><span class="n">drop</span><span class="p">(</span><span class="n">columns</span><span class="o">=</span><span class="n">rules</span> <span class="o">+</span> <span class="p">[</span><span class="s2">"is_anonymous"</span><span class="p">])</span>
 <span class="n">sales</span> <span class="o">=</span> <span class="n">sales</span><span class="o">.</span><span class="n">sort_values</span><span class="p">([</span><span class="s2">"invoice_date"</span><span class="p">,</span> <span class="s2">"invoice"</span><span class="p">,</span> <span class="s2">"stock_code"</span><span class="p">,</span> <span class="s2">"quantity"</span><span class="p">,</span> <span class="s2">"price"</span><span class="p">],</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"stable"</span><span class="p">,</span> <span class="n">ignore_index</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"kept </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">sales</span><span class="p">)</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> lines, revenue </span><span class="si">{</span><span class="n">sales</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">:</span><span class="s2">,.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
@@ -365,13 +459,43 @@ returns (cancellations): -1,526,667.86 = 7.8% of clean sales</pre><div class='sc
   </tbody>
 </table>
 </div></div></div>
-<p>The kept lines still include 226,637 without a customer id, worth 2,574,124.18 pounds. They are real sales, so they stay in revenue, but they cannot enter any customer analysis. Cancellations equal 7.8% of clean sales and are reported as returns and not netted off, because a cancellation can refer to a sale in an earlier month. The least obvious decision is the duplicates. Two identical lines can be a double scan or a customer who really bought the same item twice on one invoice, and the data cannot tell you which:</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Report scope</th>
+<th style="text-align:right">Lines</th>
+<th style="text-align:right">Signed value (GBP)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Kept product sales</td>
+<td style="text-align:right">1,003,214</td>
+<td style="text-align:right">19,642,692.15</td>
+</tr>
+<tr>
+<td>Of those, missing customer ID</td>
+<td style="text-align:right">226,637</td>
+<td style="text-align:right">2,574,124.18</td>
+</tr>
+<tr>
+<td>Cancellations, reported separately</td>
+<td style="text-align:right">19,494</td>
+<td style="text-align:right">−1,526,667.86</td>
+</tr>
+</tbody>
+</table></div>
+<p>Keep otherwise qualifying anonymous purchases in sales. Exclude them when measuring repeat buying, since the file cannot link their purchase histories. The cancellation magnitude is 7.8% of clean sales. Report it separately because a cancellation may refer to a purchase in another month.</p>
+<p>How sensitive is the headline to removing duplicate lines? Recalculate with every other exclusion still active and keep all identical copies.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">no_dedup</span> <span class="o">=</span> <span class="n">flagged</span><span class="p">[</span><span class="o">~</span><span class="n">flagged</span><span class="p">[[</span><span class="s2">"is_cancellation"</span><span class="p">,</span> <span class="s2">"is_non_product"</span><span class="p">,</span> <span class="s2">"is_bad_quantity"</span><span class="p">,</span> <span class="s2">"is_bad_price"</span><span class="p">]]</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)]</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"if duplicates were kept: </span><span class="si">{</span><span class="n">no_dedup</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">:</span><span class="s2">,.2f</span><span class="si">}</span><span class="s2">, i.e. </span><span class="si">{</span><span class="n">no_dedup</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">sales</span><span class="p">[</span><span class="s1">'revenue'</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="si">:</span><span class="s2">+.1%</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>if duplicates were kept: 20,108,995.40, i.e. +2.4%</pre></div>
+<p>Keeping the copies raises the figure to GBP 20,108,995.40, an increase of 2.4%. This quantifies the effect of a policy decision. Confirming whether to remove copies requires evidence such as a unique original line identifier or a source ledger.</p>
 <h2 id='window-functions'>Window functions</h2>
-<p>A window function computes an aggregate or a rank for every row without collapsing the rows. The clause <code>OVER (PARTITION BY a ORDER BY b)</code> says which rows belong to the window and in what order. <code>ROW_NUMBER()</code> numbers the rows, <code>LAG(x)</code> looks at the previous row, and <code>SUM(x) OVER (ORDER BY b)</code> is a running total. Windows are evaluated after <code>WHERE</code>, <code>GROUP BY</code> and <code>HAVING</code>, so you cannot filter on a window result in the same query level. Wrap the query in a CTE and filter outside. DuckDB and BigQuery also offer <code>QUALIFY</code>, which filters on a window directly; PostgreSQL does not have it.</p>
-<p>Start with monthly sales, then month-over-month change and the running total:</p>
+<h3>How much did revenue change since the previous month?</h3>
+<p>Aggregate to one row per month first. With monthly revenues of 100, 120 and 90, the previous values are NULL, 100 and 120. The relative change is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>R</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msub><mi>R</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>R</mi><mi>t</mi></msub></mrow></math></span> is the current month's revenue and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>R</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub></mrow></math></span> the previous month's. The second month has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>120</mn><mo>&#x0002F;</mo><mn>100</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0003D;</mo><mn>0.20</mn></mrow></math></span> and the third has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>90</mn><mo>&#x0002F;</mo><mn>120</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>0.25</mn></mrow></math></span>. The running totals are 100, 220 and 310.</p>
+<p><code>LAG(revenue)</code> retrieves the previous row's value in the window's order. The order must be chronological and the rows must already represent months. It steps back a row, so a missing calendar month would require a calendar table with explicit rows for missing periods. Here the month keys are unique. <code>SUM(revenue) OVER (ORDER BY month)</code> adds values through the current month.</p>
+<p>The first query creates the monthly rows and counts distinct invoices. The second uses windows over those rows to attach previous revenue, change and the running total. <code>.tail(5)</code> shows the end of the series.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">monthly</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">SELECT date_trunc('month', invoice_date) AS month, SUM(revenue) AS revenue, COUNT(DISTINCT invoice) AS invoices</span>
 <span class="s2">FROM sales GROUP BY 1 ORDER BY 1</span>
@@ -441,13 +565,17 @@ returns (cancellations): -1,526,667.86 = 7.8% of clean sales</pre><div class='sc
   </tbody>
 </table>
 </div></div></div>
-<p>The pandas equivalents are <code>pct_change()</code> and <code>cumsum()</code>, and the next cell checks that they agree. The last running total is 19,642,692.15 pounds, the clean revenue, and the table has 25 months. The peak is November 2011 with 1,452,112.69 pounds, and September 2011 jumped 42.0% over August. December 2011 shows minus 57.7%, which is only the nine days of data, so the last bar in the figure is grey.</p>
+<p>September 2011 is up 42.0% from August. December shows a change of −57.7%, but the measured window is only part of that month. The arithmetic compares the recorded rows. A full-month claim would require comparable coverage.</p>
+<p>Check in pandas. <code>.pct_change()</code> computes the fractional row-to-row change, and <code>.cumsum()</code> accumulates the amounts in order. Compare changes against SQL and compare the final running total with clean sales.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">pdm</span> <span class="o">=</span> <span class="n">monthly</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">change</span><span class="o">=</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">pct_change</span><span class="p">(),</span> <span class="n">running_total</span><span class="o">=</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">cumsum</span><span class="p">())</span>
 <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">pdm</span><span class="p">[</span><span class="s2">"change"</span><span class="p">]</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">mom</span><span class="p">[</span><span class="s2">"change"</span><span class="p">]</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">mom</span><span class="p">[</span><span class="s2">"running_total"</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">sales</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"last running total equals clean revenue:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">mom</span><span class="p">[</span><span class="s2">"running_total"</span><span class="p">]</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="mi">2</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"months:"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">monthly</span><span class="p">),</span> <span class="s2">"| peak month:"</span><span class="p">,</span> <span class="n">monthly</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">idxmax</span><span class="p">(),</span> <span class="s2">"month"</span><span class="p">]</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"%Y-%m"</span><span class="p">),</span> <span class="nb">round</span><span class="p">(</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="mi">2</span><span class="p">))</span>
 </code></pre><pre class='out'>last running total equals clean revenue: 19642692.15
 months: 25 | peak month: 2011-11 1452112.69</pre></div>
+<p>The final running total is GBP 19,642,692.15, the clean sales figure.</p>
+<p>November 2011 has the highest recorded revenue of the 25 reported months. The output identifies the peak and gives its amount to the penny.</p>
+<p>Plot the monthly amounts and mark the partial December in grey. The vertical axis is in thousands of pounds.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="n">colors</span> <span class="o">=</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">]</span> <span class="o">*</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">monthly</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">]</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">bar</span><span class="p">(</span><span class="n">monthly</span><span class="p">[</span><span class="s2">"month"</span><span class="p">],</span> <span class="n">monthly</span><span class="p">[</span><span class="s2">"revenue"</span><span class="p">]</span> <span class="o">/</span> <span class="mf">1e3</span><span class="p">,</span> <span class="n">width</span><span class="o">=</span><span class="mi">22</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">colors</span><span class="p">)</span>
@@ -458,7 +586,14 @@ months: 25 | peak month: 2011-11 1452112.69</pre></div>
             <span class="n">xytext</span><span class="o">=</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="s2">"2011-03-20"</span><span class="p">),</span> <span class="mi">1250</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">arrowprops</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">arrowstyle</span><span class="o">=</span><span class="s2">"-&gt;"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">))</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/09-sql-2-messy-retail-23-0.png' alt='Chart: Sales peak in the autumn; the grey bar is a partial month'></figure></div>
-<p><code>ROW_NUMBER</code> solves the &quot;top one per group&quot; problem. Rank the products inside each country by revenue, then keep rank 1. Here it finds the best product in each of the five largest countries:</p>
+<p>The plot locates the largest observed month and leaves the incomplete one visible. The observed autumn peaks suggest a seasonal question to test with more comparable years.</p>
+<p><strong>Quick check.</strong> What does <code>LAG(revenue)</code> mean if you apply it to invoice lines sorted by date?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It gives the previous line's revenue in that order. Aggregate to month grain before asking for the previous month's amount.</p>
+</div></details>
+<h3>How can you select one leading product per country?</h3>
+<p>If A has two products with revenues 40 and 40 and B has one with 55, a global sort would choose B's product first. A window partitioned by country starts the numbering over for B. Within A use a <strong>tie-break</strong>, a second sort field that gives a consistent order when revenues are equal. The lower stock code wins here.</p>
+<p>The first common table expression, or CTE, selects the countries with largest total sales. The next groups by country and stock code, then uses <code>ROW_NUMBER</code> on those product totals. Filter to the first row of each partition in the outer query, because the same query level's <code>WHERE</code> runs before the window result exists.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">top_products</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">WITH country_rev AS (</span>
 <span class="s2">    SELECT country, SUM(revenue) AS country_revenue FROM sales GROUP BY country ORDER BY country_revenue DESC LIMIT 5</span>
@@ -524,9 +659,16 @@ months: 25 | peak month: 2011-11 1452112.69</pre></div>
   </tbody>
 </table>
 </div></div></div>
-<p>The Regency cakestand (code 22423) is the best product in the United Kingdom (277,783.12 pounds), in Ireland (15,497.25) and in Germany (13,548.90). The Netherlands prefer the woodland snack boxes (13,315.10) and France a rabbit night light (7,277.20). The <code>description</code> is attached with <code>MAX</code> because one stock code can carry several spellings, and a query that groups by description would split the product.</p>
+<p>Stock code 22423 leads by sales value in the UK, Ireland (labelled EIRE) and Germany. The Netherlands and France have different leaders, shown in the result. <code>MAX(description)</code> attaches one label to each code, since descriptions can vary in spelling. Grouping by both code and description could split a product.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Windows can use the groups left by <code>WHERE</code>, <code>GROUP BY</code> and <code>HAVING</code>. A CTE lets you filter their results at the next query level. DuckDB and BigQuery also offer <code>QUALIFY</code> to filter after window calculations. PostgreSQL uses an outer query for this pattern. If you want every tied first place, use <code>RANK</code> with the revenue order alone.</p>
+</div></details>
 <h2 id='cohorts-and-retention'>Cohorts and retention</h2>
-<p>A cohort is a group of customers defined by when they first bought. Retention asks what share of each cohort is still buying k months later. The query finds each customer's first month, then counts the distinct customers active in each later month. Two cautions. The youngest cohorts have fewer months to observe, which gives the triangle in the figure. And the file starts on 1 December 2009, so the December 2009 cohort includes every customer who already existed: those are not new customers.</p>
+<h3>Who was active a month after their first recorded purchase?</h3>
+<p>A <strong>cohort</strong> here groups customers by their first observed purchase month. <strong>Retention</strong> at age <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> is the share of a cohort that buys in the calendar month <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> months after that first month. A buyer can return at age 2 even after skipping age 1.</p>
+<p>Suppose A buys twice in January and once in March, and B buys once in January and once in February. Keep four distinct customer-month pairs: A in January and March, B in January and February. Both customers belong to the January cohort. Its age-zero size is 2. February and March each have retention <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span>, with different returning customers.</p>
+<p>In general <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mrow><mi>c</mi><mo>&#x0002C;</mo><mi>k</mi></mrow></msub><mo>&#x0003D;</mo><msub><mi>a</mi><mrow><mi>c</mi><mo>&#x0002C;</mo><mi>k</mi></mrow></msub><mo>&#x0002F;</mo><msub><mi>n</mi><mi>c</mi></msub></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>a</mi><mrow><mi>c</mi><mo>&#x0002C;</mo><mi>k</mi></mrow></msub></mrow></math></span> counts distinct active customers of cohort <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> at age <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span>, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mi>c</mi></msub></mrow></math></span> is its size. Exclude anonymous sales so a returning customer can be identified. Build one row per customer and active month, find the first month per customer, then join it back and count rows per cohort and age. <code>date_diff('month', ...)</code> computes that age from the two month starts.</p>
+<p>In pandas, <code>.pivot()</code> puts cohort months down the rows and ages across the columns. A's March purchase in the example contributes one count to January's age-2 cell. <code>.div(size, axis=0)</code> divides each row by its own cohort size.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">cohorts</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">WITH active AS (</span>
 <span class="s2">    SELECT customer_id, date_trunc('month', invoice_date) AS month</span>
@@ -607,7 +749,14 @@ months: 25 | peak month: 2011-11 1452112.69</pre></div>
   </tbody>
 </table>
 </div></div></div>
-<p>Pooling the cohorts gives one number per month. It matters which cohorts you pool: a cohort contributes to month 12 only if it is at least 12 months old.</p>
+<p>There are 25 cohorts with 5,852 tracked buyers.</p>
+<p>The difference from the raw customer count is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>5</mn><mrow><mo>&#x0002C;</mo></mrow><mn>942</mn><mo>&#x02212;</mo><mn>5</mn><mrow><mo>&#x0002C;</mo></mrow><mn>852</mn><mo>&#x0003D;</mo><mn>90</mn></mrow></math></span> identifiers with no qualifying purchase.</p>
+<p>December 2009 has 951 buyers versus the median cohort size of 188. It can include established customers whose earlier purchases predate the file.</p>
+<p>Read a blank cell in light of coverage. An age that has yet to occur has no observation. A cohort that has reached an age and has no purchases at that age should contribute a zero. This pivot alone can display either case as missing. December 2011 also has partial follow-up, even where the month exists.</p>
+<h3>Which cohorts belong in a pooled comparison?</h3>
+<p>To <strong>pool</strong> cohorts, add their active customer counts and divide by the sum of their starting sizes. This gives each customer equal weight. The code uses <code>.notna()</code> on the pivot to select visible cells for each age. In a reusable report, derive eligibility from calendar coverage and fill missing eligible counts with zero. A blank eligible cell otherwise drops a whole cohort from the denominator.</p>
+<p>December 2011 covers only part of a month. Any group measured then had less time to return. For comparable full months, end follow-up in November and recompute eligibility for each age.</p>
+<p>Read the first output line as two age-specific summaries. Then read the second line, which uses the same older cohorts for both ages and checks the effect of the first cohort.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">pooled</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">cohorts</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Share of the customers in these cohorts who are active k months after their first purchase."""</span>
     <span class="k">return</span> <span class="n">table</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">cohorts</span><span class="p">,</span> <span class="n">k</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="n">size</span><span class="p">[</span><span class="n">cohorts</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
@@ -619,7 +768,34 @@ months: 25 | peak month: 2011-11 1452112.69</pre></div>
       <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">pooled</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="n">seen_m12</span><span class="w"> </span><span class="o">&amp;</span><span class="w"> </span><span class="p">(</span><span class="n">size</span><span class="o">.</span><span class="n">index</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">size</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span><span class="si">:</span><span class="s2">.1%</span><span class="si">}</span><span class="s2"> and </span><span class="si">{</span><span class="n">pooled</span><span class="p">(</span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="n">seen_m12</span><span class="w"> </span><span class="o">&amp;</span><span class="w"> </span><span class="p">(</span><span class="n">size</span><span class="o">.</span><span class="n">index</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="n">size</span><span class="o">.</span><span class="n">index</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span><span class="si">:</span><span class="s2">.1%</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>active the next month: 23.0% over 24 cohorts | active 12 months later: 22.4% over 13 cohorts
 same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 19.9% and 18.1%</pre></div>
-<p>There are 25 cohorts and 5,852 customers; the other 90 of the 5,942 never made a clean purchase. The December 2009 cohort has 951 customers, a typical cohort 188. In the next month 23.0% of the customers of each cohort buy again, pooled over the 24 cohorts that can be observed. After twelve months, 22.4% are active, pooled over the 13 cohorts old enough. This is not a clean comparison, so the second line repeats it on the same 13 cohorts: 23.3% at month 1 and 22.4% at month 12, or 19.9% and 18.1% without the December 2009 cohort. For a trade customer base retention is a plateau, not a slow decay. Customers either stop in the first month or two, or they keep ordering, and the dark cells near months 11 and 12 in the top rows suggest that many of the first customers reorder for the next Christmas.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Cohorts used</th>
+<th style="text-align:right">Active at age 1</th>
+<th style="text-align:right">Active at age 12</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Visible at each age separately</td>
+<td style="text-align:right">23.0% across 24 cohorts</td>
+<td style="text-align:right">22.4% across 13 cohorts</td>
+</tr>
+<tr>
+<td>Same 13 cohorts at both ages</td>
+<td style="text-align:right">23.3%</td>
+<td style="text-align:right">22.4%</td>
+</tr>
+<tr>
+<td>Same group excluding December 2009</td>
+<td style="text-align:right">19.9%</td>
+<td style="text-align:right">18.1%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Even after aligning cohorts, the rates can be close when different customers buy at the two ages. A spike near a year can suggest seasonal reordering. To test whether the same customers returned, track individual buyers across both ages.</p>
+<p>Draw the cohort matrix as a heatmap, where colour encodes the fraction active. Move horizontally to follow one cohort as it ages.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">7.2</span><span class="p">,</span> <span class="mf">4.6</span><span class="p">))</span>
 <span class="n">im</span> <span class="o">=</span> <span class="n">ax</span><span class="o">.</span><span class="n">imshow</span><span class="p">(</span><span class="n">retention</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="n">aspect</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span> <span class="n">vmin</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">vmax</span><span class="o">=</span><span class="mf">0.6</span><span class="p">,</span> <span class="n">cmap</span><span class="o">=</span><span class="s2">"Blues"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_yticks</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">size</span><span class="p">),</span> <span class="mi">4</span><span class="p">),</span> <span class="p">[</span><span class="n">d</span><span class="o">.</span><span class="n">strftime</span><span class="p">(</span><span class="s2">"%Y-%m"</span><span class="p">)</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">size</span><span class="o">.</span><span class="n">index</span><span class="p">[::</span><span class="mi">4</span><span class="p">]])</span>
@@ -631,9 +807,17 @@ same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 1
 <span class="n">fig</span><span class="o">.</span><span class="n">colorbar</span><span class="p">(</span><span class="n">im</span><span class="p">,</span> <span class="n">ax</span><span class="o">=</span><span class="n">ax</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"Share of cohort active"</span><span class="p">,</span> <span class="n">shrink</span><span class="o">=</span><span class="mf">0.85</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/09-sql-2-messy-retail-31-0.png' alt='Chart: Only {m1:.0%} of customers buy again the next month'></figure></div>
+<p>The observable region narrows toward the newest cohorts. Blank cells need the coverage check above. Dark cells near ages 11 and 12 in some early rows are consistent with a holiday-shopping pattern.</p>
+<p><strong>Quick check.</strong> Can a June 2011 cohort contribute to age 12 in a file ending in December 2011?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>No. Its age-12 month is June 2012, outside the file. Exclude its size from that age's denominator.</p>
+</div></details>
 <h2 id='rfm'>RFM</h2>
-<p>RFM describes each customer with three numbers: recency (days since the last purchase), frequency (number of invoices) and monetary value (revenue). The reference date is the day after the data end, 2011-12-10. <code>NTILE(5)</code> cuts each measure into five equal-sized groups, so a score of 5 is the best fifth. Then simple rules name the segments.</p>
-<p>One trap is worth knowing before you use it. <code>NTILE</code> must cut equal-sized groups, so customers with the same value (many have a single order) are split across groups, and which of them goes where depends on the row order the engine happens to use. Without a tiebreak the segment counts change from run to run, a real production bug and a good interview point, so every <code>OVER (ORDER BY ...)</code> here ends with <code>customer_id</code>. Even so, the scores only name segments; in production, fix the thresholds from business rules.</p>
+<h3>Which buyers used to order often and have gone quiet?</h3>
+<p>RFM describes a buyer at a <strong>reference date</strong>, the cutoff used to measure how long ago they bought. <strong>Recency</strong> is days since the last qualifying purchase, <strong>frequency</strong> is the count of distinct qualifying invoices, and <strong>monetary value</strong> is total qualifying spend. Use 2011-12-10, the day after the last day recorded.</p>
+<p>For a buyer with two invoices of GBP 12 and GBP 8 whose latest purchase was three days before the reference date, RFM is three days, two orders and GBP 20. Several lines on one invoice still count as one order.</p>
+<p>To turn each measure into a score, <code>NTILE(5)</code> divides the ordered customers into five groups as equal in size as possible. Sort recency days descending so the smaller, more recent values get higher scores. Sort frequency and spending ascending so higher values receive higher scores. Equal values can fall on opposite sides of a bucket boundary. Sorting tied customers by <code>customer_id</code> gives reproducible assignments. For operational segments where ties should get the same treatment, define common thresholds.</p>
+<p>Build one row per known customer. <code>::DATE</code> converts the timestamp to a date, so <code>date_diff('day', ...)</code> counts calendar days. The printed reconciliation compares monetary totals with clean sales after subtracting anonymous value.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rfm</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">WITH base AS (</span>
 <span class="s2">    SELECT customer_id,</span>
@@ -695,7 +879,34 @@ same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 1
   </tbody>
 </table>
 </div></div></div>
-<p>The median customer last bought 96 days ago, has placed 3 orders and has spent 856 pounds. The extremes are very different: one customer has 373 invoices and 580,987 pounds. The money with a customer id is 17,068,567.97 pounds, which equals clean sales minus the anonymous lines, so the reconciliation holds.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Customer summary</th>
+<th style="text-align:right">Recency (days)</th>
+<th style="text-align:right">Frequency (invoices)</th>
+<th style="text-align:right">Monetary (GBP)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Median of each measure</td>
+<td style="text-align:right">96</td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">856</td>
+</tr>
+<tr>
+<td>Maximum of each measure</td>
+<td style="text-align:right">739</td>
+<td style="text-align:right">373</td>
+<td style="text-align:right">580,987</td>
+</tr>
+</tbody>
+</table></div>
+<p>Each column is summarised separately, so these rows need not describe any single buyer. Monetary value sums to GBP 17,068,567.97 across 5,852 known buyers, agreeing with the recorded sales from customers with IDs.</p>
+<h3>How do you turn scores into a call list?</h3>
+<p>A <strong>segment</strong> is a group defined by a business rule. High frequency and low recency scores describe buyers who used to purchase often but have been quiet. The code labels them “at risk”. The label describes recorded behaviour. It does not estimate their probability of returning.</p>
+<p>Use <code>CASE</code> to assign the labels. This choice uses recency and frequency scores, with monetary value used to report each group's revenue contribution. After the <code>GROUP BY</code>, <code>SUM(...) OVER ()</code> adds across all segment rows, giving the denominator for a share. With segment counts 20 and 80, the first segment has share <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>20</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>20</mn><mo>&#x0002B;</mo><mn>80</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>20</mn><mi>&#x00025;</mi></mrow></math></span>.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">segments</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">WITH s AS (</span>
 <span class="s2">    SELECT *, CASE WHEN r &gt;= 4 AND f &gt;= 4 THEN 'champions'</span>
@@ -773,7 +984,9 @@ same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 1
   </tbody>
 </table>
 </div></div></div>
-<p>The champions, 1,463 customers or 25.0% of the total, bring 68.9% of revenue. They last bought 21 days before the end of the data and have an average of 15.6 orders. The lost customers are 25.8% of the base, bring 3.6% of revenue and last bought 457 days ago on average. The &quot;at risk&quot; group is the one to call first: 360 customers who used to buy often (7.6 orders on average) and are 343 days silent, together 6.1% of revenue.</p>
+<p>The champions account for 25.0% of tracked buyers and 68.9% of their recorded revenue.</p>
+<p>The at-risk segment contains 360 buyers who have been inactive for about 343 days on average. Use the table to compare order frequency and revenue contribution before deciding whom to contact.</p>
+<p>Plot each segment's share of known customers beside its share of identified-customer revenue. Both bars use percent on the same axis.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">seg</span> <span class="o">=</span> <span class="n">segments</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">"segment"</span><span class="p">)</span>
 <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">seg</span><span class="p">))</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
@@ -786,9 +999,17 @@ same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 1
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/09-sql-2-messy-retail-37-0.png' alt='Chart: {seg.loc['></figure></div>
+<p>The gap between those bars for champions shows concentration of historical sales. The at-risk group is a candidate for outreach. Evidence that calling changes sales would require a comparison of outcomes with and without outreach.</p>
+<p><strong>Quick check.</strong> Two customers last bought 5 and 50 days ago. Which gets the higher recency score if they fall in different buckets?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The customer who bought 5 days ago. Sorting days descending puts more recent buyers later in the order, where the bucket numbers are higher.</p>
+</div></details>
 <h2 id='duckdb-pandas-and-the-query-plan'>DuckDB, pandas and the query plan</h2>
-<p>SQL does not tell the engine how to run a query, only what you want. The engine chooses the plan. You do not need to be a database engineer, but you must be able to read two things: whether the machine reads more data than it needs, and whether its row estimates are close to the truth.</p>
-<p>First, the comparison with pandas on the same million rows. Two tasks, timed three times each, best time kept:</p>
+<h3>Which tool fits the next step?</h3>
+<p>Time two operations on the same data: grouping sales by country and counting exact duplicates. <code>best_of</code> runs each operation three times and keeps its shortest time. The checks compare duplicate counts and revenue by country. The code uses <code>lambda</code> to pass each operation as a callable so the timer decides when to run it.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>time.perf_counter()</code> measures elapsed time. A minimum across a few runs shows what happened in the fastest repeat on this machine. It depends on hardware, data already in memory and work included in the timed function. SQL can query files directly and DuckDB can handle some workloads larger than memory. pandas is useful when the next step is a plot or model.</p>
+</div></details>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">best_of</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">3</span><span class="p">):</span>
     <span class="n">times</span> <span class="o">=</span> <span class="p">[]</span>
     <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n</span><span class="p">):</span>
@@ -839,8 +1060,10 @@ same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 1
   </tbody>
 </table>
 </div></div></div>
-<p>At this size the two tools answer in a fraction of a second, and the factor between them in the table is small. Do not pick a tool from this benchmark. DuckDB pays off when the data do not fit in memory, when you join several large tables, or when the data sit in files and you do not want to load them first. pandas pays off when the next step is a plot or a model. Plenty of good work reads from DuckDB and finishes in pandas, as this chapter does.</p>
-<p><code>EXPLAIN</code> shows the plan without running the query. The box at the bottom is the first step, the box at the top the last:</p>
+<p>Both tasks complete in fractions of a second in the cached run. Use the timings as measurements of these operations on this setup. The table is too narrow a basis for selecting a tool across different data and workloads.</p>
+<h3>What work does the query actually ask the engine to do?</h3>
+<p>A <strong>query plan</strong> lists the operations the engine chooses to produce the requested rows. <code>EXPLAIN</code> shows the plan without executing the underlying data query. Start at the bottom and follow the data upward. A <strong>scan</strong> reads the source. A <strong>projection</strong> selects columns or calculates expressions. An <strong>aggregate</strong> then combines values within groups.</p>
+<p>Inspect the plan for a date filter followed by a country total. The separate <code>COUNT(*)</code> query actually applies the same filter so you can check the estimated number of surviving rows against a measurement.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">plan</span> <span class="o">=</span> <span class="n">sql</span><span class="p">(</span><span class="s2">"""</span>
 <span class="s2">EXPLAIN SELECT country, SUM(quantity * price) AS revenue</span>
 <span class="s2">FROM online_retail WHERE invoice_date &gt;= TIMESTAMP '2011-06-01' GROUP BY country</span>
@@ -862,11 +1085,54 @@ same 13 cohorts, month 1: 23.3%, month 12: 22.4%; without the Dec 2009 cohort: 1
 │ invoice_date &gt;= &#x27;2011-06-01 00:00:00&#x27;::TIMESTAMP │
 │ ~213,474 rows                                    │
 rows the filter really keeps: 332881</pre></div>
-<p>Read it from the bottom. The scan of the Parquet file lists <code>Projections: quantity, price, country</code>: of the eight columns, only three are read, because Parquet stores each column separately. The date filter is inside the scan, where the file's per-block minimum and maximum let the engine skip blocks without decoding them. A <code>SELECT *</code> would defeat the first saving, and a function wrapped around <code>invoice_date</code> in the filter would usually defeat the second. The scan feeds a hash aggregate that groups by country. The <code>~213,474 rows</code> is the optimizer's estimate, and the count printed after the plan is the truth, 332,881. Estimates come from statistics and are often off by a factor of two. A plan is bad when the error is a factor of a thousand, because then the engine picks the wrong join order or the wrong algorithm.</p>
-<p>The cost of a query is roughly the bytes scanned plus the work of the widest operator. Filter early, select only the columns you need, and expect <code>COUNT(DISTINCT ...)</code> and wide <code>GROUP BY</code> clauses to need memory proportional to the groups. Each distinct <code>OVER (ORDER BY ...)</code> is a sort, so the three <code>NTILE</code> calls in the RFM query sort the customers three times. <code>EXPLAIN ANALYZE</code> runs the query and adds the real time per operator, and PostgreSQL uses the same name with its own cost units. BigQuery has no <code>EXPLAIN</code> of this kind; its console shows an execution graph and the bytes billed, and bytes scanned is what you pay for.</p>
+<p>In the scan, the projection list gives the columns needed for the output calculation. The date filter also appears at the scan. Above it, the projection multiplies price by quantity, then the hash aggregate groups by country using a lookup structure keyed by country.</p>
+<p>The scan estimates 213,474 surviving rows. The measured count is 332,881. A large estimate error is worth investigating when it affects an expensive step, for example a join chosen under the assumption that one input is small.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Parquet stores columns separately, so the reader can often skip columns unused in the result and the filter. <strong>Filter pushdown</strong> means applying a filter as close to the source as possible. If a block's stored date range is entirely outside the filter, the engine may be able to skip it. The plan shows the filter in the scan, but it does not measure how many blocks were skipped. A function around the date can make a direct range test harder to push down.</p>
+<p>To diagnose a slow query, check bytes read, row growth at joins and memory for groups, distinct counts and sorts. Different window orders, like the three RFM scores, can require different sorts. <code>EXPLAIN ANALYZE</code> executes the query and reports measured work. PostgreSQL also has this command with its own plan and cost conventions. BigQuery shows an execution graph and bytes processed, which matter for billing under on-demand pricing.</p>
+</div></details>
+<p><strong>Quick check.</strong> Which output would you quote for the number of rows that meet the date filter?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Quote the separate <code>COUNT(*)</code> result. The number prefixed by <code>~</code> in the plan is an estimate.</p>
+</div></details>
+<h3>If you see this, use this</h3>
+<p>Give each raw line one reason and reconcile signed values and counts. Aggregate to the grain you want before applying windows. Check calendar coverage before comparing periods or customer return rates. Treat segment rules and plan estimates as choices and predictions you can inspect.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Overlapping flags</td>
+<td>An ordered <code>CASE</code> waterfall</td>
+</tr>
+<tr>
+<td>Previous month's value or the top product per country</td>
+<td><code>LAG</code> at month grain or <code>ROW_NUMBER</code> within country</td>
+</tr>
+<tr>
+<td>Different follow-up by first purchase month</td>
+<td>A cohort table with calendar eligibility</td>
+</tr>
+<tr>
+<td>Buyers to prioritise by past behaviour</td>
+<td>RFM at a stated reference date</td>
+</tr>
+<tr>
+<td>Slow scans or suspicious row estimates</td>
+<td><code>EXPLAIN</code> and a measured count</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='exercises'>Exercises</h2>
-<p>Each exercise gives a variable <code>q_k</code> that holds a SQL string. Run it with the tables named in the task, then run the check. Revenue is always <code>quantity * price</code>.</p>
+<p>Write each query in the named SQL string and use the table specified in the task. Revenue is quantity times unit price. Run the check, then inspect the folded solution if a row or value still differs.</p>
 <p><strong>Exercise 9.1.</strong> Write <code>q_1</code>, the waterfall as a query over <code>online_retail</code>. Give every line the first reason that applies, in this order: <code>cancellation</code> (invoice starts with <code>C</code>), <code>non_product</code> (stock code does not start with five digits), <code>bad_quantity</code> (quantity at most 0), <code>bad_price</code> (price at most 0), <code>duplicate</code> (an identical line in all eight columns appears earlier), else <code>kept</code>. Columns <code>reason</code>, <code>lines</code>, <code>revenue</code>, one row per reason.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Number exact matches before you assign the first applicable reason. Include the kept rows when reconciling the totals.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-9.1'><p class='exn'>Exercise 9.1</p><pre class='code' data-lang='python'><code><span class="n">q_1</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
 </code></pre></div></div>
 <div class='cell'><details class='check'><summary>Check for 9.1</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_1</span><span class="p">)</span>
@@ -893,6 +1159,9 @@ rows the filter really keeps: 332881</pre></div>
 <span class="s2">"""</span>
 </code></pre></div></details></div>
 <p><strong>Exercise 9.2.</strong> Write <code>q_2</code> over the clean DataFrame <code>sales</code> (run it with <code>sql(q_2, sales=sales)</code>). One row per calendar month: <code>month</code> (first day of the month), <code>revenue</code>, <code>prev_revenue</code> (revenue of the previous month, NULL for the first) and <code>change</code> (revenue divided by prev_revenue minus 1). Order by month.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Give the window one row per month. Check the previous-revenue column first, then use it as your denominator.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-9.2'><p class='exn'>Exercise 9.2</p><pre class='code' data-lang='python'><code><span class="n">q_2</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
 </code></pre></div></div>
 <div class='cell'><details class='check'><summary>Check for 9.2</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_2</span><span class="p">,</span> <span class="n">sales</span><span class="o">=</span><span class="n">sales</span><span class="p">)</span>
@@ -911,6 +1180,9 @@ rows the filter really keeps: 332881</pre></div>
 <span class="s2">"""</span>
 </code></pre></div></details></div>
 <p><strong>Exercise 9.3.</strong> Write <code>q_3</code> over <code>sales</code>: for each of the five countries with the highest total revenue, the single product (stock code) with the highest revenue in that country. Columns <code>country</code>, <code>stock_code</code>, <code>revenue</code>. Break ties by the lower <code>stock_code</code>.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Choose the five countries by their overall sales first. Rank the product totals inside each of those countries and break product ties by stock code.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-9.3'><p class='exn'>Exercise 9.3</p><pre class='code' data-lang='python'><code><span class="n">q_3</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
 </code></pre></div></div>
 <div class='cell'><details class='check'><summary>Check for 9.3</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_3</span><span class="p">,</span> <span class="n">sales</span><span class="o">=</span><span class="n">sales</span><span class="p">)</span>
@@ -934,6 +1206,9 @@ rows the filter really keeps: 332881</pre></div>
 <span class="s2">"""</span>
 </code></pre></div></details></div>
 <p><strong>Exercise 9.4.</strong> Write <code>q_4</code> over <code>sales</code>. For every cohort (month of a customer's first purchase, customers with an id only) except the last month of the data, return <code>cohort</code> (first day of the month), <code>cohort_size</code>, <code>returned</code> (customers of the cohort who bought in the following calendar month) and <code>rate</code> (returned divided by cohort_size).</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Build one row per active customer and month. Keep a customer in the denominator even when the following-month join finds no purchase.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-9.4'><p class='exn'>Exercise 9.4</p><pre class='code' data-lang='python'><code><span class="n">q_4</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
 </code></pre></div></div>
 <div class='cell'><details class='check'><summary>Check for 9.4</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_4</span><span class="p">,</span> <span class="n">sales</span><span class="o">=</span><span class="n">sales</span><span class="p">)</span>
@@ -957,7 +1232,10 @@ rows the filter really keeps: 332881</pre></div>
 <span class="s2">GROUP BY f.cohort</span>
 <span class="s2">"""</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 9.5.</strong> Write <code>q_5</code> over the DataFrame <code>rfm</code> (run it with <code>sql(q_5, rfm=rfm)</code>): the smallest number of customers who together account for at least half of the total <code>monetary</code> value. One row, one column <code>customers</code>. Use a running total over customers ordered by <code>monetary</code> descending, then <code>customer_id</code>.</p>
+<p><strong>Exercise 9.5.</strong> Use the positive purchase totals in the cleaned table. If your own data include refunds, separate them first so cumulative revenue cannot decrease. Write <code>q_5</code> over the DataFrame <code>rfm</code> (run it with <code>sql(q_5, rfm=rfm)</code>): the smallest number of customers who together account for at least half of the total <code>monetary</code> value. One row, one column <code>customers</code>. Use a running total over customers ordered by <code>monetary</code> descending, then <code>customer_id</code>.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Order contributions from largest to smallest. For each row, compare the total just before that row with half the full total, so the row that crosses halfway is counted.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-9.5'><p class='exn'>Exercise 9.5</p><pre class='code' data-lang='python'><code><span class="n">q_5</span> <span class="o">=</span> <span class="s2">"""-- write your query"""</span>
 </code></pre></div></div>
 <div class='cell'><details class='check'><summary>Check for 9.5</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">got</span> <span class="o">=</span> <span class="n">run</span><span class="p">(</span><span class="n">q_5</span><span class="p">,</span> <span class="n">rfm</span><span class="o">=</span><span class="n">rfm</span><span class="p">)</span>
@@ -975,24 +1253,24 @@ rows the filter really keeps: 332881</pre></div>
 <span class="s2">"""</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>&quot;What were our sales last year, and why does finance say a different number?&quot;</strong> Deliver the waterfall table, not a single figure. State the headline (clean sales, returns shown apart), then the sensitivity: here, keeping the duplicate lines adds 2.4%. Say which month is incomplete. A good answer lets finance find their number inside your table.</p>
-<p><strong>&quot;Are our customers loyal?&quot;</strong> Give the cohort triangle and two sentences. About 23% of a cohort buy in the next month, and the share who are still active a year later is almost as high, so the base splits into customers who leave early and customers who stay. Add the cautions: the first cohort is not new customers, and the youngest cohorts are not yet observable.</p>
-<p><strong>&quot;Who should the sales team call first?&quot;</strong> The &quot;at risk&quot; segment: 360 customers who ordered 7.6 times on average and have been silent for about 343 days, 6.1% of revenue. Give the list with last order date, orders and revenue, and say that the segment rules are a choice that can be changed.</p>
+<p><strong>&quot;What were our sales last year, and why does finance say a different number?&quot;</strong> Confirm whether “last year” means a calendar year or another reporting period. Deliver a waterfall for that period, with signed values and row counts. Mark incomplete December 2011 and specify how you handle returns. The full-export comparison shows that keeping duplicate lines increases clean sales by 2.4%. Recompute that comparison for the period finance requests.</p>
+<p><strong>&quot;Are our customers loyal?&quot;</strong> Give the cohort matrix and compare the same observed cohorts at the ages finance cares about. Explain which buyers have no ID and which cohorts have limited follow-up or may include existing buyers. Similar rates at the two ages leave open whether the same individuals returned.</p>
+<p><strong>&quot;Who should the sales team call first?&quot;</strong> Start with the at-risk segment as a candidate list. Give the last order date, order count and recorded revenue so the team can check the rule and choose whom to call. This group averaged 7.6 orders and about 343 days since its last order. The rule identifies past buyers who have gone quiet, and a trial can measure whether outreach helps.</p>
 <h2 id='interview'>Interview</h2>
 <p><strong>What is the difference between ROW_NUMBER, RANK and DENSE_RANK?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>All three number rows inside a window. <code>ROW_NUMBER</code> gives each row a unique number even when the sort values tie, <code>RANK</code> gives tied rows the same number and then skips (1, 1, 3), and <code>DENSE_RANK</code> does not skip (1, 1, 2). For &quot;top 1 per group&quot; <code>ROW_NUMBER</code> returns exactly one row per group, so you must add a tie-break to the order, while <code>RANK</code> can return several.</p>
+<p>Sort three products with sales of 50, 50 and 40. <code>ROW_NUMBER</code> assigns 1, 2 and 3, with a tie-break needed to choose consistently between the first two. <code>RANK</code> assigns 1, 1 and 3. <code>DENSE_RANK</code> assigns 1, 1 and 2. Select row number 1 for exactly one product in each country. Select rank 1 by sales alone to keep every tied leader.</p>
 </div></details>
 <p><strong>Your cohort table shows that retention gets worse for newer cohorts. What do you check before you believe it?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Whether the cohorts are comparable: the oldest cohort may include customers who already existed before the data start; younger cohorts have fewer months observed, so pooled averages mix different ages; seasonality shifts the cohort mix (customers acquired in November behave differently); and a change in how customer ids are assigned can break the link between purchases.</p>
+<p>Compare cohorts at the same age and check how much of each follow-up month is covered. The first cohort can include existing customers, and customers starting near a holiday can behave differently. Also check that customer IDs mean the same thing over time, since a change in ID assignment can disconnect successive orders.</p>
 </div></details>
 <p><strong>A query is slow. What do you look at first?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The plan. How much data does the scan read, and could a filter or a narrower column list reduce it? Are the row estimates close to the actual counts? Is there a join that multiplies rows, a sort for each window, or a function around a filtered column that prevents the filter from being pushed down? Only then do you think about indexes, partitions or a bigger machine.</p>
+<p>Read the plan to see how much data the scan reads and whether it applies the filter early. Compare row estimates with measured counts. Then look for fan-out at joins, repeated sorts or memory-heavy groupings. The expensive operation tells you which change to try.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p>Turn the RFM segments into a monthly table: how many customers are in each segment at the end of every month, and how do customers move between segments? This needs the RFM query to run once per month-end, which is a good use of a CTE with a list of dates. Check that the segment counts add up to the number of customers seen so far each month.</p>
+<p>Track RFM segments as of each month-end. Generate a table of reference dates and consider only purchases available by each date. Count customers per segment, then match each customer's segment to the segment at the preceding month-end to see how customers move. Reconcile each month's segment counts with the number of known customers observed by that date. Decide whether to hold scoring thresholds fixed across months so movements represent changes against the same cutoffs.</p>
 <ul>
 <li>Cathy Tanimura, <em>SQL for Data Analysis</em> (O'Reilly, 2021), chapters on cohort analysis and customer segmentation.</li>
 <li>The DuckDB documentation on window functions, duckdb.org/docs, and its page on <code>EXPLAIN</code>.</li>

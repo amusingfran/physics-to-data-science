@@ -12,9 +12,18 @@
 <p>Thanks, Dana</p>
 </blockquote>
 <h2 id='what-you-have'>What you have</h2>
-<p>One table of invoice lines for 25 months, from December 2009 to 9 December 2011: invoice number, product code, quantity, price in pounds, date and time, customer number and country. The sales are real. They come from a UK online gift-ware shop (the UCI &quot;Online Retail II&quot; data set); the company and the owner are invented around them. The same data is used in the SQL chapters and in brief B01, where the sheets are split. Here it arrives as one table, so you must clean it yourself.</p>
-<p>What the table does not have: product categories, prices before discounts, marketing spend, website visits, competitors. Anything the owner says about the website, the prices or a competitor cannot be tested with these columns, and you must say so.</p>
-<p>Budget: 14 to 18 hours. Deadline: one week, because she wants it before the Christmas orders.</p>
+<p>Dana needs to decide whom to call before Christmas. By the end you can:</p>
+<ul>
+<li>Test a reported sales decline over matching dates and times.</li>
+<li>Describe registered accounts by order timing, frequency and value.</li>
+<li>Compare return rates for groups with comparable follow-up.</li>
+<li>Build and defend a call list with visible cutoffs.</li>
+</ul>
+<p>A <strong>matched window</strong> uses the same calendar dates and time cutoff in each year. A <strong>registered account</strong> has a customer number that links its orders. A <strong>cohort</strong> groups accounts by when their first observed order occurred. <strong>Follow-up</strong> is the time the file lets you observe after that first order. See <a href="09-sql-2-messy-retail.html">retail cleaning and cohorts</a> and <a href="B01-disagreeing-spreadsheets.html">the sales definitions from B01</a> for more practice.</p>
+<p>One row is an invoice line, with a product code, quantity, price in pounds, date and time, customer number and country. These are real UK online gift-ware sales from UCI's Online Retail II data set. The shop and owner are fictional. The 25 months in the file run from December 2009 to 9 December 2011, so the last month is partial.</p>
+<p>Product categories, pre-discount prices, marketing spend, visits and competitor activity are unavailable. The invoice data can show which sales changed. A claim about why they changed needs other evidence.</p>
+<p>The budget allows 14 to 18 hours. Dana needs the work within a week for the Christmas orders.</p>
+<p>Load the data and check its last timestamp before you sum anything. <code>duplicated()</code> marks each exact repeat after its first appearance. The mean of the true/false mask from <code>isna()</code> is the fraction with missing customer numbers. Check the units of that fraction.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
 <span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
@@ -26,40 +35,66 @@
 </code></pre><pre class='out'>(1067371, 8) 2009-12-01 07:45:00 to 2011-12-09 12:50:00
 exact duplicate rows: 34335 | customer number missing: 22.8 %
 cancelled-invoice lines: 19494 | lines with price 0 or less: 6207</pre></div>
+<p>The preview shows 34,335 repeated rows and missing customer numbers on 22.8% of raw lines. The missing-line share and the missing-sales share have different denominators. Compute the latter after cleaning.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>Did sales fall, compared with what?</summary><div class='fold'>
-<p>Her report compares a whole year with a whole year, and the last month with the month before. The last month in the file stops on 9 December, and December is never like November. Before you look for a cause, find the comparison that is fair: the same months, the same days. If the fall is not there, the question changes.</p>
+<details><summary>Which comparison would you trust?</summary><div class='fold'>
+<p>Write the start and end of both windows. Compare January through November with the same eleven months and compare December through the same time of day. The last full month and the last partial month give the owner different amounts of time to sell.</p>
 </div></details>
-<details><summary>What is a &quot;customer&quot; here, and who is missing?</summary><div class='fold'>
-<p>Almost a quarter of the lines have no customer number: guests who bought without an account. You can describe the registered customers, not the guests. Say which share of the money they are.</p>
+<details><summary>What counts as one sale and one order?</summary><div class='fold'>
+<p>Keep signed merchandise amounts, remove the cross-export repeats and state the assumption you use for exact repeats within each export. Count distinct non-cancelled invoices when you measure order frequency.</p>
 </div></details>
-<details><summary>What is one sale?</summary><div class='fold'>
-<p>The file mixes products with postage, bank charges, a marketplace fee and test items, and it contains cancellations (invoice starting with C) and exact repeated rows, some of them because two exports overlapped by nine days. Decide what counts, count it once, and show the effect of each choice.</p>
+<details><summary>Who can you put on a call list?</summary><div class='fold'>
+<p>A registered account has a customer number you can follow across orders. Guest sales still count toward revenue. The missing ID shared by guest lines cannot link them to one account.</p>
 </div></details>
-<details><summary>What will fool you in &quot;best customers&quot;?</summary><div class='fold'>
-<p>Money is concentrated: a few accounts buy in boxes of dozens, and look like shops, not households. A customer picked because they spent a lot last year will, on average, spend less next year even if nothing changed, only because the unusually good year was partly luck. Check that before you say &quot;our best customers are leaving&quot;.</p>
+<details><summary>Which strong customers should get attention?</summary><div class='fold'>
+<p>Ask whether Dana values past money, recent activity or frequent orders. A big buyer might order cases for resale. Confirm that with Dana. Check whether the ranking depends on one unusually good period.</p>
 </div></details>
-<details><summary>What is &quot;new&quot; at the start of a table?</summary><div class='fold'>
-<p>In January 2010 almost everybody looks new because the file has no history before December 2009. A drop in &quot;new customers&quot; from 2010 to 2011 is partly an artefact of the window. Say how large, or do not use it.</p>
+<details><summary>When does a customer count as new or gone?</summary><div class='fold'>
+<p>A first observed order near the beginning of the file might follow years of orders outside it. A long gap might be normal for seasonal buyers. Choose a visible inactivity rule for the call list and keep it separate from a claim that a customer has left.</p>
 </div></details>
+<p>Match the sales windows before explaining changes. Track accounts by ID and count orders by invoice. Use inactivity to prioritize calls and record how threshold changes affect the list.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A partial final month</td>
+<td>Same calendar dates and time cutoff across years</td>
+</tr>
+<tr>
+<td>A drop among last year's top accounts</td>
+<td>Reverse which year selects the accounts</td>
+</tr>
+<tr>
+<td>Different follow-up lengths</td>
+<td>Compare return rates at the same months since first observed purchase</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='deliverable'>Deliverable</h2>
-<p>One e-mail with:</p>
+<p>Draft one e-mail with:</p>
 <ol>
-<li>A <strong>one-page note</strong> in plain English that starts with what Dana should do this month, then the answer to &quot;did sales fall&quot;, then the customers, then what is not known.</li>
-<li>A <strong>dashboard sketch</strong>: one figure with four panels she could look at every month, with a title that states the finding and units on every axis. It can be a picture. It does not need to be a live tool.</li>
-<li>A <strong>customer list</strong>: the customers worth a phone call, as a CSV, with the reason for each.</li>
-<li>The <strong>code</strong>, runnable from the raw table.</li>
+<li>A <strong>one-page note</strong> that starts with what to do, then explains the sales comparison, whom to call and what remains uncertain.</li>
+<li>A <strong>dashboard sketch</strong>, one figure with four panels, readable labels and visible coverage of the partial month.</li>
+<li>A <strong>customer list</strong> as a CSV, with customer ID and a reason for each call.</li>
+<li>The <strong>code</strong> to repeat the work from the raw table.</li>
 </ol>
 <p>Scoring (10 points):</p>
 <ul>
-<li><strong>2</strong> The sales-fell claim is tested with fair comparisons (same months, same days) and the answer is given with numbers.</li>
-<li><strong>2</strong> The data is cleaned in steps and each step is quantified (duplicates, cancellations, non-products, guests).</li>
-<li><strong>2</strong> Best customers are defined by money and by recency and frequency, with the thresholds written down and a sensitivity remark.</li>
-<li><strong>2</strong> The note names one regression-to-the-mean or window artefact and avoids the false story.</li>
-<li><strong>2</strong> The dashboard sketch is readable by a non-technical owner and every panel answers a question she asked.</li>
+<li><strong>2</strong> Match months and days in the sales comparisons and report the changes.</li>
+<li><strong>2</strong> Quantify repeats, cancellations, non-products and guests, with the inclusion rules visible.</li>
+<li><strong>2</strong> Define order frequency, recency and monetary value, then test how a threshold change affects the list.</li>
+<li><strong>2</strong> Explain how selecting top customers or starting observation late can change the story.</li>
+<li><strong>2</strong> Make each chart panel answer a question Dana asked.</li>
 </ul>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>Clean first. Both exports of the nine overlapping days are in the table, so exact duplicates are not an option, they are a fact. Keep goods only, and keep cancellations as negative lines so that returns are counted in net sales.</p>
+<h3>Establish the sales measure</h3>
+<p>How much did Dana sell after returns? For goods lines of £40, £30 and −£10, net goods sales equal <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>40</mn><mo>&#x0002B;</mo><mn>30</mn><mo>&#x02212;</mo><mn>10</mn><mo>&#x0003D;</mo><mn>60</mn></mrow></math></span> pounds. On a cancellation, the negative amount already carries the deduction. Keep it in the monthly sum.</p>
+<p>Run the starter cell first. The next cell uses <code>drop_duplicates</code> across all columns, then <code>assign</code> to calculate quantity times price. The mask excludes known non-merchandise codes. The <code>cancel</code> flag lets later steps distinguish a cancelled invoice from an order. <code>groupby(&quot;month&quot;)</code> forms one total per calendar month.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">d</span> <span class="o">=</span> <span class="n">raw</span><span class="o">.</span><span class="n">drop_duplicates</span><span class="p">()</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">amount</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="o">.</span><span class="n">quantity</span> <span class="o">*</span> <span class="n">x</span><span class="o">.</span><span class="n">price</span><span class="p">)</span>
 <span class="n">NOT_GOODS</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"POST"</span><span class="p">,</span> <span class="s2">"DOT"</span><span class="p">,</span> <span class="s2">"C2"</span><span class="p">,</span> <span class="s2">"M"</span><span class="p">,</span> <span class="s2">"m"</span><span class="p">,</span> <span class="s2">"D"</span><span class="p">,</span> <span class="s2">"S"</span><span class="p">,</span> <span class="s2">"ADJUST"</span><span class="p">,</span> <span class="s2">"ADJUST2"</span><span class="p">,</span> <span class="s2">"AMAZONFEE"</span><span class="p">,</span> <span class="s2">"B"</span><span class="p">,</span> <span class="s2">"CRUK"</span><span class="p">,</span> <span class="s2">"TEST001"</span><span class="p">,</span> <span class="s2">"TEST002"</span><span class="p">,</span> <span class="s2">"BANK CHARGES"</span><span class="p">}</span>
 <span class="n">g</span> <span class="o">=</span> <span class="n">d</span><span class="p">[</span><span class="o">~</span><span class="n">d</span><span class="o">.</span><span class="n">stock_code</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">NOT_GOODS</span><span class="p">)</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">d</span><span class="o">.</span><span class="n">stock_code</span><span class="o">.</span><span class="n">str</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"gift_"</span><span class="p">)]</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
@@ -70,7 +105,40 @@ cancelled-invoice lines: 19494 | lines with price 0 or less: 6207</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"net goods sales, all months:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">net</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"| months in table:"</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">net</span><span class="p">))</span>
 </code></pre><pre class='out'>dropped 34335 repeated rows and 5799 lines that are postage, fees or test items; 1027237 lines left
 net goods sales, all months: 18927399 | months in table: 25</pre></div>
-<p>Test the claim &quot;sales fell&quot; with four comparisons. The first two are the ones in her report.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Cleaning check</th>
+<th style="text-align:right">Rows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Raw cancelled-invoice lines</td>
+<td style="text-align:right">19,494</td>
+</tr>
+<tr>
+<td>Raw lines with nonpositive price</td>
+<td style="text-align:right">6,207</td>
+</tr>
+<tr>
+<td>Exact repeats removed</td>
+<td style="text-align:right">34,335</td>
+</tr>
+<tr>
+<td>Postage, fees and other non-goods removed</td>
+<td style="text-align:right">5,799</td>
+</tr>
+<tr>
+<td>Clean goods lines remaining</td>
+<td style="text-align:right">1,027,237</td>
+</tr>
+</tbody>
+</table></div>
+<p>The nonpositive-price count is a diagnostic. This solution classifies lines by code and cancellation status. B01 explains why removing exact repeats can include legitimate scans inside one sheet. Use the original invoices to resolve that uncertainty where it matters. This run gives £18,927,399 of net goods sales across the file.</p>
+<h3>Test the change with equal windows</h3>
+<p>Compare 1 December through 9 December at 12:50 in 2010 and 2011. Suppose December 2010 brought in £100, of which £30 came in by that cutoff. Suppose the matching dates and times in 2011 brought in £36. Include guest goods sales in both totals and use registered IDs for account comparisons. The matched change is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>36</mn><mo>&#x0002F;</mo><mn>30</mn><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x000D7;</mo><mn>100</mn><mo>&#x0003D;</mo><mn>20</mn><mi>&#x00025;</mi></mrow></math></span>. The formula is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>S</mi><mn>1</mn></msub><mo>&#x0002F;</mo><msub><mi>S</mi><mn>0</mn></msub><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x000D7;</mo><mn>100</mn><mi>&#x00025;</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mn>1</mn></msub></mrow></math></span> is later sales and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>S</mi><mn>0</mn></msub></mrow></math></span> is earlier sales over a comparable window. The full £100 is a different comparison.</p>
+<p>A mask combines the date comparisons with <code>&amp;</code>. In <code>dec_to_date</code>, <code>cut.replace(year=y)</code> keeps the same month, day and time in the earlier year. The January–November sums use month labels as slice endpoints. Predict which comparisons will show a decline before running the cell.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">cut</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="s2">"2011-12-09 12:50"</span><span class="p">)</span>                       <span class="c1"># last moment in the file</span>
 <span class="n">year</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">g</span><span class="o">.</span><span class="n">amount</span><span class="p">[</span><span class="n">g</span><span class="o">.</span><span class="n">invoice_date</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">year</span> <span class="o">==</span> <span class="n">y</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="n">dec_to_date</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">g</span><span class="o">.</span><span class="n">amount</span><span class="p">[(</span><span class="n">g</span><span class="o">.</span><span class="n">invoice_date</span> <span class="o">&gt;=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">y</span><span class="si">}</span><span class="s2">-12-01"</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">g</span><span class="o">.</span><span class="n">invoice_date</span> <span class="o">&lt;=</span> <span class="n">cut</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">year</span><span class="o">=</span><span class="n">y</span><span class="p">))]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
@@ -93,14 +161,51 @@ last month vs month before     -69.1
 Jan-Nov 2011 vs Jan-Nov 2010     2.3
 1-9 Dec 2011 vs 1-9 Dec 2010    18.2
 In 2010, December was 54 % of November</pre><figure><img loading='lazy' src='img/B02-best-customers-5-1.png' alt='Chart: Sales only fall when the comparison is unfair'></figure></div>
-<p>How much of December is still to come? Two past Decembers are all we have, so treat this as a rough range.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th style="text-align:right">Net goods sales change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Calendar 2011 to date vs calendar 2010</td>
+<td style="text-align:right">−1.3%</td>
+</tr>
+<tr>
+<td>Partial December 2011 vs full November 2011</td>
+<td style="text-align:right">−69.1%</td>
+</tr>
+<tr>
+<td>January–November 2011 vs the same months of 2010</td>
+<td style="text-align:right">+2.3%</td>
+</tr>
+<tr>
+<td>December through the matched cutoff</td>
+<td style="text-align:right">+18.2%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use the matched comparisons to answer the client. November and December differ even when both are complete. December 2010 brought in 54% of that November's total.</p>
+<p><strong>Quick check.</strong> Which result belongs in the note if Dana asks about completed months in 2011?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use the January–November change of +2.3%. Put December through the matched cutoff on a separate line.</p>
+</div></details>
+<p>Use the next cell to ask a narrower question about a possible full December. It takes the share of each past December earned by the cutoff, then divides this December's partial total by each share. In the hand example, applying last year's share gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>36</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>30</mn><mo>&#x0002F;</mo><mn>100</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>120</mn></mrow></math></span> pounds for the full month.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">share_by_day9</span> <span class="o">=</span> <span class="p">{</span><span class="n">y</span><span class="p">:</span> <span class="n">dec_to_date</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="o">/</span> <span class="n">net</span><span class="p">[</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">y</span><span class="si">}</span><span class="s2">-12"</span><span class="p">]</span> <span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">2009</span><span class="p">,</span> <span class="mi">2010</span><span class="p">)}</span>
 <span class="nb">print</span><span class="p">({</span><span class="n">y</span><span class="p">:</span> <span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">),</span> <span class="mi">2</span><span class="p">)</span> <span class="k">for</span> <span class="n">y</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">share_by_day9</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
 <span class="n">lo</span><span class="p">,</span> <span class="n">hi</span> <span class="o">=</span> <span class="p">[</span><span class="n">dec_to_date</span><span class="p">(</span><span class="mi">2011</span><span class="p">)</span> <span class="o">/</span> <span class="n">v</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">share_by_day9</span><span class="o">.</span><span class="n">values</span><span class="p">(),</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)]</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"if December 2011 follows those years, it ends near </span><span class="si">{</span><span class="n">lo</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">hi</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> million, against </span><span class="si">{</span><span class="n">net</span><span class="p">[</span><span class="s1">'2010-12'</span><span class="p">]</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> million in 2010"</span><span class="p">)</span>
 </code></pre><pre class='out'>{2009: 0.46, 2010: 0.49}
 if December 2011 follows those years, it ends near 0.90 to 0.96 million, against 0.76 million in 2010</pre></div>
-<p>Now the customers. Registered customers only. Frequency is the number of invoices, money is net of cancellations, recency is days since the last order on 10 December 2011.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The prior shares round to 0.46 for 2009 and 0.49 for 2010. Using those years as scenarios gives about £0.90 to £0.96 million, compared with £0.76 million in December 2010. Both scenarios reuse past timing patterns. With two past Decembers, the range has no measured probability of containing the eventual total.</p>
+</div></details>
+<h3>Turn orders into account measures</h3>
+<p><strong>RFM</strong> combines recency, frequency and monetary value. Recency is time since the latest qualifying purchase. Frequency counts non-cancelled invoices, and money is net goods sales after signed cancellations.</p>
+<p>Suppose an account has two lines on invoice A worth £20 and £30, one line on B worth £40 and a £10 cancellation. Frequency is two orders and net money is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>20</mn><mo>&#x0002B;</mo><mn>30</mn><mo>&#x0002B;</mo><mn>40</mn><mo>&#x02212;</mo><mn>10</mn><mo>&#x0003D;</mo><mn>80</mn></mrow></math></span> pounds. Use the latest date of A and B to compute elapsed time before the reporting date.</p>
+<p>Filter to rows with a customer number and use <code>.nunique()</code> to count distinct invoices. <code>.max()</code> finds the last qualifying timestamp. Pandas <code>.dt.days</code> keeps whole elapsed days as of 10 December 2011. The spending-share denominator is net goods sales of ranked registered accounts with at least one qualifying order. Here a qualifying order is a non-cancelled invoice with a goods line.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">known</span> <span class="o">=</span> <span class="n">g</span><span class="p">[</span><span class="n">g</span><span class="o">.</span><span class="n">customer_id</span><span class="o">.</span><span class="n">notna</span><span class="p">()]</span>
 <span class="n">orders</span> <span class="o">=</span> <span class="n">known</span><span class="p">[</span><span class="o">~</span><span class="n">known</span><span class="o">.</span><span class="n">cancel</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"customer_id"</span><span class="p">)</span><span class="o">.</span><span class="n">invoice</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span>
 <span class="n">rfm</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"orders"</span><span class="p">:</span> <span class="n">orders</span><span class="p">,</span> <span class="s2">"money"</span><span class="p">:</span> <span class="n">known</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"customer_id"</span><span class="p">)</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span>
@@ -109,18 +214,48 @@ if December 2011 follows those years, it ends near 0.90 to 0.96 million, against
 <span class="n">guest_share</span> <span class="o">=</span> <span class="n">g</span><span class="p">[</span><span class="o">~</span><span class="n">g</span><span class="o">.</span><span class="n">cancel</span> <span class="o">&amp;</span> <span class="n">g</span><span class="o">.</span><span class="n">customer_id</span><span class="o">.</span><span class="n">isna</span><span class="p">()]</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="n">g</span><span class="p">[</span><span class="o">~</span><span class="n">g</span><span class="o">.</span><span class="n">cancel</span><span class="p">]</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="n">s</span> <span class="o">=</span> <span class="n">rfm</span><span class="o">.</span><span class="n">money</span><span class="o">.</span><span class="n">sort_values</span><span class="p">(</span><span class="n">ascending</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">rfm</span><span class="p">)</span><span class="si">}</span><span class="s2"> registered customers; guests are </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">guest_share</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">% of goods sales"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"share of money from the top 1% / 10% / 20</span><span class="si">% o</span><span class="s2">f customers:"</span><span class="p">,</span> <span class="p">[</span><span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">*</span> <span class="n">p</span><span class="p">))</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="n">s</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="mi">2</span><span class="p">)</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">.01</span><span class="p">,</span> <span class="mf">.1</span><span class="p">,</span> <span class="mf">.2</span><span class="p">)])</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"share of ranked accounts’ net goods sales from the top 1% / 10% / 20%:"</span><span class="p">,</span> <span class="p">[</span><span class="nb">round</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">s</span><span class="p">)</span> <span class="o">*</span> <span class="n">p</span><span class="p">))</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="n">s</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="mi">2</span><span class="p">)</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">.01</span><span class="p">,</span> <span class="mf">.1</span><span class="p">,</span> <span class="mf">.2</span><span class="p">)])</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">rfm</span><span class="o">.</span><span class="n">orders</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">% of customers ordered once and bring </span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">rfm</span><span class="o">.</span><span class="n">money</span><span class="p">[</span><span class="n">rfm</span><span class="o">.</span><span class="n">orders</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">rfm</span><span class="o">.</span><span class="n">money</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">% of the money"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">rfm</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">s</span><span class="o">.</span><span class="n">index</span><span class="p">[:</span><span class="mi">3</span><span class="p">],</span> <span class="p">[</span><span class="s2">"orders"</span><span class="p">,</span> <span class="s2">"money"</span><span class="p">,</span> <span class="s2">"days_since"</span><span class="p">]]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
 </code></pre><pre class='out'>5853 registered customers; guests are 13.1% of goods sales
-share of money from the top 1% / 10% / 20% of customers: [0.31, 0.63, 0.77]
+share of ranked accounts’ net goods sales from the top 1% / 10% / 20%: [0.31, 0.63, 0.77]
 28% of customers ordered once and bring 3.3% of the money
              orders     money  days_since
 customer_id                              
 18102         145.0  578409.0           0
 14646         146.0  523203.0           1
 14156         144.0  297775.0           9</pre></div>
-<p>Segment with plain rules, written down so that Dana can read them: bought in the last 90 days or not, six orders or more or not.</p>
+<p>The solution can rank 5,853 registered customers with a qualifying order. Guests contribute 13.1% of non-cancelled goods sales.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Ranked registered accounts</th>
+<th style="text-align:right">Share of ranked accounts’ net goods sales</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Highest-spending 1%</td>
+<td style="text-align:right">31%</td>
+</tr>
+<tr>
+<td>Highest-spending 10%</td>
+<td style="text-align:right">63%</td>
+</tr>
+<tr>
+<td>Highest-spending 20%</td>
+<td style="text-align:right">77%</td>
+</tr>
+<tr>
+<td>Ordered once, 28% of accounts</td>
+<td style="text-align:right">3.3%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Look at the three account rows under the shares. The order counts put their high spending in context. Large quantities could reflect resale, which Dana can check from account records.</p>
+<h3>Decide who is due a call</h3>
+<p>An account with six orders and <code>days_since</code> of 90 is core under this rule. At 91 days with the same order count, it moves to lapsing regulars. <strong>Churn</strong> means loss of a customer under a specified inactivity rule. This list marks accounts worth contacting and cannot establish permanent loss.</p>
+<p><code>apply(segment, axis=1)</code> sends an account row to the function. Read the tests as at most 90 whole days for recent and at least six orders for regular. The next loop changes one cutoff at a time. Look at how much work the alternative lists would create.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">segment</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">recent</span><span class="o">=</span><span class="mi">90</span><span class="p">,</span> <span class="n">regular</span><span class="o">=</span><span class="mi">6</span><span class="p">):</span>
     <span class="k">if</span> <span class="n">r</span><span class="o">.</span><span class="n">days_since</span> <span class="o">&lt;=</span> <span class="n">recent</span><span class="p">:</span>
         <span class="k">return</span> <span class="s2">"Core (recent, regular)"</span> <span class="k">if</span> <span class="n">r</span><span class="o">.</span><span class="n">orders</span> <span class="o">&gt;=</span> <span class="n">regular</span> <span class="k">else</span> <span class="s2">"Recent, not yet regular"</span>
@@ -152,7 +287,59 @@ recent=60, regular=6: lapsing regulars = 530 customers, 12% of money
 recent=120, regular=6: lapsing regulars = 297 customers, 7% of money
 recent=90, regular=4: lapsing regulars = 773 customers, 12% of money
 recent=90, regular=10: lapsing regulars = 124 customers, 5% of money</pre><figure><img loading='lazy' src='img/B02-best-customers-11-1.png' alt='Chart: A quarter of the customers bring most of the money'></figure></div>
-<p>Are the best customers leaving? Compare the same eleven months in both years, and be careful with who you select.</p>
+<p>The core group contains 1,406 accounts and contributes 73% of net goods sales among ranked registered accounts with a qualifying order. Lapsing regulars contribute 8%, a share based on past spending.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Recent within</th>
+<th style="text-align:right">Minimum orders</th>
+<th style="text-align:right">Lapsing accounts</th>
+<th style="text-align:right">Share of ranked accounts’ net goods sales</th>
+<th>Change from the 90-day, six-order list</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">90 days</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">380</td>
+<td style="text-align:right">8%</td>
+<td>Baseline</td>
+</tr>
+<tr>
+<td style="text-align:right">60 days</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">530</td>
+<td style="text-align:right">12%</td>
+<td>150 added</td>
+</tr>
+<tr>
+<td style="text-align:right">120 days</td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">297</td>
+<td style="text-align:right">7%</td>
+<td>83 removed</td>
+</tr>
+<tr>
+<td style="text-align:right">90 days</td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">773</td>
+<td style="text-align:right">12%</td>
+<td>393 added</td>
+</tr>
+<tr>
+<td style="text-align:right">90 days</td>
+<td style="text-align:right">10</td>
+<td style="text-align:right">124</td>
+<td style="text-align:right">5%</td>
+<td>256 removed</td>
+</tr>
+</tbody>
+</table></div>
+<p>Choose the list size for the calling capacity and the shop's normal gaps between orders. The chart labels “Gone or one-off” based on the cutoffs. Read that label as older and below the qualifying order count.</p>
+<h3>Ask what changed within the matched months</h3>
+<p>Use account IDs to separate activity present in both windows from activity seen in only one. Suppose accounts A and B contribute £70 and £30 in the first window, while A and C contribute £60 and £45 in the second. A accounts for −£10 of change, B's absence for −£30 and C's appearance for +£45. Their sum is +£5. C could have shopped before the first window.</p>
+<p><code>index.isin</code> finds account IDs present in the other year's grouped totals. <code>reindex</code> then puts the same selected accounts into both years, and <code>fillna(0)</code> gives absent accounts zero observed spend for that comparison. Here presence is based on any goods line, including cancelled invoices. The cohort panel later uses non-cancelled orders to define activity.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">win</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">known</span><span class="p">[(</span><span class="n">known</span><span class="o">.</span><span class="n">invoice_date</span> <span class="o">&gt;=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">y</span><span class="si">}</span><span class="s2">-01-01"</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">known</span><span class="o">.</span><span class="n">invoice_date</span> <span class="o">&lt;</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">y</span><span class="si">}</span><span class="s2">-12-01"</span><span class="p">)]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"customer_id"</span><span class="p">)</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="n">r10</span><span class="p">,</span> <span class="n">r11</span> <span class="o">=</span> <span class="n">win</span><span class="p">(</span><span class="mi">2010</span><span class="p">),</span> <span class="n">win</span><span class="p">(</span><span class="mi">2011</span><span class="p">)</span>
 <span class="n">kept</span><span class="p">,</span> <span class="n">lost</span> <span class="o">=</span> <span class="n">r10</span><span class="p">[</span><span class="n">r10</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">r11</span><span class="o">.</span><span class="n">index</span><span class="p">)]</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="n">r10</span><span class="p">[</span><span class="o">~</span><span class="n">r10</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">r11</span><span class="o">.</span><span class="n">index</span><span class="p">)]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
@@ -160,19 +347,75 @@ recent=90, regular=10: lapsing regulars = 124 customers, 5% of money</pre><figur
 <span class="n">guests</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">g</span><span class="o">.</span><span class="n">amount</span><span class="p">[(</span><span class="n">g</span><span class="o">.</span><span class="n">invoice_date</span> <span class="o">&gt;=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">y</span><span class="si">}</span><span class="s2">-01-01"</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">g</span><span class="o">.</span><span class="n">invoice_date</span> <span class="o">&lt;</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">y</span><span class="si">}</span><span class="s2">-12-01"</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">g</span><span class="o">.</span><span class="n">customer_id</span><span class="o">.</span><span class="n">isna</span><span class="p">()]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"registered, Jan-Nov: 2010 </span><span class="si">{</span><span class="n">r10</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M, 2011 </span><span class="si">{</span><span class="n">r11</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M (</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">r11</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">r10</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%)"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"guests, Jan-Nov: 2010 </span><span class="si">{</span><span class="n">guests</span><span class="p">(</span><span class="mi">2010</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M, 2011 </span><span class="si">{</span><span class="n">guests</span><span class="p">(</span><span class="mi">2011</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M (</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">guests</span><span class="p">(</span><span class="mi">2011</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">guests</span><span class="p">(</span><span class="mi">2010</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="si">:</span><span class="s2">.0f</span><span class="si">}</span><span class="s2">%)"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"customers who bought in both years spent </span><span class="si">{</span><span class="n">kept</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2010 and </span><span class="si">{</span><span class="n">kept11</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2011 (</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">kept11</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">kept</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%)"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"those who did not come back spent </span><span class="si">{</span><span class="n">lost</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2010; those new in 2011 spent </span><span class="si">{</span><span class="n">new</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"accounts present in both windows: net goods sales of </span><span class="si">{</span><span class="n">kept</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2010 and </span><span class="si">{</span><span class="n">kept11</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2011 (</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="n">kept11</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">kept</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%)"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"accounts present only in 2010: </span><span class="si">{</span><span class="n">lost</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in net goods sales. Present only in 2011: </span><span class="si">{</span><span class="n">new</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M"</span><span class="p">)</span>
 <span class="n">top10</span> <span class="o">=</span> <span class="n">r10</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">r10</span><span class="p">)</span> <span class="o">//</span> <span class="mi">10</span><span class="p">)</span><span class="o">.</span><span class="n">index</span>
 <span class="n">top11</span> <span class="o">=</span> <span class="n">r11</span><span class="o">.</span><span class="n">nlargest</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">r11</span><span class="p">)</span> <span class="o">//</span> <span class="mi">10</span><span class="p">)</span><span class="o">.</span><span class="n">index</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"top tenth of 2010: spent </span><span class="si">{</span><span class="n">r10</span><span class="p">[</span><span class="n">top10</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M, then </span><span class="si">{</span><span class="n">r11</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">top10</span><span class="p">)</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2011"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"top tenth of 2011: spent </span><span class="si">{</span><span class="n">r11</span><span class="p">[</span><span class="n">top11</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M, but </span><span class="si">{</span><span class="n">r10</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">top11</span><span class="p">)</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M in 2010"</span><span class="p">)</span>
 </code></pre><pre class='out'>registered, Jan-Nov: 2010 7.43 M, 2011 7.38 M (-0.7%)
 guests, Jan-Nov: 2010 0.94 M, 2011 1.19 M (27%)
-customers who bought in both years spent 6.39 M in 2010 and 6.01 M in 2011 (-5.9%)
-those who did not come back spent 1.05 M in 2010; those new in 2011 spent 1.37 M
+accounts present in both windows: net goods sales of 6.39 M in 2010 and 6.01 M in 2011 (-5.9%)
+accounts present only in 2010: 1.05 M in net goods sales. Present only in 2011: 1.37 M
 top tenth of 2010: spent 4.36 M, then 3.68 M in 2011
 top tenth of 2011: spent 4.40 M, but 3.55 M in 2010</pre></div>
-<p>Retention by first-order quarter, for the dashboard. Only cohorts with eight months of follow-up are shown, and the Q4 cohort is a Christmas cohort.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>January–November</th>
+<th style="text-align:right">2010</th>
+<th style="text-align:right">2011</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Registered accounts</td>
+<td style="text-align:right">£7.43m</td>
+<td style="text-align:right">£7.38m</td>
+</tr>
+<tr>
+<td>Guest lines</td>
+<td style="text-align:right">£0.94m</td>
+<td style="text-align:right">£1.19m</td>
+</tr>
+<tr>
+<td>Accounts present in both windows</td>
+<td style="text-align:right">£6.39m</td>
+<td style="text-align:right">£6.01m</td>
+</tr>
+<tr>
+<td>Accounts present in one window only</td>
+<td style="text-align:right">£1.05m</td>
+<td style="text-align:right">£1.37m</td>
+</tr>
+</tbody>
+</table></div>
+<p>Registered net goods sales slipped 0.7% as guest net goods sales grew 27%. Net goods sales from accounts present in both windows fell 5.9%. An account seen in only one window might have ordered before or after it. Activity with missing IDs gives you no way to track a move between guest and registered purchases.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Accounts selected by</th>
+<th style="text-align:right">2010 sales</th>
+<th style="text-align:right">2011 sales</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Top tenth in 2010</td>
+<td style="text-align:right">£4.36m</td>
+<td style="text-align:right">£3.68m</td>
+</tr>
+<tr>
+<td>Top tenth in 2011</td>
+<td style="text-align:right">£3.55m</td>
+<td style="text-align:right">£4.40m</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Regression to the mean</strong> is the tendency for extreme observations selected partly for noise to be less extreme on repeat measurement. The group selected in 2010 spent about 16% less in 2011. The group selected in 2011 had spent about 19% less in 2010. Real changes in large orders may also contribute. The table cannot tell you which individual accounts left.</p>
+<h3>Track returns by time since first observed order</h3>
+<p>A <strong>cohort</strong> groups accounts by a common starting period, here the quarter of first observed order. <strong>Retention</strong> here is the share of that cohort who order in a particular later month. If a cohort has four customers and two order in month one, its month-one retention is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002F;</mo><mn>4</mn><mo>&#x0003D;</mo><mn>50</mn><mi>&#x00025;</mi></mrow></math></span>. An account can contribute in month three after skipping months one and two.</p>
+<p><code>drop_duplicates</code> keeps one customer-month pair. Subtract the first observed month from each active month to get age <code>k</code>. <code>unstack()</code> puts those ages in columns. Divide each row by its month-zero cohort size and follow the same age across cohorts.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">first</span> <span class="o">=</span> <span class="n">known</span><span class="p">[</span><span class="o">~</span><span class="n">known</span><span class="o">.</span><span class="n">cancel</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"customer_id"</span><span class="p">)</span><span class="o">.</span><span class="n">month</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
 <span class="n">act</span> <span class="o">=</span> <span class="n">known</span><span class="p">[</span><span class="o">~</span><span class="n">known</span><span class="o">.</span><span class="n">cancel</span><span class="p">][[</span><span class="s2">"customer_id"</span><span class="p">,</span> <span class="s2">"month"</span><span class="p">]]</span><span class="o">.</span><span class="n">drop_duplicates</span><span class="p">()</span>
 <span class="n">act</span><span class="p">[</span><span class="s2">"k"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">act</span><span class="o">.</span><span class="n">month</span> <span class="o">-</span> <span class="n">act</span><span class="o">.</span><span class="n">customer_id</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">first</span><span class="p">))</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="o">.</span><span class="n">n</span><span class="p">)</span>
@@ -192,7 +435,17 @@ cohort
 2011Q1  17  20  19  22  15  18  17  19
 cohort sizes: [1184, 816, 587, 777, 376]
 average monthly return rate, months 1-8: 18.0 %</pre></div>
-<p>A sketch of the monthly dashboard.</p>
+<p>The first value, 21% for 2010 Q1 at month one, is the rounded share who ordered one month after their own first observed order. Across the displayed cells the unweighted average is 18.0%. The quarter sizes differ, so that average gives each cell equal weight, regardless of its customer count.</p>
+<p>The displayed cohorts have complete calendar follow-up through month eight for this file. The start of observation still hides earlier histories, and the Q4 cohort starts during the Christmas period. Compare these rates as descriptions of return timing under those conditions.</p>
+<p><strong>Quick check.</strong> If an account misses month two, is it lost?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The month-two cell only records whether the account ordered that month. It can return later, and the file may end before its next purchase.</p>
+</div></details>
+<h3>Show the evidence and export the call list</h3>
+<p>Use the dashboard sketch to answer four questions. Look for when sales changed, how many registered accounts ordered, when cohorts came back and how much spending the largest accounts represent.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>plt.subplots(2, 2)</code> gives a grid of axes. Hollow December markers flag the same partial period on both the net sales and registered-customer panels. The retention image uses an age-by-cohort grid. In the concentration panel, <code>cumsum()</code> adds each next account's money in rank order.</p>
+</div></details>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">act_c</span> <span class="o">=</span> <span class="n">known</span><span class="p">[</span><span class="o">~</span><span class="n">known</span><span class="o">.</span><span class="n">cancel</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">([</span><span class="s2">"month"</span><span class="p">])</span><span class="o">.</span><span class="n">customer_id</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">axs</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">10.5</span><span class="p">,</span> <span class="mf">6.2</span><span class="p">))</span>
 <span class="n">ax</span> <span class="o">=</span> <span class="n">axs</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span>
@@ -205,7 +458,8 @@ average monthly return rate, months 1-8: 18.0 %</pre></div>
 <span class="k">for</span> <span class="n">yr</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">2010</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">),</span> <span class="p">(</span><span class="mi">2011</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">)]:</span>
     <span class="n">sy</span> <span class="o">=</span> <span class="n">act_c</span><span class="p">[</span><span class="n">act_c</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">year</span> <span class="o">==</span> <span class="n">yr</span><span class="p">]</span>
     <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">sy</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">month</span><span class="p">,</span> <span class="n">sy</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">col</span><span class="p">,</span> <span class="n">marker</span><span class="o">=</span><span class="s2">"o"</span><span class="p">,</span> <span class="n">ms</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">yr</span><span class="p">))</span>
-<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"2. Customers who ordered"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Month"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"Registered customers"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="mi">12</span><span class="p">,</span> <span class="n">act_c</span><span class="p">[</span><span class="s2">"2011-12"</span><span class="p">],</span> <span class="s2">"o"</span><span class="p">,</span> <span class="n">mfc</span><span class="o">=</span><span class="s2">"white"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"2. Customers who ordered"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Month (Dec 2011: 9 days)"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"Registered customers"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">ax</span> <span class="o">=</span> <span class="n">axs</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span>
 <span class="n">im</span> <span class="o">=</span> <span class="n">ax</span><span class="o">.</span><span class="n">imshow</span><span class="p">(</span><span class="mi">100</span> <span class="o">*</span> <span class="n">ret</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="n">cmap</span><span class="o">=</span><span class="s2">"Blues"</span><span class="p">,</span> <span class="n">vmin</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">vmax</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span> <span class="n">aspect</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_yticks</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">ret</span><span class="p">)),</span> <span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">i</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">ret</span><span class="o">.</span><span class="n">index</span><span class="p">]);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_xticks</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">8</span><span class="p">),</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">9</span><span class="p">));</span> <span class="n">ax</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="kc">False</span><span class="p">)</span>
@@ -220,7 +474,8 @@ average monthly return rate, months 1-8: 18.0 %</pre></div>
 <span class="n">fig</span><span class="o">.</span><span class="n">suptitle</span><span class="p">(</span><span class="s2">"Dashboard sketch: sales are level, the base is concentrated"</span><span class="p">,</span> <span class="n">fontweight</span><span class="o">=</span><span class="s2">"bold"</span><span class="p">,</span> <span class="n">x</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">ha</span><span class="o">=</span><span class="s2">"left"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre><figure><img loading='lazy' src='img/B02-best-customers-17-0.png' alt='Chart: 1. Net sales by month; 2. Customers who ordered; 3. Who comes back (% of cohort); 4. Few customers, most of the money; Dashboard sketch: sales are level, the base is concentrated'></figure></div>
-<p>Last, the call list: lapsing regulars, biggest first, and how many.</p>
+<p>Both December 2011 points cover only the transactions recorded through 12:50 on the ninth.</p>
+<p>For the list, filter the account table to lapsing regulars and sort by net money, largest first. The reason field converts the order count and days since last order to text Dana can read. Keep the customer ID when you save the CSV so she can locate each account.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">lapsing</span> <span class="o">=</span> <span class="n">rfm</span><span class="p">[</span><span class="n">rfm</span><span class="o">.</span><span class="n">segment</span> <span class="o">==</span> <span class="s2">"Lapsing regulars"</span><span class="p">]</span><span class="o">.</span><span class="n">sort_values</span><span class="p">(</span><span class="s2">"money"</span><span class="p">,</span> <span class="n">ascending</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
 <span class="n">lapsing</span> <span class="o">=</span> <span class="n">lapsing</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">reason</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="s2">"ordered "</span> <span class="o">+</span> <span class="n">x</span><span class="o">.</span><span class="n">orders</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">str</span><span class="p">)</span> <span class="o">+</span> <span class="s2">" times, last "</span> <span class="o">+</span> <span class="n">x</span><span class="o">.</span><span class="n">days_since</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">str</span><span class="p">)</span> <span class="o">+</span> <span class="s2">" days ago"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lapsing</span><span class="p">),</span> <span class="s2">"customers;"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">lapsing</span><span class="o">.</span><span class="n">money</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M of past sales;"</span><span class="p">,</span> <span class="s2">"top 20 hold"</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">lapsing</span><span class="o">.</span><span class="n">money</span><span class="o">.</span><span class="n">head</span><span class="p">(</span><span class="mi">20</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mf">1e6</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> M"</span><span class="p">)</span>
@@ -232,21 +487,38 @@ customer_id
 13093        53283.0   ordered 55 times, last 275 days ago
 17850        50408.0  ordered 155 times, last 372 days ago
 13802        25492.0   ordered 19 times, last 138 days ago</pre></div>
+<p>Start with the top 20, which account for £0.41 million of the lapsing group's £1.37 million in past sales. That money shows the size of the relationships. It gives no estimate of revenue gained by making the calls.</p>
 <details><summary>Memo to the client</summary><div class='fold'>
-<p><strong>What to do.</strong> Do not send Christmas gifts to everybody. Phone the 20 largest lapsing regulars this week, then work down the list of 380. Then look again after Christmas, with the full month of December in the file.</p>
-<p><strong>Did sales fall? No.</strong> Your report compares things that are not comparable. Calendar 2011 is lower than 2010 by 1.3% only because the file stops on 9 December. December was weaker than November in 2010: it was 54% of November. Comparing the same eleven months, January to November, sales are 2.3% higher in 2011. Comparing the first nine days of December, they are 18.2% higher. If December 2011 follows the two Decembers we have seen, it will end near 0.90 to 0.96 million pounds, against 0.76 million last year. That range rests on two past years only.</p>
-<p><strong>Who are the best customers?</strong> About 5,800 customers have an account. They account for 87% of goods sales (the rest are guests, whom we cannot follow). The top 10% of customers bring 63% of the money, and the top 1% bring 31%. Customers who ordered 6 times or more and bought in the last 90 days are 1,406 people and 73% of the money. Several of the biggest buy in large quantities, so they probably resell your products. Please confirm.</p>
-<p><strong>The part to worry about.</strong> 380 customers with 6 or more orders have not ordered in 90 days. They spent 1.37 million pounds with you in total, 8% of the money. Some are on a Christmas break, some are lost. Phoning them is cheap. The 20 largest hold 0.41 million of that.</p>
-<p><strong>What is not known.</strong> We cannot test the website, the prices or a competitor: those are not in the file. We do not know the gap between orders that is normal for each customer, so &quot;lapsing&quot; is a rule of thumb (90 days, 6 orders), and other thresholds change the list from 124 to 773 customers. We cannot say whether new customers fell, because the file starts in December 2009 and almost everybody looks new at the start. Among registered customers, January to November is flat (down 0.7%): those who bought in both years spent 5.9% less in 2011, the ones who did not return had spent 1.05 million, and new ones brought 1.37 million. The growth comes from guest orders. The top tenth of 2010 spent 16% less in 2011, but the top tenth of 2011 had spent 19% less in 2010: big accounts go up and down, and picking them after a good year makes them look like they are leaving. It is not an exodus.</p>
+<p><strong>What to do.</strong> Call the 20 biggest regular customers who have gone quiet. Use the rest of the list as time allows. Refresh the report when you have a complete December.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Matched comparison</th>
+<th style="text-align:right">Change in goods sales after returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>January–November vs the same months last year</td>
+<td style="text-align:right">+2.3%</td>
+</tr>
+<tr>
+<td>Early December through the same cutoff last year</td>
+<td style="text-align:right">+18.2%</td>
+</tr>
+</tbody>
+</table></div>
+<p>December in this file stops on the ninth. January through November grew overall because guest net goods sales grew. Over those months, spending on registered accounts fell 0.7%. We need more evidence to say why.</p>
+<p>Start with people who ordered at least six times but last ordered more than 90 days ago. The list has 380 accounts. Ask the largest buyers about their usual order schedule and whether they buy for resale. A different gap or order minimum changes the list.</p>
+<p>The invoices do not tell us whether customers tried a competitor, had trouble on the website or reacted to prices. We can see when an account first appears in the file. Some of those accounts may have shopped with you before.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These are assumptions to adapt, not market figures. A fixed price of about USD 700 to 1,100 (an assumption: hours x your rate) for 14 to 18 hours covers the cleaning, the fair comparisons, the segments, the sketch and the page. The call list is the part she will use, so put your time there, not in the chart. A monthly refresh could be a second, small fixed fee, or a script she runs herself.</p>
-<p>Say no to:</p>
+<p>Allow 14 to 18 hours and use USD 700 to 1,100 as an assumed fixed quote for cleaning, comparisons, the list, the dashboard sketch and the note. Agree on a separate price for a monthly refresh or include a script Dana can run.</p>
 <ul>
-<li><strong>Explaining the cause of a fall that is not there.</strong> Do not invent a reason because she asked for one.</li>
-<li><strong>&quot;Use AI.&quot;</strong> A rule she can read and phone from is worth more now than a churn model on 5,800 customers.</li>
-<li><strong>A live dashboard tool.</strong> The sketch is the deliverable. A tool is a second project with a maintenance fee.</li>
-<li><strong>Claims about the website, prices or the competitor.</strong> The file has nothing on them.</li>
+<li>Present the matched sales comparisons and discuss possible causes only with relevant evidence.</li>
+<li>Use the readable calling rule for this engagement. A predictive churn model needs an agreed outcome and a later period for evaluation.</li>
+<li>Scope a live dashboard and its maintenance separately from the sketch.</li>
+<li>Ask for visits, price history or competitor evidence before taking on those questions.</li>
 </ul>
 <div class='ends'><a href='B01-disagreeing-spreadsheets.html'>Previous: The spreadsheets that disagree</a><a href='B03-who-gets-the-email.html'>Next: Who gets the e-mail?</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>

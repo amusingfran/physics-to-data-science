@@ -5,11 +5,18 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--quant)'><p class='facts'>Week 21, about 22 hours</p><h1>Returns are not normal</h1><p>Test whether daily returns are normal with a null distribution that respects fitted parameters and serial dependence, then model the volatility clustering that breaks the test.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/19-returns.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/19-returns.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='19-returns'> Done</label></div></div><div class='wrap' style='--p:var(--quant)'><main><h2 id='the-problem'>The problem</h2>
-<p>You join a risk team. Every limit and capital number in the firm assumes that daily market returns are normal with constant volatility. Your manager asks whether that is good enough and, if not, what replaces it. The answer decides the distribution and volatility model for the value-at-risk work of the next chapter.</p>
-<p>One count shows the stakes. At the market's average volatility, a normal model expects about one day in 63 years beyond four standard deviations. The data contain 92. You have to show how the model fails, with a test whose null distribution is right for fitted parameters, and say what serial dependence does to that test.</p>
+<p>Your risk team sets trading limits using a normal distribution with constant daily volatility. Volatility measures the spread of returns. Before you use that model to estimate value at risk (VaR), a loss cutoff for a chosen horizon and confidence level, check whether it puts enough probability on large moves. In this sample the normal model expects about one trading day in 63 years beyond four standard deviations, in either direction. The market records 92 such days.</p>
+<p>By the end you can:</p>
+<ul>
+<li>Compound returns over time and combine asset returns for a portfolio.</li>
+<li>Compare normal and Student t tails with counts, plots and tests that repeat the fit.</li>
+<li>Detect volatility clustering by comparing returns with their squares and with shuffled days.</li>
+<li>Fit a daily variance model using past shocks and check what remains in the standardised returns.</li>
+</ul>
+<p>Recall <a href="05-goodness-of-fit-2.html">tests with fitted parameters</a>, <a href="12-forecasting-load.html">autocorrelation</a>, and <a href="14-sensors-hydraulic.html">innovations</a>, the new shocks left after accounting for a model's prediction.</p>
 <h2 id='the-data'>The data</h2>
-<p>A row is one US trading day, from the Fama-French daily factor file (Ken French's data library). <code>mkt_rf</code> is the value-weighted return of all US stocks minus the Treasury bill rate and <code>rf</code> is the daily bill rate; their sum is the simple total return of the market. The second dataset is Bitcoin hourly candles from the Binance archive, 2020 to 2025.</p>
-<p>Dirt: the momentum column has early gaps (unused here), a &quot;daily&quot; return after a weekend covers three calendar days, and before 1952 the exchange traded on Saturdays.</p>
+<p>A row in the Fama–French daily factor file, from Ken French's Data Library, represents one US trading day. The market return is a weighted average. A company’s weight is proportional to its market value, the price per share times the number of shares. A company worth twice as much receives twice the weight. The Treasury bill return, <code>rf</code>, is a proxy for cash growth. The excess return <code>mkt_rf</code> already subtracts it. Add it back once to recover the market's simple total return, the fractional change in invested wealth.</p>
+<p>If the excess return is 0.009 and the bill return is 0.001, a starting balance of 100 becomes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>100</mn><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>0.009</mn><mo>&#x0002B;</mo><mn>0.001</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>101</mn></mrow></math></span>. In the code, adding the two pandas columns performs this operation for every row. Inspect the date endpoints and missing-value counts before looking at the worst days.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span><span class="p">,</span> <span class="n">special</span><span class="p">,</span> <span class="n">optimize</span><span class="p">,</span> <span class="n">signal</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats.diagnostic</span><span class="w"> </span><span class="kn">import</span> <span class="n">acorr_ljungbox</span>
@@ -32,7 +39,9 @@ gap between rows (days): {1.0: 20713, 2.0: 1507, 3.0: 3655, 4.0: 475, 5.0: 7, 7.
 1929-10-29 -0.1153
 1929-10-28 -0.1123
 1929-11-06 -0.0964</pre></div>
-<p>The file has 26,360 rows from 1926-07-01 to 2026-10-30. The worst day is 19 October 1987 at -17.4%, then 16 March 2020 at -12.0%. I keep the modern period from 1963-07-01 (15,940 days), a date chosen before running any test.</p>
+<p>The full file spans 1926-07-01 to 2026-10-30 and contains 26,360 rows. The first two entries in the loss table are 19 October 1987 and 16 March 2020, at −17.41% and −11.99%.</p>
+<p>The unused momentum column has gaps. Successive trading rows can be more than a calendar day apart, as the gap counts show. The exchange also traded on Saturdays before 1952. Later you will compare these trading-day returns with Bitcoin hourly candles from Binance's archive for 2020–2025.</p>
+<p>Keep the modern sample starting on 1963-07-01, a cutoff chosen before testing. The filter keeps matching rows and <code>reset_index(drop=True)</code> relabels them from zero. Then <code>np.log1p</code> computes the natural log of one plus each decimal return. Grouping by calendar year lets you compare spread across years. Multiplying daily standard deviation by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>252</mn></mrow></msqrt></mrow></math></span> expresses it in annual units under the convention of 252 trading days and uncorrelated daily returns.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">d</span> <span class="o">=</span> <span class="n">ff</span><span class="p">[</span><span class="n">ff</span><span class="o">.</span><span class="n">date</span> <span class="o">&gt;=</span> <span class="s2">"1963-07-01"</span><span class="p">]</span><span class="o">.</span><span class="n">reset_index</span><span class="p">(</span><span class="n">drop</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="n">r</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">r</span><span class="o">.</span><span class="n">values</span>
 <span class="n">lr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="n">r</span><span class="p">)</span>
@@ -44,12 +53,72 @@ gap between rows (days): {1.0: 20713, 2.0: 1507, 3.0: 3655, 4.0: 475, 5.0: 7, 7.
 </code></pre><pre class='out'>15940 days from 1963-07-01 to 2026-10-30
 annualised vol, whole sample: 16.2 %
 annualised vol by calendar year: min 1964 5.0 max 2008 40.0</pre></div>
-<p>The whole-sample volatility is 16.2% a year, but calendar years run from 5.0% (1964) to 40.0% (2008), a factor of eight. A constant sigma cannot describe this, and that factor is the main character of the chapter.</p>
-<h2 id='log-and-simple-returns'>Log and simple returns</h2>
-<p>The simple return is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>P</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msub><mi>P</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>, the log return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02113;</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msub><mi>r</mi><mi>t</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Log returns add over time, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mo>&#x02211;</mo><mi>t</mi></msub><msub><mi>&#x02113;</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><msub><mi>P</mi><mi>T</mi></msub><mo>&#x0002F;</mo><msub><mi>P</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Simple returns add across assets in a portfolio.</p>
+<p>Check that the filter leaves 15,940 trading days. The whole-sample daily log-return spread annualises to 16.2%. The yearly comparison uses simple returns.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Calendar year</th>
+<th style="text-align:right">Annualised volatility from simple returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1964</td>
+<td style="text-align:right">5.0%</td>
+</tr>
+<tr>
+<td>2008</td>
+<td style="text-align:right">40.0%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The eightfold gap gives you a reason to investigate whether periods of large moves alternate with calm stretches. Year-by-year sample spreads can also vary under a constant-volatility model, so return to this question with diagnostics that use time order.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Use this notation key across the four finance chapters that follow.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>What to picture</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>x[:, None]</code></td>
+<td>A vector of daily values becomes a column. Multiplying a table by it scales every entry in a row by the same daily value. This shape matching is called broadcasting.</td>
+</tr>
+<tr>
+<td><code>a.mean(axis=0)</code></td>
+<td>Reduce the row dimension, leaving one mean per column. Use <code>axis=1</code> for one mean per row.</td>
+</tr>
+<tr>
+<td><code>(x &lt; 0).sum()</code></td>
+<td>Each true entry counts as one, so this counts negative observations.</td>
+</tr>
+<tr>
+<td><code>np.diff([2, 5, 4])</code></td>
+<td>Neighbouring differences are 3 and −1.</td>
+</tr>
+<tr>
+<td>Simple return of −0.01</td>
+<td>A fall of 1%, or 100 basis points. One basis point is 0.01 percentage point.</td>
+</tr>
+<tr>
+<td>Log loss</td>
+<td>Negate the log return. A fall gives a positive loss. Use the exponential to convert a log return back to a wealth ratio.</td>
+</tr>
+</tbody>
+</table></div>
+</div></details>
+<h2 id='compound-wealth-and-measure-daily-tails'>Compound wealth and measure daily tails</h2>
+<h3>Which returns can you add?</h3>
+<p>Start with wealth of 100 and the first three simple returns in exercise 19.2, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.01</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>0.02</mn><mo>&#x0002C;</mo><mn>0.03</mn></mrow></math></span>. Multiply by each growth factor in sequence. The balances are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>101</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>98.98</mn></mrow></math></span>, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>101.9494</mn></mrow></math></span>. The total simple return is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>101.9494</mn><mo>&#x0002F;</mo><mn>100</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0003D;</mo><mn>1.9494</mn><mi>&#x00025;</mi></mrow></math></span>. Adding the three percentages gives 2%.</p>
+<p>For wealth <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>P</mi><mi>t</mi></msub></mrow></math></span> at the end of day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span>, write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>r</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>P</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msub><mi>P</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> and the <strong>log return</strong> <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x02113;</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><msub><mi>r</mi><mi>t</mi></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>. The ratios telescope when multiplied, so taking logs gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mo>&#x02211;</mo><mrow><mi>t</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mrow><mi>T</mi></mrow></msubsup><msub><mi>&#x02113;</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><msub><mi>P</mi><mi>T</mi></msub><mo>&#x0002F;</mo><msub><mi>P</mi><mn>0</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> the number of days. In the example the sum is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1.01</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.98</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1.03</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1.019494</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>.</p>
+<p>Across assets on the same day, add simple returns using the fractions of portfolio wealth invested at the start of that day as weights. For equal weights and returns of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mi>&#x00025;</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn><mi>&#x00025;</mi></mrow></math></span>, the portfolio return is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.5</mn><mo stretchy="false">&#x00028;</mo><mn>1</mn><mi>&#x00025;</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>0.5</mn><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>2</mn><mi>&#x00025;</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>0.5</mn><mi>&#x00025;</mi></mrow></math></span>.</p>
 <aside class='note'><strong>Physics bridge</strong>
-<p>Velocities do not add in relativity, rapidities do. The log return is the rapidity: additive along the time axis. The analogy breaks when money is involved, because nobody pays you in rapidity.</p>
+<p>Log returns add under successive compounding, much as rapidities add under collinear boosts. For a portfolio the operation is different. Money balances add across positions, so convert to simple returns for the weighted sum.</p>
 </aside>
+<p>To compare the two definitions, make a table with one column for each return series and use <code>.agg</code> to compute the named summaries. The transpose <code>.T</code> makes each definition a row. A basis point (bp) is one hundredth of a percentage point. Multiplying a decimal return by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mn>4</mn></msup></mrow></math></span> gives basis points.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">tab</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"simple"</span><span class="p">:</span> <span class="n">r</span><span class="p">,</span> <span class="s2">"log"</span><span class="p">:</span> <span class="n">lr</span><span class="p">})</span><span class="o">.</span><span class="n">agg</span><span class="p">([</span><span class="s2">"mean"</span><span class="p">,</span> <span class="s2">"std"</span><span class="p">,</span> <span class="s2">"skew"</span><span class="p">,</span> <span class="s2">"kurt"</span><span class="p">,</span> <span class="s2">"min"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">])</span><span class="o">.</span><span class="n">T</span>
 <span class="n">tab</span><span class="p">[</span><span class="s2">"mean"</span><span class="p">]</span> <span class="o">*=</span> <span class="mf">1e4</span><span class="p">;</span> <span class="n">tab</span><span class="p">[</span><span class="s2">"std"</span><span class="p">]</span> <span class="o">*=</span> <span class="mf">1e4</span><span class="p">;</span> <span class="n">tab</span><span class="p">[</span><span class="s2">"min"</span><span class="p">]</span> <span class="o">*=</span> <span class="mi">100</span><span class="p">;</span> <span class="n">tab</span><span class="p">[</span><span class="s2">"max"</span><span class="p">]</span> <span class="o">*=</span> <span class="mi">100</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">tab</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">rename</span><span class="p">(</span><span class="n">columns</span><span class="o">=</span><span class="p">{</span><span class="s2">"mean"</span><span class="p">:</span> <span class="s2">"mean (bp)"</span><span class="p">,</span> <span class="s2">"std"</span><span class="p">:</span> <span class="s2">"std (bp)"</span><span class="p">,</span> <span class="s2">"kurt"</span><span class="p">:</span> <span class="s2">"excess kurt"</span><span class="p">,</span> <span class="s2">"min"</span><span class="p">:</span> <span class="s2">"min (%)"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">:</span> <span class="s2">"max (%)"</span><span class="p">}))</span>
@@ -67,10 +136,48 @@ log          4.08    102.36 -0.77        18.06   -19.13    10.76
 annual return: arithmetic mean of simple x252 = 11.60%, log mean x252 = 10.28%, compound growth = 10.83%
 sigma^2/2 x252 = 1.32%
 sum of log returns equals log of the compounded product: True</pre></div>
-<p>The choice changes the shape statistics: skewness goes from -0.49 to -0.77 and excess kurtosis from 15.6 to 18.1, because the logarithm stretches large losses (1987 is -17.4% simple, -19.1% log). Say which return you use when you quote a kurtosis. I use log returns from here on.</p>
-<p>The mean is the other trap. The daily mean times 252 is 11.60% for simple and 10.28% for log returns. The difference, 1.32%, is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>&#x003C3;</mi><mn>2</mn></msup><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span> per year, and the compound growth rate of 10.83% is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>e</mi><mrow><mn>10.28</mn><mi>&#x00025;</mi></mrow></msup><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>.</p>
-<h2 id='how-normal-are-daily-returns'>How normal are daily returns?</h2>
-<p>Look first. A QQ plot sorts the standardised returns and plots them against normal quantiles; a good model follows the diagonal. The usual second try is the Student t, whose tails fall as a power law with exponent <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span>. The helper fits its location, scale and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> by maximum likelihood, many samples at once so that the bootstrap below is fast. On one sample it agrees with <code>scipy.stats.t.fit</code> (2.97 against 2.95).</p>
+<p>Skewness measures signed asymmetry through the standardised third central moment. Excess kurtosis uses the fourth central moment divided by the squared variance, then subtracts three, its normal benchmark. The fourth power gives extreme days large influence. See <a href="05-goodness-of-fit-2.html">distribution diagnostics</a> for the interpretation.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Quantity</th>
+<th style="text-align:right">Simple</th>
+<th style="text-align:right">Log</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Skewness</td>
+<td style="text-align:right">−0.49</td>
+<td style="text-align:right">−0.77</td>
+</tr>
+<tr>
+<td>Excess kurtosis</td>
+<td style="text-align:right">15.57</td>
+<td style="text-align:right">18.06</td>
+</tr>
+<tr>
+<td>Return on 19 October 1987</td>
+<td style="text-align:right">−17.41%</td>
+<td style="text-align:right">−19.13%</td>
+</tr>
+<tr>
+<td>Daily mean multiplied by 252</td>
+<td style="text-align:right">11.60%</td>
+<td style="text-align:right">10.28%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The logarithm stretches large losses on this scale. Use log returns for the rest of the stock-market analysis so the definition stays consistent when you aggregate.</p>
+<p>The compound annual growth rate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>exp</mi><mo stretchy="false">&#x00028;</mo><mn>252</mn><mover><mrow><mi>&#x02113;</mi></mrow><mo accent="true">&#x02015;</mo></mover><mo stretchy="false">&#x00029;</mo><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>, or 10.83%, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover><mrow><mi>&#x02113;</mi></mrow><mo accent="true">&#x02015;</mo></mover></mrow></math></span> is the mean daily log return. The output also prints 1.32% for half the annualised log-return variance. This approximates the difference between the two annualised means here. The approximation comes from expanding <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi><mo>&#x0003D;</mo><mi>exp</mi><mo stretchy="false">&#x00028;</mo><mi>&#x02113;</mi><mo stretchy="false">&#x00029;</mo><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> to second order and neglecting the small squared daily log mean.</p>
+<p>Can you turn the total log return into a final balance without reconstructing each day?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. Exponentiate the sum and multiply by the starting balance. The equality check in the output compares the log sum with the log of the product of daily growth factors.</p>
+</div></details>
+<h3>How often should large moves happen?</h3>
+<p>Ask how many days should land far from the mean. With standardised values <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>5</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>6</mn></mrow></math></span>, two cross the strict threshold <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x0007C;</mo><mi>z</mi><mo stretchy="false">&#x0007C;</mo><mo>&#x0003E;</mo><mn>4</mn></mrow></math></span>. The value <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn></mrow></math></span> sits on its boundary. For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> days and a model probability <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mi>k</mi></msub></mrow></math></span> of crossing <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> standard deviations in either direction, the expected count is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><msub><mi>p</mi><mi>k</mi></msub></mrow></math></span>. Under the normal law, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>p</mi><mi>k</mi></msub><mo>&#x0003D;</mo><mn>2</mn><mi>P</mi><mo stretchy="false">&#x00028;</mo><mi>Z</mi><mo>&#x0003E;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> for a standard normal variable <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Z</mi></mrow></math></span>.</p>
+<p>Try a Student t as a second model. Its tails decay more slowly than the normal's, and its degrees of freedom <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> control how quickly they decay. Smaller <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> gives more probability to very large moves. Its location sets the centre and its scale sets the width. For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003E;</mo><mn>2</mn></mrow></math></span>, its standard deviation is scale times <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mi>&#x003BD;</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>&#x003BD;</mi><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo></mrow></msqrt></mrow></math></span>.</p>
+<p>Estimate the three parameters by maximum likelihood, which chooses the parameters under which the observed values have the highest joint density in the independent-sample model. The batch helper also prepares the Anderson–Darling score for the next section. Read its return values first. For one input series, each fitted parameter comes back as a one-element array.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">fit_t</span><span class="p">(</span><span class="n">X</span><span class="p">,</span> <span class="n">nus</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">geomspace</span><span class="p">(</span><span class="mf">2.2</span><span class="p">,</span> <span class="mi">80</span><span class="p">,</span> <span class="mi">24</span><span class="p">),</span> <span class="n">iters</span><span class="o">=</span><span class="mi">40</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Maximum likelihood for a location-scale Student t, one fit per row of X, all rows at once.</span>
 <span class="sd">    EM for location and scale on a grid of degrees of freedom, then a parabola in log(nu) and a final EM."""</span>
@@ -108,7 +215,11 @@ sum of log returns equals log of the compounded product: True</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"scipy.stats.t.fit for comparison:"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">t</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">lr</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="mi">2</span><span class="p">))</span>
 </code></pre><pre class='out'>Student t fit: nu = 2.97, scale = 62.4 bp, location = 7.1 bp
 scipy.stats.t.fit for comparison: 2.95</pre></div>
-<p>The fit gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>2.97</mn></mrow></math></span>, a scale of 62 basis points and a location of 7 basis points a day.</p>
+<p>Compare the helper's <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>2.97</mn></mrow></math></span> with SciPy's <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2.95</mn></mrow></math></span>. The fitted location is 7.1 bp and the scale is 62.4 bp per day.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>fit_t</code> treats rows as separate samples and columns as observations. For each trial <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> it alternates weight updates with weighted location and scale updates, an expectation-maximisation iteration. It searches a grid spaced uniformly in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>ln</mi><mi>&#x003BD;</mi></mrow></math></span>, then uses a parabola through neighbouring scores to refine the grid maximum. <code>[:, None]</code> adds a one-column dimension so one parameter per sample broadcasts across that sample's observations.</p>
+</div></details>
+<p>Before counting crossings, see where the models disagree with the data. A quantile is the value at a specified cumulative probability. A <a href="05-goodness-of-fit-2.html">quantile–quantile plot</a> matches sorted observations to model quantiles at the same ranks. Here <code>ppf</code> turns rank fractions into model quantiles. Both axes use the observed log returns' mean and standard deviation to set the units.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">z</span> <span class="o">=</span> <span class="p">(</span><span class="n">lr</span> <span class="o">-</span> <span class="n">lr</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span> <span class="o">/</span> <span class="n">lr</span><span class="o">.</span><span class="n">std</span><span class="p">()</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mi">4</span><span class="p">),</span> <span class="n">sharey</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="n">q</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">n</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span>
@@ -123,7 +234,8 @@ scipy.stats.t.fit for comparison: 2.95</pre></div>
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">xlabel</span><span class="o">=</span><span class="sa">f</span><span class="s2">"Student t quantile, nu = </span><span class="si">{</span><span class="n">nu_t</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> (standard deviations)"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Student t: closer, still not exact"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/19-returns-9-0.png' alt='Chart produced by the code above'></figure></div>
-<p>The normal (left) fails in both tails; the largest loss sits near -19 standard deviations. The t (right) follows the data over most of the range. The table counts days beyond <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> standard deviations.</p>
+<p>Follow the diagonal outwards. The normal panel bends away in both tails and the largest loss lies near −19 standard deviations. The t panel tracks much more of the range.</p>
+<p>Now count threshold crossings. The comparison <code>np.abs(z) &gt; k</code> gives a Boolean per day and the sum counts true values. <code>sf</code> gives an upper-tail probability. The t column uses symmetric thresholds around the fitted t location, converting the observed standard-deviation unit into fitted scale units. The observed column centres on the sample mean, so the comparison with the t is approximate.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
 <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">8</span><span class="p">]:</span>
     <span class="n">rows</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">k</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">z</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">k</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="n">n</span> <span class="o">*</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">k</span><span class="p">),</span>
@@ -138,10 +250,62 @@ scipy.stats.t.fit for comparison: 2.95</pre></div>
      6             24              0.00                37.21
      8             13              0.00                16.09
 share of the fourth-moment sum from the largest day: 0.37, from the 10 largest: 0.62</pre></div>
-<p>The normal expects 43 days beyond 3 standard deviations and the data have 228; beyond 4 it expects one and the data have 92; beyond 5, 6 and 8 it expects essentially none and the data have 48, 24 and 13. The fitted t expects 263, 119, 63, 37 and 16: close, slightly generous in the far tail. One day, 19 October 1987, carries 37% of the fourth-moment sum and ten days carry 62%. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x02248;</mo><mn>3</mn></mrow></math></span> the t has no finite fourth moment, so a sample kurtosis of 18 is not an estimate of a fixed number: it counts the crashes that happened to be in the sample. Remember this when you read Jarque-Bera, which is built from skewness and kurtosis.</p>
-<h3>Testing normality with the right null</h3>
-<p>The Anderson-Darling statistic <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> compares the fitted and empirical CDFs with weights that grow in the tails. The null distribution (step 3) depends on what you fitted. For a normal with fitted mean and sd the null is the same for every true mean and sd, so one simulation serves all data. It sits well below the table for a fixed model: the 5% point is 0.75 with fitted parameters (Stephens' table agrees) and 2.47 with parameters fixed in advance. Using the second for a fitted model gives p-values that are too large.</p>
-<p>I test the ordinary decade 2010 to 2019 (2,516 days) so that the result is not only the sample size speaking, and then everything.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Threshold</th>
+<th style="text-align:right">Observed days</th>
+<th style="text-align:right">Normal expected</th>
+<th style="text-align:right">Student t expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">3</td>
+<td style="text-align:right">228</td>
+<td style="text-align:right">43.03</td>
+<td style="text-align:right">263.01</td>
+</tr>
+<tr>
+<td style="text-align:right">4</td>
+<td style="text-align:right">92</td>
+<td style="text-align:right">1.01</td>
+<td style="text-align:right">118.71</td>
+</tr>
+<tr>
+<td style="text-align:right">5</td>
+<td style="text-align:right">48</td>
+<td style="text-align:right">0.01</td>
+<td style="text-align:right">62.95</td>
+</tr>
+<tr>
+<td style="text-align:right">6</td>
+<td style="text-align:right">24</td>
+<td style="text-align:right">0.00</td>
+<td style="text-align:right">37.21</td>
+</tr>
+<tr>
+<td style="text-align:right">8</td>
+<td style="text-align:right">13</td>
+<td style="text-align:right">0.00</td>
+<td style="text-align:right">16.09</td>
+</tr>
+</tbody>
+</table></div>
+<p>The t is much closer and puts more days across each threshold than were observed. The largest day supplies 37% of the fourth-power sum, and the ten largest absolute moves supply 62%. A t with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x02248;</mo><mn>3</mn></mrow></math></span> has no finite fourth moment. Under that model the sample kurtosis is a description of the crashes you happened to observe. This sensitivity also matters for Jarque–Bera, a normality check based on skewness and excess kurtosis.</p>
+<p>Would you use 62.4 bp as the standard deviation when counting fitted t tail days?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use it as the scale in the t distribution. To form the cutoff in t units, multiply the chosen number of observed standard deviations by the observed daily standard deviation and divide by the fitted t scale.</p>
+</div></details>
+<h2 id='test-fitted-distributions-and-add-trading-days'>Test fitted distributions and add trading days</h2>
+<h3>What would a good fit score after refitting?</h3>
+<p>Recall the <a href="05-goodness-of-fit-2.html">Anderson–Darling test</a>. It compares the fitted cumulative distribution function (CDF), the probability of a value at or below a cutoff, with the cumulative fractions in the sample. It gives extra weight to gaps in the tails. First turn each return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span> into <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi><mo>&#x0003D;</mo><mi>F</mi><mo stretchy="false">&#x00028;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, its probability integral transform (PIT). Under a correct fixed continuous law, these probabilities are uniformly distributed.</p>
+<p>For three sorted probabilities <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.2</mn><mo>&#x0002C;</mo><mn>0.5</mn><mo>&#x0002C;</mo><mn>0.8</mn></mrow></math></span>, pair the first with one minus the last, the middle with one minus itself, and the last with one minus the first. The score is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>3</mn><mo>&#x02212;</mo><mo stretchy="false">[</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.04</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>3</mn><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.25</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>5</mn><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.64</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">]</mo><mo>&#x0002F;</mo><mn>3</mn></mrow></math></span>. In general, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span> observations and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>u</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub></mrow></math></span> the <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>i</mi></mrow></math></span>th smallest probability, use</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mo>&#x02212;</mo><mi>m</mi><mo>&#x02212;</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mi>m</mi></mrow></mfrac><munderover><mo>&#x02211;</mo><mrow><mi>i</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mi>m</mi></munderover><mo stretchy="false">&#x00028;</mo><mn>2</mn><mi>i</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mrow><mo stretchy="true" fence="true" form="prefix">[</mo><mi>ln</mi><msub><mi>u</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo>&#x0002B;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><msub><mi>u</mi><mrow><mo stretchy="false">&#x00028;</mo><mi>m</mi><mo>&#x0002B;</mo><mn>1</mn><mo>&#x02212;</mo><mi>i</mi><mo stretchy="false">&#x00029;</mo></mrow></msub><mo stretchy="false">&#x00029;</mo><mo stretchy="true" fence="true" form="postfix">]</mo></mrow><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>In <code>ad_stat</code>, <code>[..., ::-1]</code> reverses the last axis, and <code>clip</code> keeps logarithms away from zero arguments. In <code>normal_ad</code>, <code>keepdims=True</code> preserves one mean and one standard deviation per sample as columns, so subtraction and division broadcast across each row.</p>
+<p>The <strong>null distribution</strong> is the distribution of the score under the model you propose to test. In each independently simulated normal sample, fit the mean and standard deviation, standardise and score. This makes the observed and simulated scores comparable. The normal statistic is <strong>pivotal</strong>, meaning its reference distribution after standardisation does not depend on the unknown true mean or standard deviation. Standard normal draws therefore suffice.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">19</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">normal_ad</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
     <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
@@ -167,8 +331,40 @@ Jarque-Bera on the same days: 2265, chi2(2) p = 0.0e+00
 scipy.stats.goodness_of_fit (refits every time): A2 = 36.1, p = 0.001
 Stephens&#x27; tabulated 5% point for A^2 with fitted mean and sd, large n: 0.752
 5% point if mean and sd had been fixed in advance: 2.47</pre></div>
-<p>Over 2010 to 2019, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mn>36.1</mn></mrow></math></span> against a 95% point of 0.75; none of 4,000 simulated normal samples comes close, so <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003C;</mo><mn>0.0003</mn></mrow></math></span>. Jarque-Bera gives 2,265 on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>2</mn><mn>2</mn></msubsup></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> below machine precision. <code>scipy.stats.goodness_of_fit</code>, which refits in each of its 999 simulations, agrees (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.001</mn></mrow></math></span>, its smallest value).</p>
-<p>For the t the null is not pivotal: it depends on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span>. So do the parametric bootstrap properly. Fit the t, simulate samples of the same size from the fit, refit all three parameters on each, compute <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span>, read the tail.</p>
+<p>For the 2010–2019 sample, the fitted-model 95th percentile is 0.748, close to Stephens' tabulated 0.752. The fixed-parameter reference gives 2.47. Fitting pulls the curve toward each sample, so a fixed-parameter reference tends to give p-values that are too large for fitted models.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Check, 2010–2019</th>
+<th style="text-align:right">Observed result</th>
+<th>Reference or reported tail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sample</td>
+<td style="text-align:right">2,516 days</td>
+<td>15.2% annualised volatility</td>
+</tr>
+<tr>
+<td>Fitted-normal Anderson–Darling</td>
+<td style="text-align:right">36.1</td>
+<td>0 exceedances in 4,000 simulations</td>
+</tr>
+<tr>
+<td>Jarque–Bera</td>
+<td style="text-align:right">2,265</td>
+<td>Nominal <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mn>2</mn><mn>2</mn></msubsup></mrow></math></span> tail underflows to zero</td>
+</tr>
+<tr>
+<td>SciPy refitted Anderson–Darling</td>
+<td style="text-align:right">36.1</td>
+<td>0.001, the floor with 999 simulations</td>
+</tr>
+</tbody>
+</table></div>
+<p>The p-value is an upper-tail probability under the proposed reference model. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>B</mi></mrow></math></span> simulations and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi></mrow></math></span> simulated scores at least as big as the observed score, report <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>b</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>. Thus zero exceedances in 4,000 draws give about 0.00025 at the resolution of the simulation. An independent reference is a starting point here. Later you will check what dependence does to it.</p>
+<p>For a t, the fitted reference depends on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span>. A <strong>parametric bootstrap</strong> simulates from the fitted model and repeats the fit to quantify the score you would see under that procedure. Fit location, scale and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> once on the observed data. Then generate rows of the same length from that fit, refit all three parameters in each row and count scores at least as large as the observed score.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">t_ad_bootstrap</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Parametric bootstrap for 'x is a Student t with fitted location, scale and nu'. Refits every simulated sample."""</span>
     <span class="n">g</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="n">seed</span><span class="p">)</span>
@@ -188,9 +384,45 @@ Stephens&#x27; tabulated 5% point for A^2 with fitted mean and sd, large n: 0.75
 </code></pre><pre class='out'>2010-2019 Student t: nu = 2.87, A2 = 2.39, bootstrap 95% point = 0.68, p = 0.003
 1963-2026 Student t: nu = 2.97, A2 = 7.14, bootstrap 95% point = 0.68, p = 0.005
 1963-2026 normal: A2 = 260 against a null whose largest of 2000 draws is 1.51</pre></div>
-<p>For 2010 to 2019 the fitted t has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>2.87</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mn>2.39</mn></mrow></math></span> against a bootstrap 95% point of 0.68; none of 300 refitted simulations exceeds it (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003C;</mo><mn>0.004</mn></mrow></math></span>). On all the data, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>2.97</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mn>7.14</mn></mrow></math></span> against 0.68 (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003C;</mo><mn>0.006</mn></mrow></math></span>, 200 simulations), where the normal had 260. The t is a vast improvement and is still rejected: one fixed shape cannot describe a mixture of calm and wild years, and these p-values assume independent days, which is false. Both points come back below.</p>
-<h2 id='adding-days-up'>Adding days up</h2>
-<p>If daily returns were independent with finite variance, the central limit theorem would make the excess kurtosis of an <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span>-day sum fall like <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mi>h</mi></mrow></math></span>. Compare the data with the same returns in random order, which keeps the distribution and destroys the dependence.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Sample</th>
+<th style="text-align:right">Fitted <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span></th>
+<th style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span></th>
+<th style="text-align:right">Bootstrap 95th percentile</th>
+<th style="text-align:right">Simulations at least as extreme</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2010–2019</td>
+<td style="text-align:right">2.87</td>
+<td style="text-align:right">2.39</td>
+<td style="text-align:right">0.68</td>
+<td style="text-align:right">0 of 300</td>
+</tr>
+<tr>
+<td>1963–2026</td>
+<td style="text-align:right">2.97</td>
+<td style="text-align:right">7.14</td>
+<td style="text-align:right">0.68</td>
+<td style="text-align:right">0 of 200</td>
+</tr>
+</tbody>
+</table></div>
+<p>The bootstrap p-values are about 0.0033 and 0.0050 at the respective simulation floors. For the full sample the normal score is 260, while the largest of 2,000 simulated scores is 1.51. A constant t gives a much closer fit than the normal. Both fits still show clear departures against their independent-day references.</p>
+<p>If you hold the observed t parameters fixed when scoring each simulated row, which step is missing?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Refitting. The observed score benefited from fitting, so each simulated score needs the same opportunity.</p>
+</div></details>
+<h3>Does adding days erase the heavy tails?</h3>
+<p>Suppose four daily log returns in percent are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>2</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>2</mn></mrow></math></span>. Two nonoverlapping two-day sums in that order are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>4</mn></mrow></math></span>. Rearrange the same days as <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>2</mn></mrow></math></span> and the sums become <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn></mrow></math></span>. Shuffling preserves which daily values occur and changes which ones arrive together.</p>
+<p>For independent, identically distributed (iid) daily returns with positive finite variance and a finite fourth moment, the excess kurtosis of a sum over <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span> days is the daily excess kurtosis divided by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span>. This is a moment identity. The iid central limit theorem uses finite variance to describe the limiting shape of standardised sums. It gives neither this fourth-moment identity nor a horizon at which sums are close to normal. A t with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0003C;</mo><mi>&#x003BD;</mi><mo>&#x02264;</mo><mn>4</mn></mrow></math></span> has finite variance but no finite fourth moment.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>v</mi></mrow></math></span> for daily variance and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>m</mi><mn>4</mn></msub></mrow></math></span> for the daily fourth central moment. The centred sum has variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mi>v</mi></mrow></math></span> and fourth moment <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><msub><mi>m</mi><mn>4</mn></msub><mo>&#x0002B;</mo><mn>3</mn><mi>h</mi><mo stretchy="false">&#x00028;</mo><mi>h</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><msup><mi>v</mi><mn>2</mn></msup></mrow></math></span>. In the expansion, products with a factor appearing only once average to zero by independence and centring. The surviving terms are single fourth powers and pairs of squares. Dividing by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>h</mi><mi>v</mi><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span> and subtracting three gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>m</mi><mn>4</mn></msub><mo>&#x0002F;</mo><msup><mi>v</mi><mn>2</mn></msup><mo>&#x02212;</mo><mn>3</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>h</mi></mrow></math></span>. The printed comparison plugs the empirical daily kurtosis into this rule. Shuffling samples without replacement, so its finite-sample comparison need only be close.</p>
+</div></details>
+<p>In <code>block_sums</code>, integer division <code>//</code> counts complete blocks. Truncate leftovers, reshape to one row per block, then sum across columns. Compare this with repeating the same procedure after <code>rng.permutation</code> shuffles the days.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">excess_kurtosis</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
     <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">);</span> <span class="k">return</span> <span class="p">((</span><span class="n">x</span> <span class="o">-</span> <span class="n">x</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span> <span class="o">**</span> <span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">/</span> <span class="n">x</span><span class="o">.</span><span class="n">var</span><span class="p">()</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">-</span> <span class="mi">3</span>
 
@@ -213,7 +445,56 @@ Stephens&#x27; tabulated 5% point for A^2 with fitted mean and sd, large n: 0.75
      21     759       4.246                0.824              0.860      -1.019       0.000
      63     253       1.265                0.224              0.287      -0.431       0.000
     252      63       0.232                0.042              0.072      -0.527       0.217</pre></div>
-<p>The shuffled days follow theory almost exactly (3.59 against 3.61 at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x0003D;</mo><mn>5</mn></mrow></math></span>, 0.82 against 0.86 at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x0003D;</mo><mn>21</mn></mrow></math></span>). Real returns do not: 5.57 at five days, 4.25 at 21 days (0.82 shuffled) and 1.27 at 63 days (0.22 shuffled). Skewness stays negative at every horizon (-1.02 for 21-day sums). Monthly returns, 759 of them, are clearly non-normal. Jarque-Bera stops rejecting only at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x0003D;</mo><mn>252</mn></mrow></math></span> (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.217</mn></mrow></math></span>), but 63 yearly points give it almost no power, so this is not evidence of normality.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Days per block</th>
+<th style="text-align:right">Blocks</th>
+<th style="text-align:right">Excess kurtosis, ordered</th>
+<th style="text-align:right">Excess kurtosis, shuffled</th>
+<th style="text-align:right">Daily estimate divided by horizon</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">15,940</td>
+<td style="text-align:right">18.057</td>
+<td style="text-align:right">18.057</td>
+<td style="text-align:right">18.057</td>
+</tr>
+<tr>
+<td style="text-align:right">5</td>
+<td style="text-align:right">3,188</td>
+<td style="text-align:right">5.572</td>
+<td style="text-align:right">3.592</td>
+<td style="text-align:right">3.611</td>
+</tr>
+<tr>
+<td style="text-align:right">21</td>
+<td style="text-align:right">759</td>
+<td style="text-align:right">4.246</td>
+<td style="text-align:right">0.824</td>
+<td style="text-align:right">0.860</td>
+</tr>
+<tr>
+<td style="text-align:right">63</td>
+<td style="text-align:right">253</td>
+<td style="text-align:right">1.265</td>
+<td style="text-align:right">0.224</td>
+<td style="text-align:right">0.287</td>
+</tr>
+<tr>
+<td style="text-align:right">252</td>
+<td style="text-align:right">63</td>
+<td style="text-align:right">0.232</td>
+<td style="text-align:right">0.042</td>
+<td style="text-align:right">0.072</td>
+</tr>
+</tbody>
+</table></div>
+<p>The real blocks keep more tail weight around a month. Skewness is negative at every horizon and reaches −1.019 at 21 days. At 252 days Jarque–Bera gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.217</mn></mrow></math></span>. With 63 blocks, the test may have little <strong>power</strong>, the chance of detecting a real departure. This result gives little assurance of normality at a yearly horizon.</p>
+<p>Read the next plot for the gap between ordered and shuffled blocks on the log axes.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">7.2</span><span class="p">,</span> <span class="mf">3.8</span><span class="p">))</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">agg</span><span class="p">[</span><span class="s2">"days h"</span><span class="p">],</span> <span class="n">agg</span><span class="p">[</span><span class="s2">"kurt, real"</span><span class="p">],</span> <span class="s2">"o-"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"real returns"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">agg</span><span class="p">[</span><span class="s2">"days h"</span><span class="p">],</span> <span class="n">agg</span><span class="p">[</span><span class="s2">"kurt, shuffled days"</span><span class="p">],</span> <span class="s2">"s--"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"same days in random order"</span><span class="p">)</span>
@@ -224,9 +505,20 @@ Stephens&#x27; tabulated 5% point for A^2 with fitted mean and sd, large n: 0.75
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/19-returns-19-0.png' alt='Chart produced by the code above'></figure></div>
-<p>The gap between the lines is dependence in the size of moves: the CLT needs independent summands and large moves arrive in bunches.</p>
-<h2 id='memory-in-size-none-in-direction'>Memory in size, none in direction</h2>
-<p>The autocorrelation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C1;</mi><mi>k</mi></msub></mrow></math></span> is the correlation of the series with itself <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> days later. For white noise each <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>&#x003C1;</mi><mo>&#x0005E;</mo></mover><mi>k</mi></msub></mrow></math></span> has standard deviation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mi>n</mi></mrow></msqrt></mrow></math></span>, which gives the grey band (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x000B1;</mi><mn>0.0155</mn></mrow></math></span>). Ljung-Box combines the first <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span> lags, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mi>n</mi><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002B;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><msubsup><mo>&#x02211;</mo><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mrow><mi>h</mi></mrow></msubsup><msubsup><mover accent="true"><mi>&#x003C1;</mi><mo>&#x0005E;</mo></mover><mi>k</mi><mn>2</mn></msubsup><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, and under no autocorrelation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mi>&#x0007E;</mi><msubsup><mi>&#x003C7;</mi><mi>h</mi><mn>2</mn></msubsup></mrow></math></span> (minus the number of fitted ARMA parameters, if any).</p>
+<p>Adding days reduces excess kurtosis in both series. The gap is evidence that time order matters. Check the sizes of adjacent moves directly before deciding how to model it.</p>
+<p>What would repeated shuffling do to a stretch of unusually large daily moves?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>It would spread the large moves through the sample on average. The one-day distribution stays fixed, but adjacent blocks lose the original concentration of large moves.</p>
+</div></details>
+<h2 id='model-the-size-of-tomorrow-s-move'>Model the size of tomorrow's move</h2>
+<h3>Does memory show up in returns or their size?</h3>
+<p>Take four returns in percent, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn></mrow></math></span>. Their mean is zero and the first pair contributes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mo>&#x02212;</mo><mn>4</mn></mrow></math></span> to the sum of lag-one products. Square the same returns to get <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>0</mn><mo>&#x0002C;</mo><mn>0</mn></mrow></math></span>. After subtracting their mean of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn></mrow></math></span>, the first pair contributes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>4</mn><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo stretchy="false">&#x00028;</mo><mn>4</mn><mo>&#x02212;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>4</mn></mrow></math></span>. Large adjacent moves can pull the signed and squared correlations in different directions.</p>
+<p>Recall <a href="12-forecasting-load.html">autocorrelation and Ljung–Box</a>. The lag <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> autocorrelation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover accent="true"><mi>&#x003C1;</mi><mo>&#x0005E;</mo></mover><mi>k</mi></msub></mrow></math></span> divides the sum of centred products <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span> days apart by the sum of centred squares. Ljung–Box combines these correlations through a maximum lag <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span>.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mi>n</mi><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002B;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><munderover><mo>&#x02211;</mo><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mrow><mi>h</mi></mrow></munderover><mfrac><mrow><msubsup><mover accent="true"><mi>&#x003C1;</mi><mo>&#x0005E;</mo></mover><mi>k</mi><mn>2</mn></msubsup></mrow><mrow><mi>n</mi><mo>&#x02212;</mo><mi>k</mi></mrow></mfrac><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> is the series length. A larger score means more evidence of correlation across the chosen lags under the reference model. For independent white noise, each correlation has approximate standard deviation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mi>n</mi></msqrt></mrow></math></span>, giving a pointwise band of about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x000B1;</mi><mn>1.96</mn><mo>&#x0002F;</mo><msqrt><mi>n</mi></msqrt></mrow></math></span>. Ljung–Box uses an approximate <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mi>h</mi><mn>2</mn></msubsup></mrow></math></span> reference under suitable white-noise assumptions. Fitted autoregressive and moving-average terms can reduce the reference degrees of freedom.</p>
+<p>Run the same calculation on log returns, squared log returns and absolute log returns. In <code>acf</code>, <code>np.correlate</code> sums products at each shift. Dividing by the zero-lag value puts the result in correlation units. Check that Statsmodels agrees on the return statistic.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">acf</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">nlags</span><span class="p">):</span>
     <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
     <span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">correlate</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="s2">"full"</span><span class="p">)[</span><span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span> <span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">+</span> <span class="n">nlags</span><span class="p">]</span> <span class="o">/</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
@@ -249,6 +541,38 @@ r^2  rho_1 = 0.206   Ljung-Box(10) Q =   6568.1   p = 0.0e+00
 |r|  rho_1 = 0.262   Ljung-Box(10) Q =  12428.6   p = 0.0e+00
 statsmodels agrees: True
 95% band for white noise: +-0.0155</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Series</th>
+<th style="text-align:right">Lag-one correlation</th>
+<th style="text-align:right">Ljung–Box <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi></mrow></math></span> through lag 10</th>
+<th style="text-align:right">Nominal p-value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Returns</td>
+<td style="text-align:right">0.016</td>
+<td style="text-align:right">30.6</td>
+<td style="text-align:right">0.00067</td>
+</tr>
+<tr>
+<td>Squared returns</td>
+<td style="text-align:right">0.206</td>
+<td style="text-align:right">6,568.1</td>
+<td style="text-align:right">Rounds to zero</td>
+</tr>
+<tr>
+<td>Absolute returns</td>
+<td style="text-align:right">0.262</td>
+<td style="text-align:right">12,428.6</td>
+<td style="text-align:right">Rounds to zero</td>
+</tr>
+</tbody>
+</table></div>
+<p>In a linear regression on yesterday's return alone, squaring the lag-one correlation suggests about 0.03% of variance explained. The stronger correlations in the sizes of moves support a volatility model even with weak linear predictability of the return itself. The nominal return p-value uses a reference that can be badly miscalibrated by dependent squares.</p>
+<p>Use the plot to see how far the correlations persist in trading days. The shaded band is the pointwise white-noise guide.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="mf">3.6</span><span class="p">),</span> <span class="n">sharey</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">series</span><span class="p">,</span> <span class="n">ttl</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="p">[(</span><span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">lr</span><span class="p">,</span> <span class="s2">"Returns: almost no memory"</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">),</span> <span class="p">(</span><span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">lr</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="s2">"Squared returns: long memory"</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">)]:</span>
     <span class="n">rho</span> <span class="o">=</span> <span class="n">acf</span><span class="p">(</span><span class="n">series</span><span class="p">,</span> <span class="mi">40</span><span class="p">)</span>
@@ -258,10 +582,19 @@ statsmodels agrees: True
 <span class="n">ax</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"autocorrelation"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/19-returns-23-0.png' alt='Chart produced by the code above'></figure></div>
-<p>The first-lag autocorrelation of returns is 0.016, at the edge of the band. Ljung-Box over ten lags finds it (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mn>30.6</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>7</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>4</mn></mrow></msup></mrow></math></span>), but 0.016 explains 0.03% of tomorrow's variance. For squared returns the first lag is 0.206 (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mn>6</mn><mrow><mo>&#x0002C;</mo></mrow><mn>568</mn></mrow></math></span>) and for absolute returns 0.262 (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mn>12</mn><mrow><mo>&#x0002C;</mo></mrow><mn>429</mn></mrow></math></span>), decaying over months. Direction is nearly unpredictable, size is highly predictable.</p>
-<p>Distrust even the small p-value for returns: the Ljung-Box null assumes no dependence in the squares. In the simulation at the end, series with no linear memory fail this test 53% of the time.</p>
-<h3>EWMA volatility</h3>
-<p>The cheapest model is the exponentially weighted moving average, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003BB;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi><mo stretchy="false">&#x00029;</mo><msubsup><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup></mrow></math></span>, here with the RiskMetrics <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo>&#x0003D;</mo><mn>0.94</mn></mrow></math></span>. It uses returns up to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> for day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> and has nothing to fit. It is a linear filter, so there is no Python loop.</p>
+<p>The first return correlation is near the band edge of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x000B1;</mi><mn>0.0155</mn></mrow></math></span>, while correlations in squared returns decay over months. This pattern is <strong>volatility clustering</strong>. Stretches with large absolute returns tend to alternate with stretches with small returns.</p>
+<p>Could a series with zero return autocorrelation still have predictable squared returns?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. Independent signs can multiply a slowly changing size. Signs cancel in the return products on average, but squaring keeps the changing size.</p>
+</div></details>
+<h3>How should yesterday's shock change today's variance?</h3>
+<p>A <strong>conditional variance</strong> is the spread you forecast using information available before the return. Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>&#x02113;</mi><mi>t</mi></msub><mo>&#x02212;</mo><mi>&#x003BC;</mi></mrow></math></span> for the day's return minus its mean and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></math></span> for its forecast variance. An exponentially weighted moving average (<strong>EWMA</strong>) uses</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003BB;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi><mo stretchy="false">&#x00029;</mo><msubsup><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>The weight <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math></span> keeps part of the previous forecast and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi></mrow></math></span> weights yesterday's squared shock. Repeated substitution reduces the weight of older shocks geometrically. The example uses the RiskMetrics daily weight <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo>&#x0003D;</mo><mn>0.94</mn></mrow></math></span>.</p>
+<p>Use exercise 19.2's numbers to trace the timing. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi><mo>&#x0003D;</mo><mn>0.9</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub><mo>&#x0003D;</mo><mn>0.0001</mn></mrow></math></span> and the first two shocks <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.01</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>0.02</mn></mrow></math></span>, you get <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>1</mn></msub><mo>&#x0003D;</mo><mn>0.9</mn><mo stretchy="false">&#x00028;</mo><mn>0.0001</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>0.1</mn><mo stretchy="false">&#x00028;</mo><mn>0.01</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0003D;</mo><mn>0.0001</mn></mrow></math></span>. The second forecast is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>2</mn></msub><mo>&#x0003D;</mo><mn>0.9</mn><mo stretchy="false">&#x00028;</mo><mn>0.0001</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>0.1</mn><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>0.02</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0003D;</mo><mn>0.00013</mn></mrow></math></span>.</p>
+<p>In this retrospective calculation the initial variance uses the first 30 returns and centring uses the full-sample mean. The update uses lagged shocks, but a live forecast needs an initial variance and mean from data already available at that forecast date.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">ewma_var</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">lam</span><span class="o">=</span><span class="mf">0.94</span><span class="p">,</span> <span class="n">init</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""h_t = lam h_{t-1} + (1-lam) x_{t-1}^2: variance known at the end of day t-1 for day t."""</span>
     <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">);</span> <span class="n">h0</span> <span class="o">=</span> <span class="n">x</span><span class="p">[:</span><span class="mi">30</span><span class="p">]</span><span class="o">.</span><span class="n">var</span><span class="p">()</span> <span class="k">if</span> <span class="n">init</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">init</span>
@@ -275,9 +608,48 @@ statsmodels agrees: True
 <span class="nb">print</span><span class="p">(</span><span class="s2">"EWMA standardised returns: std"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">zz</span><span class="o">.</span><span class="n">std</span><span class="p">(),</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"excess kurtosis"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">excess_kurtosis</span><span class="p">(</span><span class="n">zz</span><span class="p">),</span> <span class="mi">2</span><span class="p">),</span> <span class="s2">" Ljung-Box(10) of z^2: p ="</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">ljung_box</span><span class="p">(</span><span class="n">zz</span><span class="w"> </span><span class="o">**</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>EWMA sigma, annualised: min 3.3 % max 84.9 %
 EWMA standardised returns: std 1.054 excess kurtosis 3.59  Ljung-Box(10) of z^2: p = 0.00</pre></div>
-<p>The EWMA volatility ranges from 3.3% to 84.9% a year. Dividing by it, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span>, cuts the excess kurtosis from 18.1 to 3.6. The standard deviation of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> is 1.054, so the fixed <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math></span> underestimates variance a little, and the squares of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> still show autocorrelation (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003C;</mo><mn>0.005</mn></mrow></math></span>).</p>
-<h2 id='garch-1-1-fitted-by-hand'>GARCH(1,1) fitted by hand</h2>
-<p>GARCH(1,1) is EWMA with a floor: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003C9;</mi><mo>&#x0002B;</mo><mi>&#x003B1;</mi><msubsup><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup><mo>&#x0002B;</mo><mi>&#x003B2;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt><mspace width="0.167em" /><msub><mi>&#x003B5;</mi><mi>t</mi></msub></mrow></math></span> and unit-variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B5;</mi><mi>t</mi></msub></mrow></math></span>. EWMA is the case <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C9;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B2;</mi><mo>&#x0003D;</mo><mi>&#x003BB;</mi></mrow></math></span>. The negative log-likelihood is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mo>&#x02211;</mo><mi>t</mi></msub><mstyle displaystyle="false" scriptlevel="0"><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle><mo stretchy="false">[</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>2</mn><mi>&#x003C0;</mi><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><msubsup><mi>e</mi><mi>t</mi><mn>2</mn></msubsup><mo>&#x0002F;</mo><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="false">]</mo></mrow></math></span> for normal <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B5;</mi></mrow></math></span>, with a t density as the alternative. The recursion is a linear filter again, so a likelihood evaluation costs about a millisecond. I work in percent so the parameters are of order one, and take standard errors from a numerical Hessian.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>EWMA diagnostic</th>
+<th style="text-align:right">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Annualised volatility range</td>
+<td style="text-align:right">3.3%–84.9%</td>
+</tr>
+<tr>
+<td>Standard deviation after scaling</td>
+<td style="text-align:right">1.054</td>
+</tr>
+<tr>
+<td>Excess kurtosis after scaling</td>
+<td style="text-align:right">3.59</td>
+</tr>
+<tr>
+<td>Ljung–Box on scaled squares, lag 10</td>
+<td style="text-align:right">Nominal <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003C;</mo><mn>0.005</mn></mrow></math></span></td>
+</tr>
+</tbody>
+</table></div>
+<p>The code divides each shock by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span> to express it in units of forecast daily volatility. This brings excess kurtosis down from 18.06. The resulting spread is a little above the target of one and the squares still show dependence.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>np.r_</code> joins the starting value to the squared shocks with the last shock removed. <code>signal.lfilter</code> applies a linear recurrence without a Python loop. Its denominator <code>[1.0, -lam]</code> feeds back <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math></span> times the previous forecast. The initial state makes the first output equal the starting variance.</p>
+</div></details>
+<p>Which output entry first changes if the shock at index 1 doubles?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Index 2. The forecast at index 1 uses shocks through index 0.</p>
+</div></details>
+<h3>Can you learn how fast volatility returns to its usual level?</h3>
+<p>GARCH(1,1), a generalised autoregressive conditional heteroskedasticity model, lets the conditional variance change and estimates the update weights. The two ones indicate one lag of the squared shock and one lag of variance.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003C9;</mi><mo>&#x0002B;</mo><mi>&#x003B1;</mi><msubsup><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup><mo>&#x0002B;</mo><mi>&#x003B2;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002C;</mo><mspace width="2em" /><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt><mspace width="0.167em" /><msub><mi>&#x003B5;</mi><mi>t</mi></msub><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C9;</mi></mrow></math></span> is a positive baseline term, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi></mrow></math></span> controls the response to yesterday's shock and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B2;</mi></mrow></math></span> carries yesterday's forecast forward. The innovation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003B5;</mi><mi>t</mi></msub></mrow></math></span> has mean zero and variance one under the model. In percentage units, if <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C9;</mi><mo>&#x0003D;</mo><mn>0.02</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>0.1</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B2;</mi><mo>&#x0003D;</mo><mn>0.8</mn></mrow></math></span>, yesterday's variance was <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn></mrow></math></span> and its shock was <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn></mrow></math></span>, then today's variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.02</mn><mo>&#x0002B;</mo><mn>0.1</mn><mo stretchy="false">&#x00028;</mo><mn>4</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mn>0.8</mn><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1.22</mn></mrow></math></span> in percent squared. EWMA sits at the boundary <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C9;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B2;</mi><mo>&#x0003D;</mo><mi>&#x003BB;</mi></mrow></math></span>.</p>
+<p>For normal innovations the negative log-likelihood is the sum of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mstyle displaystyle="false" scriptlevel="0"><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle><mo stretchy="false">[</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>2</mn><mi>&#x003C0;</mi><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><msubsup><mi>e</mi><mi>t</mi><mn>2</mn></msubsup><mo>&#x0002F;</mo><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="false">]</mo></mrow></math></span> over observations. The second term penalises large shocks relative to the forecast. The first prevents the fit from improving the score by inflating variance without limit. The t alternative replaces the normal density with a t density scaled to unit innovation variance.</p>
+<p>Read the fit code in three passes. <code>garch_var</code> starts with the sample variance in both lag slots and returns one variance for each observation. <code>garch_nll</code> scores that path. Finally, <code>garch_fit</code> uses constrained minimisation to choose the parameters, including <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> for the t. The input <code>y</code> is in percent per day, so <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C9;</mi></mrow></math></span> is in percent squared. Check the two convergence flags before comparing likelihoods.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">garch_var</span><span class="p">(</span><span class="n">e</span><span class="p">,</span> <span class="n">omega</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">beta</span><span class="p">,</span> <span class="n">h0</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""h_t = omega + alpha e_{t-1}^2 + beta h_{t-1}, as a linear filter. Starts at the sample variance."""</span>
     <span class="n">h0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">var</span><span class="p">(</span><span class="n">e</span><span class="p">)</span> <span class="k">if</span> <span class="n">h0</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">h0</span>
@@ -327,10 +699,68 @@ converged                  True             True
 normal persistence alpha+beta = 0.9901, half-life of a shock = 69 days, long-run vol = 17.7 % a year
 t      persistence alpha+beta = 0.9967, half-life of a shock = 209 days, long-run vol = 24.1 % a year
 AIC normal 39267.2  AIC t 38469.2</pre></div>
-<p>Normal innovations give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003B1;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mn>0.102</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003B2;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mn>0.888</mn></mrow></math></span> (standard errors 0.005); t innovations give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003B1;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mn>0.095</mn></mrow></math></span>, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003B2;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mn>0.902</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003BD;</mi><mo>&#x0005E;</mo></mover><mo>&#x0003D;</mo><mn>6.6</mn><mi>&#x000B1;</mi><mn>0.3</mn></mrow></math></span>. The t adds 400 to the log-likelihood for one parameter (AIC 39,267 down to 38,469). Note that <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> is now 6.6, not 3: once volatility moves, the innovations need much lighter tails. The unconditional law is a mixture of normals of different widths, like the energy distribution of a gas whose temperature wanders slowly. Persistence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0002B;</mo><mi>&#x003B2;</mi></mrow></math></span> is 0.990 (shock half-life 69 days) for the normal and 0.997 (209 days) for the t.</p>
-<aside class='note'><strong>A doubt about the long-run level</strong>
-<p>The implied long-run volatility is 17.7% a year for the normal model, near the sample's 16.2%, but 24.1% for the t model. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0002B;</mo><mi>&#x003B2;</mi><mo>&#x0003D;</mo><mn>0.997</mn></mrow></math></span> the denominator <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>&#x003B1;</mi><mo>&#x02212;</mo><mi>&#x003B2;</mi></mrow></math></span> is 0.0033 and the level is poorly determined. Use the conditional volatility, not the long-run level.</p>
-</aside>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Fit</th>
+<th style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi></mrow></math></span> (standard error)</th>
+<th style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B2;</mi></mrow></math></span> (standard error)</th>
+<th style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> (standard error)</th>
+<th style="text-align:right">Log-likelihood</th>
+<th style="text-align:right">AIC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">0.1019 (0.0051)</td>
+<td style="text-align:right">0.8882 (0.0055)</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">−19,629.6</td>
+<td style="text-align:right">39,267.2</td>
+</tr>
+<tr>
+<td>Student t</td>
+<td style="text-align:right">0.0947 (0.0056)</td>
+<td style="text-align:right">0.9020 (0.0054)</td>
+<td style="text-align:right">6.5910 (0.3353)</td>
+<td style="text-align:right">−19,229.6</td>
+<td style="text-align:right">38,469.2</td>
+</tr>
+</tbody>
+</table></div>
+<p>The t adds 400 to the log-likelihood for one extra parameter. <a href="05-goodness-of-fit-2.html">AIC</a>, twice the parameter count minus twice the log-likelihood, also favours it in this sample. After allowing the daily spread to change, the fitted t needs much lighter innovation tails than the t fitted to all daily returns at once. Even a mixture of conditional normals with different widths generally has heavier tails than a single normal.</p>
+<p>Imagine pooling velocities from a gas measured at changing temperatures. Even if each temperature gives a normal fit to a velocity component, pooling widths changes the distribution. In GARCH the width responds to past shocks, so time order carries information that a static temperature mixture leaves out.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Fit</th>
+<th style="text-align:right">Persistence <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0002B;</mo><mi>&#x003B2;</mi></mrow></math></span></th>
+<th style="text-align:right">Variance shock half-life</th>
+<th style="text-align:right">Implied annualised long-run volatility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">0.9901</td>
+<td style="text-align:right">69 days</td>
+<td style="text-align:right">17.7%</td>
+</tr>
+<tr>
+<td>Student t</td>
+<td style="text-align:right">0.9967</td>
+<td style="text-align:right">209 days</td>
+<td style="text-align:right">24.1%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Persistence measures how much of a variance forecast's departure from its long-run level carries forward each day in expectation. The t estimate is very close to one, so its implied long-run level is sensitive to small estimation errors. Use the conditional path to describe near-term risk and treat the long-run figure with caution.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>With unit-variance innovations, the expected squared future shock equals its forecast variance. Writing <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi><mo>&#x0003D;</mo><mi>&#x003B1;</mi><mo>&#x0002B;</mo><mi>&#x003B2;</mi></mrow></math></span>, the mean variance solves <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover><mi>h</mi><mo stretchy="true">&#x000AF;</mo></mover><mo>&#x0003D;</mo><mi>&#x003C9;</mi><mo>&#x0002B;</mo><mi>s</mi><mover><mi>h</mi><mo stretchy="true">&#x000AF;</mo></mover></mrow></math></span>, so <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover><mi>h</mi><mo stretchy="true">&#x000AF;</mo></mover><mo>&#x0003D;</mo><mi>&#x003C9;</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>s</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> when <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi><mo>&#x0003C;</mo><mn>1</mn></mrow></math></span>. The time for a departure to shrink by half in expectation solves <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>s</mi><mi>k</mi></msup><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span>, giving <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mi>ln</mi><mi>s</mi></mrow></math></span>. The t denominator <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x02212;</mo><mi>s</mi></mrow></math></span> is about 0.0033.</p>
+<p>The code approximates the Hessian, the matrix of second derivatives of the negative log-likelihood at the optimum. The square roots of the diagonal of its inverse are curvature-based standard errors under the fitted likelihood assumptions. High persistence and model misspecification limit how much confidence to place in those errors.</p>
+</div></details>
+<p>Compare the daily paths. The plotting block converts the t fit from percent to decimal units before recomputing the variance, then puts both volatilities back in annual percent. Dividing <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C9;</mi></mrow></math></span> by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mn>4</mn></msup></mrow></math></span> accounts for the square of the unit conversion.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">mu_g</span><span class="p">,</span> <span class="n">om_g</span><span class="p">,</span> <span class="n">al_g</span><span class="p">,</span> <span class="n">be_g</span><span class="p">,</span> <span class="n">nu_g</span> <span class="o">=</span> <span class="n">fits</span><span class="p">[</span><span class="s2">"t"</span><span class="p">]</span><span class="o">.</span><span class="n">x</span>
 <span class="n">h_g</span> <span class="o">=</span> <span class="n">garch_var</span><span class="p">(</span><span class="n">y</span> <span class="o">/</span> <span class="mi">100</span> <span class="o">-</span> <span class="n">mu_g</span> <span class="o">/</span> <span class="mi">100</span><span class="p">,</span> <span class="n">om_g</span> <span class="o">/</span> <span class="mf">1e4</span><span class="p">,</span> <span class="n">al_g</span><span class="p">,</span> <span class="n">be_g</span><span class="p">)</span>
 <span class="n">vol_g</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">252</span> <span class="o">*</span> <span class="n">h_g</span><span class="p">)</span> <span class="o">*</span> <span class="mi">100</span>
@@ -345,9 +775,21 @@ AIC normal 39267.2  AIC t 38469.2</pre></div>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"correlation of the two volatility paths:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">corrcoef</span><span class="p">(</span><span class="n">vol_g</span><span class="p">,</span> <span class="n">vol_e</span><span class="p">)[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">],</span> <span class="mi">3</span><span class="p">))</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/19-returns-29-0.png' alt='Chart produced by the code above'></figure><pre class='out'>correlation of the two volatility paths: 0.984</pre></div>
-<p>The two paths correlate at 0.984 and both reach about 85% in October 1987 and March 2020. For daily use GARCH buys little over EWMA; it matters at horizons of weeks, because GARCH reverts to a mean and EWMA does not.</p>
-<h2 id='standardised-residuals-tested-again'>Standardised residuals, tested again</h2>
-<p>A volatility model claims that <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span> is an independent sequence from one distribution. Test that: is anything left in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>z</mi><mn>2</mn></msup></mrow></math></span> (Ljung-Box, with 2 fewer degrees of freedom for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>z</mi><mn>2</mn></msup></mrow></math></span> for the fitted <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B2;</mi></mrow></math></span>), and does <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> have the assumed law?</p>
+<p>The paths correlate at 0.984. Does that make their peaks interchangeable? Take the maximum of each series separately within each year.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">annual_peaks</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"GARCH t"</span><span class="p">:</span> <span class="n">vol_g</span><span class="p">,</span> <span class="s2">"EWMA"</span><span class="p">:</span> <span class="n">vol_e</span><span class="p">},</span> <span class="n">index</span><span class="o">=</span><span class="n">d</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">annual_peaks</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">annual_peaks</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">year</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="o">.</span><span class="n">loc</span><span class="p">[[</span><span class="mi">1987</span><span class="p">,</span> <span class="mi">2020</span><span class="p">]]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">2</span><span class="p">))</span>
+</code></pre><pre class='out'>      GARCH t   EWMA
+1987    98.79  82.50
+2020   100.81  84.87</pre></div>
+<p>The annualised peak for GARCH reaches about 99% in 1987 and 101% in 2020. The EWMA peaks stay lower in both years. This is an in-sample comparison. At horizons of weeks, GARCH's variance forecasts revert toward a long-run level, while EWMA keeps the current forecast flat in expectation. Forecast performance requires a separate evaluation on later data.</p>
+<p>Why did the fitted t degrees of freedom rise after you modelled volatility?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Some extreme raw moves occurred when the forecast spread was large. Measuring them in units of that day's spread makes many of them less extreme, so the model needs lighter innovation tails.</p>
+</div></details>
+<h2 id='check-what-remains-after-scaling'>Check what remains after scaling</h2>
+<h3>Are the remaining shocks independent and well modelled?</h3>
+<p>Compute the standardised residual <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>e</mi><mi>t</mi></msub><mo>&#x0002F;</mo><msqrt><mrow><msub><mi>h</mi><mi>t</mi></msub></mrow></msqrt></mrow></math></span>. For three shocks <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>2</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span> in percent with forecast standard deviations <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn></mrow></math></span> in percent, the residuals are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>1</mn><mo>&#x0002C;</mo><mn>2</mn></mrow></math></span>. Compare the first and third shocks. They have the same magnitude in percent, yet the third is twice as large in units of its forecast spread.</p>
+<p>The model claims that the residuals are independent draws from one innovation law. First look for remaining autocorrelation in <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>z</mi><mn>2</mn></msup></mrow></math></span>. The code uses a two-degree-of-freedom adjustment for the squared GARCH residuals to account for the fitted variance coefficients. Treat the resulting chi-square p-values as approximate diagnostics.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">std_resid</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">dist</span><span class="p">):</span>
     <span class="n">mu_</span><span class="p">,</span> <span class="n">om</span><span class="p">,</span> <span class="n">al</span><span class="p">,</span> <span class="n">be</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">x</span><span class="p">[:</span><span class="mi">4</span><span class="p">]</span>
     <span class="n">e</span> <span class="o">=</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">mu_</span><span class="p">)</span> <span class="o">/</span> <span class="mi">100</span>
@@ -366,7 +808,44 @@ AIC normal 39267.2  AIC t 38469.2</pre></div>
         EWMA 1.054 -0.630        3.586        0.000          0.000
 GARCH normal 0.999 -0.545        2.767        0.000          0.294
      GARCH t 1.000 -0.568        2.955        0.000          0.097</pre></div>
-<p>The clustering is gone: the Ljung-Box <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>z</mi><mn>2</mn></msup></mrow></math></span> is 0.29 (normal) and 0.10 (t), where it was zero for raw returns and EWMA. Excess kurtosis drops from 18.1 to 2.8 and 3.0. Two things remain. The <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> rounds to zero, so a constant mean leaves a tiny autocorrelation that <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0003D;</mo><mn>15</mn><mrow><mo>&#x0002C;</mo></mrow><mn>940</mn></mrow></math></span> detects. And skewness is -0.55 and -0.57: bad days are more extreme than good days even after scaling.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Series</th>
+<th style="text-align:right">Excess kurtosis</th>
+<th style="text-align:right">Skewness</th>
+<th style="text-align:right">Nominal Ljung–Box p for squares</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Raw returns</td>
+<td style="text-align:right">18.057</td>
+<td style="text-align:right">−0.773</td>
+<td style="text-align:right">Rounds to zero</td>
+</tr>
+<tr>
+<td>EWMA</td>
+<td style="text-align:right">3.586</td>
+<td style="text-align:right">−0.630</td>
+<td style="text-align:right">Rounds to zero</td>
+</tr>
+<tr>
+<td>GARCH normal</td>
+<td style="text-align:right">2.767</td>
+<td style="text-align:right">−0.545</td>
+<td style="text-align:right">0.294</td>
+</tr>
+<tr>
+<td>GARCH t</td>
+<td style="text-align:right">2.955</td>
+<td style="text-align:right">−0.568</td>
+<td style="text-align:right">0.097</td>
+</tr>
+</tbody>
+</table></div>
+<p>The squared-residual diagnostic flags far less dependence after GARCH. Dependence at other lags or in other features remains possible. The Ljung–Box p-values on signed GARCH residuals round to zero at three decimals, providing evidence of dependence under this reference. To measure its size, inspect the largest absolute correlation over the same lags below. Both GARCH residual series still lean toward large negative moves.</p>
+<p>Now inspect the shape with the same fitted-distribution tests. The t bootstrap refits a distribution to each independently simulated residual sample. It holds the estimated variance filter fixed on the observed side. A test of the full procedure would simulate returns from the fitted GARCH model, refit that model to each return series, then filter and score each set of residuals.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">z_t</span> <span class="o">=</span> <span class="n">std_resid</span><span class="p">(</span><span class="n">fits</span><span class="p">[</span><span class="s2">"t"</span><span class="p">],</span> <span class="s2">"t"</span><span class="p">)</span>
 <span class="n">nu_gt</span> <span class="o">=</span> <span class="n">fits</span><span class="p">[</span><span class="s2">"t"</span><span class="p">]</span><span class="o">.</span><span class="n">x</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span>
 <span class="c1"># Does z look like a Student t? Same parametric bootstrap, refitting location, scale and nu on every simulated sample.</span>
@@ -374,13 +853,45 @@ GARCH normal 0.999 -0.545        2.767        0.000          0.294
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"GARCH-t residuals: nu from the residuals alone = </span><span class="si">{</span><span class="n">par_z</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> (from the joint fit </span><span class="si">{</span><span class="n">nu_gt</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">); "</span>
       <span class="sa">f</span><span class="s2">"A2 = </span><span class="si">{</span><span class="n">a_z</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, bootstrap 95% point = </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null_z</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, p = </span><span class="si">{</span><span class="p">(</span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">null_z</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">a_z</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nb">len</span><span class="p">(</span><span class="n">null_z</span><span class="p">))</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <span class="n">z_n</span> <span class="o">=</span> <span class="n">std_resid</span><span class="p">(</span><span class="n">fits</span><span class="p">[</span><span class="s2">"normal"</span><span class="p">],</span> <span class="s2">"normal"</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"GARCH-normal residuals vs normal: A2 = </span><span class="si">{</span><span class="n">normal_ad</span><span class="p">(</span><span class="n">z_n</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">; null 95% point </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null_n</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; p-value below </span><span class="si">{</span><span class="mi">1</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nb">len</span><span class="p">(</span><span class="n">null_n</span><span class="p">))</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"GARCH-normal residuals vs normal: A2 = </span><span class="si">{</span><span class="n">normal_ad</span><span class="p">(</span><span class="n">z_n</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">; null 95% point </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">null_n</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; Monte Carlo p = </span><span class="si">{</span><span class="p">(</span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="p">(</span><span class="n">null_n</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">normal_ad</span><span class="p">(</span><span class="n">z_n</span><span class="p">))</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="p">(</span><span class="mi">1</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nb">len</span><span class="p">(</span><span class="n">null_n</span><span class="p">))</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">residual</span> <span class="ow">in</span> <span class="p">[</span><span class="n">z_n</span><span class="p">,</span> <span class="n">z_t</span><span class="p">]:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"largest absolute correlation over lags 1–10:"</span><span class="p">,</span>
+          <span class="nb">max</span><span class="p">(</span><span class="nb">abs</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">residual</span><span class="p">)</span><span class="o">.</span><span class="n">autocorr</span><span class="p">(</span><span class="n">lag</span><span class="p">))</span> <span class="k">for</span> <span class="n">lag</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">11</span><span class="p">)))</span>
 </code></pre><pre class='out'>GARCH-t residuals: nu from the residuals alone = 6.75 (from the joint fit 6.59); A2 = 10.06, bootstrap 95% point = 0.52, p = 0.005
-GARCH-normal residuals vs normal: A2 = 50.3; null 95% point 0.75; p-value below 0.0005</pre></div>
-<p>The normal-GARCH residuals are rejected (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mn>50.3</mn></mrow></math></span> against 0.75). So are the t-GARCH residuals: a t refitted on them gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>6.75</mn></mrow></math></span> (6.59 in the joint fit) and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup><mo>&#x0003D;</mo><mn>10.06</mn></mrow></math></span> against a bootstrap 95% point of 0.52, with none of 200 simulations above it. The likely culprit is the skewness of -0.57, which a symmetric t cannot reproduce; falling prices raise volatility more than rising prices lower it, and GJR or EGARCH models add that. The bootstrap holds the GARCH parameters fixed and ignores their estimation error, which matters little at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0003D;</mo><mn>15</mn><mrow><mo>&#x0002C;</mo></mrow><mn>940</mn></mrow></math></span> when <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> is twenty times its critical value.</p>
-<p>In short: GARCH-t removes the clustering and most of the tail weight, is far better than the normal, and is still not the true law.</p>
-<h2 id='a-second-market-bitcoin-by-the-hour'>A second market: Bitcoin by the hour</h2>
-<p>The same tools on a market that never closes: 52,577 hourly candles. Thirty-one hours are missing and I do not fill them; returns and blocks that span a gap are dropped.</p>
+GARCH-normal residuals vs normal: A2 = 50.3; null 95% point 0.75; Monte Carlo p = 0.0005
+largest absolute correlation over lags 1–10: 0.09415102572527567
+largest absolute correlation over lags 1–10: 0.09604237890918968</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Residual test</th>
+<th style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span></th>
+<th style="text-align:right">Reference 95th percentile</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Normal GARCH versus fitted normal</td>
+<td style="text-align:right">50.3</td>
+<td style="text-align:right">0.75</td>
+</tr>
+<tr>
+<td>t GARCH versus refitted t</td>
+<td style="text-align:right">10.06</td>
+<td style="text-align:right">0.52</td>
+</tr>
+</tbody>
+</table></div>
+<p>The largest absolute correlations are about 0.094 and 0.096 for the normal and t filters respectively. These magnitudes answer a different question from the significance test.</p>
+<p>The normal score exceeds the simulated reference range, whose p-value resolution is about 0.0005. The residual-only t fit gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x0003D;</mo><mn>6.75</mn></mrow></math></span>, near the joint estimate of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>6.59</mn></mrow></math></span>. None of the 200 independent t simulations reaches the observed score, giving a p-value near 0.005 at the simulation floor.</p>
+<p>A symmetric t can account for heavy tails, but the leftover negative skew offers one explanation for this discrepancy. If falling prices raise future volatility more than equal rises, asymmetric models such as GJR-GARCH or EGARCH can let positive and negative shocks affect future volatility differently. The large residual scores give strong evidence of shape mismatch against the references shown. Their exact significance for the complete fitted procedure would require the full simulation and refit.</p>
+<p>If squared residuals pass the lag-ten check, what question remains about the innovation distribution?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Whether its shape matches the assumed law. A series can have uncorrelated squares and still have asymmetric or heavy tails.</p>
+</div></details>
+<h3>Would the same workflow survive gaps in hourly Bitcoin prices?</h3>
+<p>An hourly candle summarises trades in one hour. Use its closing price as the endpoint of that hour. A continuous trading schedule still leaves missing records in the archive. If four consecutive grid entries have close prices <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>100</mn><mo>&#x0002C;</mo><mn>101</mn><mo>&#x0002C;</mo><mtext>missing</mtext><mo>&#x0002C;</mo><mn>103</mn></mrow></math></span>, the return from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>100</mn></mrow></math></span> to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>101</mn></mrow></math></span> is valid. The next two differences have missing endpoints. Directly comparing <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>103</mn></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>101</mn></mrow></math></span> would treat a two-hour move as one hour.</p>
+<p><code>pd.date_range</code> makes the full hourly grid and <code>reindex</code> inserts missing values at absent timestamps. Then <code>.diff()</code> subtracts the previous log price, keeping gaps visible. For aggregation, first reshape the grid into blocks. The mask <code>~np.isnan(a).any(1)</code> keeps a block only if every hourly return exists. For the separate Ljung–Box calculation, <code>dropna</code> compresses the usable sequence, so adjacent entries can straddle gaps. Interpret those lags in retained observations as an approximation to hours.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">btc</span> <span class="o">=</span> <span class="n">load</span><span class="p">(</span><span class="s2">"btc_hourly"</span><span class="p">)</span>
 <span class="n">grid</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">date_range</span><span class="p">(</span><span class="n">btc</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="n">btc</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="n">freq</span><span class="o">=</span><span class="s2">"h"</span><span class="p">)</span>
 <span class="n">px</span> <span class="o">=</span> <span class="n">btc</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">"ts"</span><span class="p">)</span><span class="o">.</span><span class="n">close</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="n">grid</span><span class="p">)</span>
@@ -408,9 +919,52 @@ annualised volatility 63 %, largest hourly move 20.1 %
 std of the hourly return by UTC hour: quietest 52 bp (hour 5), busiest 87 bp (hour 14)
 hourly r    Ljung-Box(24): p = 6.3e-27
 hourly r^2  Ljung-Box(24): p = 0.0e+00</pre></div>
-<p>Annualised volatility is 63%, four times the stock market's, and the largest hourly move is 20.1%. Hourly excess kurtosis is 54. The fitted <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> is 2.2, the lowest value the search allows, so it is a boundary and not a measurement. Adding hours up works as for days: excess kurtosis is 27.7 for daily and 3.0 for weekly sums, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span> rising to 2.6 and 4.2. Volatility has a daily rhythm: 52 basis points at 05:00 UTC, 87 at 14:00 UTC. Hourly returns fail Ljung-Box over 24 lags far more strongly (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>6</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>27</mn></mrow></msup></mrow></math></span>) than daily stocks did, and their squares fail it completely.</p>
-<h2 id='what-dependence-does-to-these-tests'>What dependence does to these tests</h2>
-<p>Every bootstrap above simulated independent samples. Real returns cluster, so a statistic computed on them has a smaller effective sample than <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span>. Each simulation below uses 2,516 days, 1,000 replications and a 5% nominal level (standard error of a rejection rate: 0.7 points). In (a) the marginal is exactly normal and only the level has memory (Gaussian AR(1)). In (b) a GARCH(1,1) with normal innovations and the fitted parameters has no linear memory and normal conditional laws.</p>
+<p>The file contains 52,577 candles and lacks 31 grid hours. The calculation drops 47 returns, including the first difference, which has no previous price. The annualised hourly spread is 63%, roughly four times the stock-market estimate under the respective annualisation conventions. The largest hourly log move is 20.1% in magnitude.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th style="text-align:right">Hours per block</th>
+<th style="text-align:right">Complete blocks</th>
+<th style="text-align:right">Excess kurtosis</th>
+<th style="text-align:right">Skewness</th>
+<th style="text-align:right">Fitted t <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">1</td>
+<td style="text-align:right">52,561</td>
+<td style="text-align:right">54.01</td>
+<td style="text-align:right">−0.95</td>
+<td style="text-align:right">2.20</td>
+</tr>
+<tr>
+<td style="text-align:right">24</td>
+<td style="text-align:right">2,176</td>
+<td style="text-align:right">27.72</td>
+<td style="text-align:right">−1.63</td>
+<td style="text-align:right">2.64</td>
+</tr>
+<tr>
+<td style="text-align:right">168</td>
+<td style="text-align:right">297</td>
+<td style="text-align:right">3.02</td>
+<td style="text-align:right">−0.33</td>
+<td style="text-align:right">4.18</td>
+</tr>
+</tbody>
+</table></div>
+<p>The hourly fit hits the lower limit of the search. Read 2.20 as a boundary result. The spread also varies by hour of day. It is 52 bp at 05:00 UTC and 87 bp at 14:00 UTC. The hourly return check through lag 24 gives a nominal <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>6.3</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>27</mn></mrow></msup></mrow></math></span> and the squared-return p-value underflows to zero. These diagnostics motivate time-dependent modelling, including a possible hour-of-day effect.</p>
+<p>Should you drop gaps before reshaping prices into daily blocks?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Keep the full grid until you form the blocks. Dropping gaps first can combine observations from different calendar intervals and hide missing hours inside a block.</p>
+</div></details>
+<h2 id='see-what-dependence-does-to-the-reference'>See what dependence does to the reference</h2>
+<h3>Can a correct normal law fail a test built for independent days?</h3>
+<p>Distinguish the <strong>marginal</strong> law, which pools observations across time, from the <strong>conditional</strong> law, which describes the next return given its past. A process can have a normal marginal law with dependence in the signed returns. It can also have normal conditional laws with a changing variance, producing heavier tails when you pool the observations.</p>
+<p>For a picture of the second case, imagine equally likely conditional variances of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn></mrow></math></span>. For centred normals the pooled variance is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>4</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>2.5</mn></mrow></math></span> and the pooled fourth moment is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>3</mn><mo>&#x0002B;</mo><mn>48</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>25.5</mn></mrow></math></span>. A single normal with variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2.5</mn></mrow></math></span> would have fourth moment <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo stretchy="false">&#x00028;</mo><mn>2.5</mn><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0003D;</mo><mn>18.75</mn></mrow></math></span>. The difference comes from the changing spread alone.</p>
+<p>Simulate two ways for independence to fail. An autoregression of order one, AR(1), adds a fraction <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi></mrow></math></span> of yesterday's value to today's Gaussian shock. Scaling the shocks by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msqrt><mrow><mn>1</mn><mo>&#x02212;</mo><msup><mi>&#x003C1;</mi><mn>2</mn></msup></mrow></msqrt></mrow></math></span> gives unit variance in the stationary law. Here the filter starts from zero, so the first observations have a short variance transient, while all remain Gaussian. The GARCH simulator instead makes the width respond to history and uses independent, zero-mean normal innovations. It discards an initial burn-in, a stretch used to reduce the effect of the starting variance.</p>
+<p>Each row represents a simulated series of 2,516 days. Across 1,000 repeats, count how often each test rejects using its nominal 5% threshold. Near 5%, the binomial standard error of that fraction is about 0.7 percentage points. The code averages Boolean comparisons to get the rejection rates.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span>
 <span class="n">B</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="mi">1000</span><span class="p">,</span> <span class="mi">2516</span>
 <span class="n">null_m</span> <span class="o">=</span> <span class="n">normal_null</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mi">4000</span><span class="p">)</span>
@@ -450,8 +1004,45 @@ hourly r^2  Ljung-Box(24): p = 0.0e+00</pre></div>
              GARCH-normal: Jarque-Bera                         0.999
 GARCH-normal: Ljung-Box(10) on returns                         0.530
 excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
-<p>(a) With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span> the test rejects 5.6% of the time, as it should; with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi><mo>&#x0003D;</mo><mn>0.3</mn></mrow></math></span>, 6.0%; with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi><mo>&#x0003D;</mo><mn>0.6</mn></mrow></math></span>, 10.6%. The series is exactly normal, but memory makes the statistic fluctuate more than the iid null allows. (b) Conditionally normal GARCH data are declared non-normal in 99.9% of runs by Anderson-Darling and by Jarque-Bera, and Ljung-Box on returns, which have zero autocorrelation by construction, rejects 53% of the time.</p>
-<p>Two lessons. Rejecting unconditional normality cannot tell fat-tailed innovations from moving volatility, so test the standardised residuals. And the simulated normal GARCH has median excess kurtosis 2.06 against 18.1 in the data: clustering alone does not make the tails, the innovations need fat tails as well.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Simulation and test</th>
+<th style="text-align:right">Rejection rate at nominal 5%</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gaussian AR(1), <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi><mo>&#x0003D;</mo><mn>0</mn></mrow></math></span>, normal Anderson–Darling</td>
+<td style="text-align:right">5.6%</td>
+</tr>
+<tr>
+<td>Gaussian AR(1), <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi><mo>&#x0003D;</mo><mn>0.3</mn></mrow></math></span>, normal Anderson–Darling</td>
+<td style="text-align:right">6.0%</td>
+</tr>
+<tr>
+<td>Gaussian AR(1), <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi><mo>&#x0003D;</mo><mn>0.6</mn></mrow></math></span>, normal Anderson–Darling</td>
+<td style="text-align:right">10.6%</td>
+</tr>
+<tr>
+<td>Normal-innovation GARCH, normal Anderson–Darling</td>
+<td style="text-align:right">99.9%</td>
+</tr>
+<tr>
+<td>Normal-innovation GARCH, Jarque–Bera</td>
+<td style="text-align:right">99.9%</td>
+</tr>
+<tr>
+<td>Normal-innovation GARCH, Ljung–Box on returns</td>
+<td style="text-align:right">53.0%</td>
+</tr>
+</tbody>
+</table></div>
+<p>For the Gaussian AR example, stronger dependence makes the independent reference too narrow for the statistic. In GARCH, rejecting marginal normality is compatible with normal innovations because variance changes. The signed returns have zero autocorrelation by construction, yet the test of autocorrelation rejects too often with this reference.</p>
+<p>The simulated normal GARCH sample has median excess kurtosis of 2.06, well below the observed 18.06. This fitted simulation explains some tail weight through clustering. The remaining gap and the residual diagnostics motivate heavier-tailed innovations.</p>
+<h3>How uncertain is the measured kurtosis when shocks cluster?</h3>
+<p>A <strong>moving-block bootstrap</strong> draws contiguous runs with replacement, joins them and keeps enough observations to match the original sample length. For four values <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi><mo>&#x0002C;</mo><mi>b</mi><mo>&#x0002C;</mo><mi>c</mi><mo>&#x0002C;</mo><mi>d</mi></mrow></math></span> and a block length of two, a draw of the runs <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>b</mi><mo>&#x0002C;</mo><mi>c</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mi>a</mi><mo>&#x0002C;</mo><mi>b</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi><mo>&#x0002C;</mo><mi>c</mi><mo>&#x0002C;</mo><mi>a</mi><mo>&#x0002C;</mo><mi>b</mi></mrow></math></span>. Pairs within each run survive. The join between runs introduces a new pair. A block length of one reduces to sampling individual observations with replacement.</p>
+<p>Compare the two resampling procedures for 2010–2019. For each replicate compute excess kurtosis and take the middle 90% of the replicate values. Inspect how the endpoints move when each resampled stretch lasts 20 trading days.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># (c) How uncertain is a kurtosis estimate? iid bootstrap against moving-block bootstrap, 2010-2019.</span>
 <span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">block_boot_kurt</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">block</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">1000</span><span class="p">):</span>
@@ -465,9 +1056,72 @@ excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"2010-2019 excess kurtosis </span><span class="si">{</span><span class="n">excess_kurtosis</span><span class="p">(</span><span class="n">sub</span><span class="p">)</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">; bootstrap 90% interval, iid: [</span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">k_iid</span><span class="p">,</span><span class="w"> </span><span class="mf">.05</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">k_iid</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">], "</span>
       <span class="sa">f</span><span class="s2">"20-day blocks: [</span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">k_blk</span><span class="p">,</span><span class="w"> </span><span class="mf">.05</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">k_blk</span><span class="p">,</span><span class="w"> </span><span class="mf">.95</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
 </code></pre><pre class='out'>2010-2019 excess kurtosis 4.54; bootstrap 90% interval, iid: [3.1, 6.3], 20-day blocks: [2.5, 6.8]</pre></div>
-<p>(c) A moving-block bootstrap resamples runs of 20 days so that clusters stay together. The 90% interval for the 2010 to 2019 excess kurtosis (4.54) widens from [3.1, 6.3] to [2.5, 6.8]. Dependence makes statistics noisier than the iid formula says, and iid bootstrap p-values too small. The normal tests here are far from borderline (<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> is 50 to 350 times its critical value). The t tests are less extreme (4 to 20 times), and I would still call them rejections, but a fit at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.03</mn></mrow></math></span> should be re-tested with a block bootstrap.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Resampling scheme</th>
+<th>90% percentile interval around the sample estimate of 4.54</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Individual days</td>
+<td>[3.1, 6.3]</td>
+</tr>
+<tr>
+<td>Moving blocks of 20 days</td>
+<td>[2.5, 6.8]</td>
+</tr>
+</tbody>
+</table></div>
+<p>The block interval is wider here. It retains some of the tendency for large moves to occur together, so uncertainty about kurtosis grows. The interval describes sampling uncertainty in the kurtosis estimate. For a formal goodness-of-fit p-value near a decision threshold, simulate and refit an appropriate dependent null or use a block-based test calibrated for that null. Resampling the observed returns in blocks alone keeps their observed departure from the model.</p>
+<p>The observed normal scores are far beyond their independent-reference cutoffs, roughly 50 to 350 times as large. The t scores are closer, at about 4 to 20 times their cutoffs, and still indicate substantial departures. The simulations show why the reported independent tails should be read as diagnostics under their stated assumptions.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>In <code>block_boot_kurt</code>, the axes of the index array identify replicate, block and offset. <code>starts[:, :, None]</code> adds the offset axis, and adding <code>np.arange(block)</code> turns each start into consecutive indices. Reshape to one row per replicate, truncate the last block, then use that array to select returns. A block retains dependence up to its length within runs. Longer blocks preserve more order and leave fewer independently chosen runs.</p>
+</div></details>
+<p>Why could both normality tests reject nearly every normal-innovation GARCH series?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>They score the pooled returns against one fixed normal law. A varying conditional width changes that pooled law even when the shocks in forecast-volatility units are normal.</p>
+</div></details>
+<h3>Before you practise</h3>
+<ul>
+<li>Compound wealth with growth factors and sum log returns over time.</li>
+<li>Refit any distribution parameters when you build a simulated reference for a fitted score.</li>
+<li>Use squared or absolute returns to look for memory in size.</li>
+<li>Forecast variance from past shocks, then check the scaled shocks for both dependence and shape.</li>
+<li>Extend the reference to account for time dependence when it matters to the decision.</li>
+</ul>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A large gap between observed and predicted tail counts</td>
+<td>A QQ plot and a refitted distribution test</td>
+</tr>
+<tr>
+<td>Weak signed correlation and persistent correlation in the squares</td>
+<td>EWMA or GARCH followed by residual diagnostics</td>
+</tr>
+<tr>
+<td>A narrow uncertainty interval built from shuffled or independently resampled days</td>
+<td>Compare with contiguous-block resampling for the statistic</td>
+</tr>
+<tr>
+<td>A borderline fitted-model test with dependent observations</td>
+<td>A reference calibrated under the dependent null</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='exercises'>Exercises</h2>
-<p>The exercises are the chapter's tools: the AD statistic, EWMA, the GARCH likelihood, a parametric bootstrap test and Ljung-Box.</p>
+<p><strong>Exercise 19.1.</strong> Take a one-dimensional array of PIT probabilities strictly between zero and one. Return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> using the paired ranks in the formula above. For the one-point input <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.5</mn></mrow></math></span>, the two logs give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>1</mn><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x02212;</mo><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>0.5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>2</mn><mi>ln</mi><mn>2</mn><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Sort once, construct ranks from 1 through the sample length, and reverse the sorted array for the second log. <code>np.log1p(-u)</code> evaluates <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>ln</mi><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>u</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-19.1'><p class='exn'>Exercise 19.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">anderson_darling</span><span class="p">(</span><span class="n">u</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""A^2 for a 1-D array of PIT values in (0, 1)."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -488,7 +1142,10 @@ excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
     <span class="n">i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">m</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="o">-</span><span class="n">m</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">((</span><span class="mi">2</span> <span class="o">*</span> <span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">u</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">u</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">])))</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 19.2.</strong> Write the EWMA variance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003BB;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>&#x003BB;</mi><mo stretchy="false">&#x00029;</mo><msubsup><mi>x</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow></math></span> given. The value for day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi></mrow></math></span> may only use returns up to day <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>.</p>
+<p><strong>Exercise 19.2.</strong> Return one EWMA variance per shock. Entry zero is the supplied <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow></math></span>. At index <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x0003E;</mo><mn>0</mn></mrow></math></span>, combine the previous variance with the squared shock at index <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span>.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Allocate an array of the input length and start the loop at index 1. Use the hand calculation above to check the first two updates.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-19.2'><p class='exn'>Exercise 19.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">ewma_variance</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">lam</span><span class="p">,</span> <span class="n">h0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Array of h_0 ... h_{T-1}; h_t uses only x_0 ... x_{t-1}."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -512,7 +1169,10 @@ excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
         <span class="n">h</span><span class="p">[</span><span class="n">t</span><span class="p">]</span> <span class="o">=</span> <span class="n">lam</span> <span class="o">*</span> <span class="n">h</span><span class="p">[</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">lam</span><span class="p">)</span> <span class="o">*</span> <span class="n">x</span><span class="p">[</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">**</span> <span class="mi">2</span>
     <span class="k">return</span> <span class="n">h</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 19.3.</strong> Write the Gaussian GARCH(1,1) log-likelihood of a series <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>y</mi></mrow></math></span> with mean <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi></mrow></math></span>, starting the recursion at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub><mo>&#x0003D;</mo></mrow></math></span> the variance of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi><mo>&#x0003D;</mo><mi>y</mi><mo>&#x02212;</mo><mi>&#x003BC;</mi></mrow></math></span> (as in the chapter, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>e</mi><mrow><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup></mrow></math></span> replaced by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow></math></span>).</p>
+<p><strong>Exercise 19.3.</strong> Return the Gaussian GARCH log-likelihood for <code>y</code>. Form <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi><mo>&#x0003D;</mo><mi>y</mi><mo>&#x02212;</mo><mi>&#x003BC;</mi></mrow></math></span> and initialise both the previous variance and the previous squared shock to the sample variance of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi></mrow></math></span> before the first update.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Update variance before scoring each observation. Store the current squared shock for the next iteration. The function returns the log-likelihood, so change the sign of the negative log-likelihood formula in the worked section.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-19.3'><p class='exn'>Exercise 19.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">garch_loglik</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">omega</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">beta</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Sum over t of log N(e_t; 0, h_t) with h_t = omega + alpha e_{t-1}^2 + beta h_{t-1}."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -538,7 +1198,10 @@ excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
         <span class="n">prev_h</span><span class="p">,</span> <span class="n">prev_e2</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">t</span><span class="p">],</span> <span class="n">e</span><span class="p">[</span><span class="n">t</span><span class="p">]</span> <span class="o">**</span> <span class="mi">2</span>
     <span class="k">return</span> <span class="o">-</span><span class="mf">0.5</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="n">h</span><span class="p">)</span> <span class="o">+</span> <span class="n">e</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">/</span> <span class="n">h</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 19.4.</strong> Write a parametric bootstrap p-value for &quot;this sample is normal&quot; using the Anderson-Darling statistic with the mean and standard deviation refitted on each simulated sample. Return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>&#x00023;</mi><mo stretchy="false">&#x0007B;</mo><msubsup><mi>A</mi><mi>b</mi><mn>2</mn></msubsup><mo>&#x02265;</mo><msup><mi>A</mi><mn>2</mn></msup><mo stretchy="false">&#x0007D;</mo><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>.</p>
+<p><strong>Exercise 19.4.</strong> Return a refitted Anderson–Darling bootstrap p-value for a normal model. Simulate <code>B</code> independent samples the same length as <code>x</code>, using the given seed. Fit the mean and standard deviation in each sample and in the observed data, then return <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>b</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>B</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>b</mi></mrow></math></span> the number of simulated scores at least as large as the observed score.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Standard normal draws suffice because the fitted-normal score is pivotal. Write one scoring operation and use it on the observed data and every simulation.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-19.4'><p class='exn'>Exercise 19.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">normal_ad_pvalue</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">499</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Parametric-bootstrap p-value of the AD test of normality (mean and sd fitted, refitted for every simulated sample)."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -564,7 +1227,10 @@ excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
     <span class="n">sims</span> <span class="o">=</span> <span class="n">a2</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="n">seed</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">B</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">))))</span>
     <span class="k">return</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">sims</span> <span class="o">&gt;=</span> <span class="n">obs</span><span class="p">))</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">B</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>Exercise 19.5.</strong> Write the Ljung-Box statistic <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi><mo>&#x0003D;</mo><mi>n</mi><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x0002B;</mo><mn>2</mn><mo stretchy="false">&#x00029;</mo><msubsup><mo>&#x02211;</mo><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mrow><mi>h</mi></mrow></msubsup><msubsup><mover accent="true"><mi>&#x003C1;</mi><mo>&#x0005E;</mo></mover><mi>k</mi><mn>2</mn></msubsup><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mi>k</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> and its p-value. Use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>&#x003C7;</mi><mrow><mi>h</mi></mrow><mn>2</mn></msubsup></mrow></math></span> unless <code>model_df</code> fitted parameters have been used, in which case use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span> minus <code>model_df</code> degrees of freedom.</p>
+<p><strong>Exercise 19.5.</strong> Return the Ljung–Box score and upper-tail p-value through lag <code>h</code>. Use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi><mo>&#x02212;</mo><mtext>model_df</mtext></mrow></math></span> degrees of freedom. The exercise uses <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mtext>model_df</mtext><mo>&#x0003C;</mo><mi>h</mi></mrow></math></span>.</p>
+<details><summary>Hint</summary><div class='fold'>
+<p>Centre the input once. For lag <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi></mrow></math></span>, multiply <code>x[k:]</code> by <code>x[:-k]</code> elementwise and divide the sum by the full centred sum of squares. Changing degrees of freedom changes the reference probability, while <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Q</mi></mrow></math></span> stays fixed.</p>
+</div></details>
 <div class='cell'><div class='exercise' id='ex-19.5'><p class='exn'>Exercise 19.5</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">ljung_box_q</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">h</span><span class="p">,</span> <span class="n">model_df</span><span class="o">=</span><span class="mi">0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Return (Q, p-value) for lags 1..h."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -589,30 +1255,30 @@ excess kurtosis of the simulated GARCH-normal series: median 2.06</pre></div>
     <span class="k">return</span> <span class="n">Q</span><span class="p">,</span> <span class="n">stats</span><span class="o">.</span><span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">Q</span><span class="p">,</span> <span class="n">h</span> <span class="o">-</span> <span class="n">model_df</span><span class="p">)</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>1. &quot;Our VaR assumes normal returns. Is that a problem?&quot;</strong> Deliver one page: a QQ plot of the firm's own returns, observed against expected days beyond 3, 4 and 5 standard deviations, a test whose null respects the fitted parameters, and a sentence on dependence. Propose t or volatility-filtered returns and promise the out-of-sample exam of the next chapter.</p>
-<p><strong>2. &quot;Which volatility should size our positions: a 20-day standard deviation, EWMA or GARCH?&quot;</strong> Compare forecasts of tomorrow's squared return using only past data, on a period not used to choose <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BB;</mi></mrow></math></span> or fit GARCH. Here EWMA and GARCH correlate at 0.98, so the practical gap is small; GARCH should do better at horizons of weeks; this chapter does not test that.</p>
-<p><strong>3. &quot;Does the GARCH model pass its tests?&quot;</strong> Report that the clustering is gone, the residuals are not normal, and a symmetric t is rejected because of leftover asymmetry. Show the size of the misfit, not only the p-value.</p>
+<p><strong>1. &quot;Our VaR assumes normal returns. Is that a problem?&quot;</strong> Use the firm's returns. Deliver a one-page assessment with a QQ plot, observed and expected tail counts beyond three, four and five standard deviations, and a fitted-model test with its dependence assumptions. Compare a t and a volatility-filtered alternative on later data in the <a href="20-value-at-risk.html">VaR chapter</a>.</p>
+<p><strong>2. &quot;Which volatility should size our positions: a 20-day standard deviation, EWMA or GARCH?&quot;</strong> Position sizing means choosing the amount invested. Compare forecasts of tomorrow's squared return over a period reserved for evaluation. Estimate all model inputs with data available before each forecast. The in-sample EWMA and GARCH paths correlate at 0.984. Test whether the different multiweek forecasts improve decisions.</p>
+<p><strong>3. &quot;Does the GARCH model pass its tests?&quot;</strong> Show the change in squared-residual correlation and the remaining shape discrepancy. Include the negative skewness and Anderson–Darling scores alongside the nominal p-values. Describe how you would simulate and refit the full model to assess its remaining errors.</p>
 <h2 id='interview'>Interview</h2>
 <p><strong>You fit a Student t to returns and run <code>kstest</code> with the fitted parameters. What is wrong?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The KS null is for a model fixed before seeing the data. Fitted parameters pull the model toward the data, the statistic comes out smaller, and the standard p-values are too large. For a location-scale family such as the normal the null is the same for every true mean and sd, so one simulation gives correct critical values. For the t it depends on <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi></mrow></math></span>, so simulate from the fit, refit every time and recompute. Here the right 5% point of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi>A</mi><mn>2</mn></msup></mrow></math></span> was 0.75, against 2.47 for fixed parameters.</p>
+<p>The standard Kolmogorov–Smirnov reference assumes the CDF was fixed in advance. Fitting brings the CDF closer to the sample. For the t, simulate from the fitted law, refit all parameters on each repeat and rebuild the reference. For fitted-normal Anderson–Darling, standard normal draws suffice because the refitted score is pivotal. In this example the refitted 95th percentile was about 0.75 and the fixed-model value was 2.47.</p>
 </div></details>
 <p><strong>Returns pass Ljung-Box but squared returns fail badly. What does that mean?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Direction is almost unpredictable (first-lag autocorrelation 0.016 here), so there is no simple strategy. Size is predictable (0.21 at lag 1, decaying over months), so a risk manager needs a conditional volatility model such as EWMA or GARCH. Also, Ljung-Box on returns is itself unreliable under clustering: it rejected 53% of the time on simulated returns without autocorrelation.</p>
+<p>There may be little linear predictability in signed returns and substantial predictability in their size. Here lag-one return correlation is 0.016 and squared-return correlation is 0.206. Treat the signed-series p-value cautiously under clustering. The nominal test rejected 53% of simulated GARCH series with zero return autocorrelation.</p>
 </div></details>
 <p><strong>Monthly returns are sums of 21 daily ones. Why does the CLT not make them normal?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The CLT needs independent summands with finite variance. Daily tails have <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BD;</mi><mo>&#x02248;</mo><mn>3</mn></mrow></math></span> and, more importantly, the sizes are dependent. Shuffling the days makes the 21-day excess kurtosis 0.82, as theory says; in the real order it is 4.25. With 759 monthly points a test sees the difference.</p>
+<p>Log returns add, but 21 days is a finite horizon and their sizes are dependent. The iid central limit theorem concerns the limiting shape for finite variance. The separate kurtosis rule needs a finite fourth moment. Shuffling gives 21-day excess kurtosis of 0.824 and the original order gives 4.246. The diagnostic uses 759 nonoverlapping blocks.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p>Add asymmetry: fit a GJR-GARCH by hand, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mi>t</mi></msub><mo>&#x0003D;</mo><mi>&#x003C9;</mi><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mi>&#x003B1;</mi><mo>&#x0002B;</mo><mi>&#x003B3;</mi><mspace width="0.167em" /><mrow><mn mathvariant="double-struck">1</mn></mrow><mo stretchy="false">[</mo><msub><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0003C;</mo><mn>0</mn><mo stretchy="false">]</mo><mo stretchy="false">&#x00029;</mo><msubsup><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow><mn>2</mn></msubsup><mo>&#x0002B;</mo><mi>&#x003B2;</mi><msub><mi>h</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub></mrow></math></span>, with the same filter trick, and repeat the residual tests. Does the skewness of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> move from -0.57 toward zero, and does the t bootstrap stop rejecting? Try it on daily Bitcoin as well.</p>
+<p>Fit GJR-GARCH by hand and ask whether the residual skewness moves from about −0.57 toward zero and whether the t diagnostic improves. In the GARCH update replace <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi></mrow></math></span> by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0002B;</mo><mi>&#x003B3;</mi><mrow><mn mathvariant="double-struck">1</mn></mrow><mo stretchy="false">[</mo><msub><mi>e</mi><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msub><mo>&#x0003C;</mo><mn>0</mn><mo stretchy="false">]</mo></mrow></math></span>. The indicator is one after a negative shock and zero otherwise, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B3;</mi></mrow></math></span> adds a separate response to negative shocks of the same size. The lagged shocks can still serve as inputs to the linear filter. Repeat on daily Bitcoin blocks that contain a full set of hourly returns.</p>
 <p>References:</p>
 <ul>
 <li>Rama Cont, &quot;Empirical properties of asset returns: stylized facts and statistical issues&quot;, Quantitative Finance 1 (2001), 223-236.</li>
 <li>Tim Bollerslev, &quot;Generalized autoregressive conditional heteroskedasticity&quot;, Journal of Econometrics 31 (1986), 307-327.</li>
 <li>Alexander McNeil, Rudiger Frey and Paul Embrechts, Quantitative Risk Management, Princeton University Press (2nd edition, 2015).</li>
 </ul>
-<div class='ends'><a href='18-production.html'>Previous: Production: it runs every Monday</a><a href='20-value-at-risk.html'>Next: Value at risk that passes its exam</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#log-and-simple-returns'>Log and simple returns</a><a href='#how-normal-are-daily-returns'>How normal are daily returns?</a><a href='#adding-days-up'>Adding days up</a><a href='#memory-in-size-none-in-direction'>Memory in size, none in direction</a><a href='#garch-1-1-fitted-by-hand'>GARCH(1,1) fitted by hand</a><a href='#standardised-residuals-tested-again'>Standardised residuals, tested again</a><a href='#a-second-market-bitcoin-by-the-hour'>A second market: Bitcoin by the hour</a><a href='#what-dependence-does-to-these-tests'>What dependence does to these tests</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
+<div class='ends'><a href='18-production.html'>Previous: Production: it runs every Monday</a><a href='20-value-at-risk.html'>Next: Value at risk that passes its exam</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#compound-wealth-and-measure-daily-tails'>Compound wealth and measure daily tails</a><a href='#test-fitted-distributions-and-add-trading-days'>Test fitted distributions and add trading days</a><a href='#model-the-size-of-tomorrow-s-move'>Model the size of tomorrow's move</a><a href='#check-what-remains-after-scaling'>Check what remains after scaling</a><a href='#see-what-dependence-does-to-the-reference'>See what dependence does to the reference</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

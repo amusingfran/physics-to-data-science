@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>How it works</title><meta name="description" content="One chapter at a time, the same shape every week, and a client brief when you can already solve it.">
+<title>How it works</title><meta name="description" content="Start with [Chapter 1](01-python-for-julia-users.html). Keep the lesson open beside a working copy of its notebook, a document that mixes text, code and output. Before you run a cell, predict one thing you expect to see. Run it with Shift+Enter, then compare the result with your prediction.">
 <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}catch{}</script>
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html' aria-current=page>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
-<div class='band'><h1>How it works</h1><p>One chapter at a time, the same shape every week, and a client brief when you can already solve it.</p></div><div class='wrap one' style='--p:var(--industry)'><main><h2>A normal week</h2>
-<p>Plan about 24 hours and keep 6 as a buffer. Swap days freely; keep Saturday's review.</p>
+<div class='band'><h1>How it works</h1><p>Start with <a href="01-python-for-julia-users.html">Chapter 1</a>. Keep the lesson open beside a working copy of its notebook, a document that mixes text, code and output. Before you run a cell, predict one thing you expect to see. Run it with Shift+Enter, then compare the result with your prediction.</p></div><div class='wrap one' style='--p:var(--industry)'><main><p>By the end of this page you can run a lesson, check an exercise yourself and move your place to a second device.</p>
+<h2>A normal week</h2>
+<p>This example assumes you have 30 hours available. Adjust the pace to your week. The six study days below add up to 24 hours, leaving six hours in a 30-hour week. If you have longer days, move on when you can reproduce the result from a blank cell and explain a failure case. Keep the delayed review even if you combine days.</p>
 <div class='scroll'><table>
 <thead>
 <tr>
@@ -42,7 +43,7 @@
 </tr>
 <tr>
 <td>Saturday</td>
-<td>Redo one exercise from two weeks ago from memory. Commit and push</td>
+<td>Redo one exercise from two weeks ago from memory. Save a checkpoint</td>
 <td>1</td>
 </tr>
 <tr>
@@ -52,20 +53,27 @@
 </tr>
 </tbody>
 </table></div>
-<p>Add ten minutes of <a href="cards.html">cards</a> every day from week 2, and one <a href="sql-gym.html">SQL gym</a> query a day from week 3. SQL is the first filter in most interviews, so it starts early and never stops.</p>
-<p><strong>If you miss days,</strong> start again at the first unchecked chapter. Nothing expires. Weeks 6, 13 and 20 have lighter chapters, so use them to catch up.</p>
+<p>Use the buffer for cards, SQL and any brief time beyond Friday. Extend the schedule if these compete for the same hours. Set aside ten minutes of <a href="cards.html">cards</a> every day from week 2, and one <a href="sql-gym.html">SQL gym</a> query a day from week 3. Before the SQL lessons, use this time to read the question and identify what one row should represent.</p>
+<p><strong>If you miss days,</strong> start again at the first unchecked chapter. Nothing expires. Before adding catch-up work in weeks 6, 13 or 20, count the time for that week’s brief too.</p>
 <h2>The client briefs</h2>
 <p>Twelve companies write to you. Their messages are vague, like real ones. You decide what the problem is, what to deliver and what to charge. Four are marked <strong>Core</strong>: do those. The other eight are there when you want more practice or that industry.</p>
+<p>Friday is a starting session. Compare the hours on the brief with the time you have left this week. For a hypothetical eight-hour brief, three hours on Friday leave five hours for the buffer or a later session. Use the first session to define the decision and a checkable deliverable.</p>
 <p>The companies are invented. The data are real and public, from other companies and countries, so each brief says what had to be assumed.</p>
 <h2>Working on your Mac</h2>
-<p>You need <a href="https://docs.astral.sh/uv/">uv</a> and the course folder. Install everything:</p>
+<p>Get the course folder from the repository using <strong>Code → Download ZIP</strong>, then unzip it. Install <a href="https://docs.astral.sh/uv/">uv</a>, the tool that sets up Python and the libraries used here. Open Terminal, type <code>cd </code> with a trailing space, drag the extracted folder into the window and press Return. This sets the directory for the commands below.</p>
+<p>Run this command in the directory containing <code>pyproject.toml</code>. It prepares a separate Python environment for the course.</p>
 <pre><code class="language-bash">uv sync
 </code></pre>
-<p>Open the notebooks:</p>
+<p>When the prompt returns without an error, launch JupyterLab, the browser editor for notebooks. Leave the terminal open during the session.</p>
 <pre><code class="language-bash">uv run jupyter lab notebooks
 </code></pre>
+<p>Open the notebook whose number matches the chapter. Make a copy before editing. Run the setup cell first. The course package <code>coursekit</code> reads prepared data and fetches certain files on first use, so keep an internet connection available. If Python cannot import the package, check that you launched JupyterLab with the command above from the course directory.</p>
+<p>At an exercise replace <code>raise NotImplementedError</code> with your calculation. Run the function cell and then the check below. A failed assertion means a condition in the check evaluated to false. Read the last line, test a smaller input and run both cells again.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Git keeps a history of your files. Remove private inputs and outputs before staging. An earlier commit retains them even if you later delete them. In a separate repository for your own work, <code>git status</code> lists changes, <code>git add analysis.ipynb</code> stages a file named <code>analysis.ipynb</code>, and <code>git commit -m &quot;Check forecast dates&quot;</code> records that selection locally. A ZIP download has no Git history. A push copies commits to a configured remote repository. Inspect the destination and remove private inputs and outputs before sharing.</p>
+</div></details>
 <h2>Working on a tablet or a borrowed computer</h2>
-<p>Press <strong>Open in Colab</strong> on any chapter. It runs in the browser and fetches the course by itself. Save a copy in your Drive before you start, or your changes are lost.</p>
+<p>Press <strong>Open in Colab</strong> on any chapter. It runs in the browser and fetches the course by itself. Save a copy in your Drive before you start. Run the setup cell. If it installs libraries and restarts Colab, run that cell again before continuing.</p>
 <h2>Rules that make it work</h2>
 <ol>
 <li><strong>Thirty minutes before the solution.</strong> The struggle is the part that stays.</li>
@@ -74,7 +82,12 @@
 <li><strong>Write the conclusion first.</strong> Every notebook starts with one sentence: what should someone do differently?</li>
 </ol>
 <h2>Move your progress to another device</h2>
-<p>Checkmarks and cards live in this browser. Save them to a file here and load it on the other device.</p>
+<p>Mark <strong>Done</strong> on the lesson or the plan. Checkmarks and card history stay in this browser profile for this site. Private browsing, clearing site data or switching devices can leave you with an empty plan. Your notebook files are separate.</p>
+<p>Choose <strong>Save progress to a file</strong> below. Transfer the JSON file to your other device and open this page there. Back up any existing progress first. <strong>Load progress</strong> replaces the local list and card history. Reload the plan to check your place.</p>
+<p><strong>Quick check.</strong> You imported the file and your code is missing. What should you open?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Open your saved notebook copy in JupyterLab or Drive. The progress file contains only completion marks and card history.</p>
+</div></details>
 <div class="row"><button class="btn" id="export" type="button">Save progress to a file</button> <label class="btn plain">Load progress <input id="import" type="file" accept="application/json" style="max-width:13rem"></label></div>
 <p id="import-msg" role="status"></p></main></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>

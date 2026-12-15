@@ -12,9 +12,18 @@
 <p>Thanks, Ben</p>
 </blockquote>
 <h2 id='what-you-have'>What you have</h2>
-<p>One file from the test: 64,000 customers, one row each. For every customer you have what was known before the e-mail (months since the last purchase, money spent in the past year, whether they bought men's or women's items, new or old customer, area, channel), which of the three groups they were randomly assigned to, and what happened in the next two weeks: did they visit the site, did they buy, how much did they spend.</p>
-<p>The data is real. It was published in 2008 by an analyst, Kevin Hillstrom, from a test run by an online retailer; the company and the owner here are invented. The amounts are US dollars. Two warnings: there is no column for gender, only for past purchases, and there is nothing after the two-week window.</p>
-<p>Budget: 10 to 14 hours. Deadline: 5 working days.</p>
+<p>Ben needs a rule for the autumn send and a dollar estimate he can use to decide whether to renew his e-mail tool. By the end you can:</p>
+<ul>
+<li>Check whether the recorded allocation is consistent with the test design.</li>
+<li>Estimate extra spend per customer and show its uncertainty.</li>
+<li>Convert extra spend into extra profit under stated assumptions.</li>
+<li>Choose a targeting rule on one group of customers and test it on a separate group.</li>
+</ul>
+<p>Use <a href="02-probability-by-simulation.html">resampling from Chapter 2</a>, <a href="04-goodness-of-fit-1.html">count tests from Chapter 4</a> and <a href="10-experiments.html">the e-mail experiment in Chapter 10</a>.</p>
+<p>There is one row per customer in a real online retailer's experiment, published by Kevin Hillstrom in 2008. Ridgeway Wear and Ben are fictional. An <strong>arm</strong> is an assigned experimental condition. Here the arms are men's e-mail, women's e-mail and no e-mail. The no-e-mail arm is the <strong>control</strong>, the condition used for comparison. <strong>Random allocation</strong> means chance determines which arm each customer enters. Here each arm was planned to have a one-in-three assignment probability.</p>
+<p>Before assignment the retailer knew purchase history, time since last purchase, past product types, new-customer status, area and channel. After assignment it recorded site visits, purchases and spend in US dollars over two weeks. A purchase records what someone bought, which could be for someone else. The experiment records neither customer gender nor behaviour beyond the two-week follow-up.</p>
+<p>The budget allows 10 to 14 hours over five working days.</p>
+<p>Run the setup and then follow the solution cells in order. <code>map</code> replaces the experiment's original labels with shorter arm names. Look for the three labels in <code>value_counts()</code> and check that the variables used to choose a message would be known before any send.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -33,41 +42,68 @@
 0       10  2) $100 - $200   142.44     1       0  Surburban       0   Phone      0           0    0.0  womens
 1        6  3) $200 - $350   329.08     1       1      Rural       1     Web      0           0    0.0    none
 2        7  2) $100 - $200   180.65     0       1  Surburban       1     Web      0           0    0.0  womens</pre></div>
+<p>The table has 64,000 customers and no missing cells. The area label spelled <code>Surburban</code> comes from the source. Keep its rows together when counting by area.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>Was the test really random, and how would you know?</summary><div class='fold'>
-<p>Count the three groups and compare what was known before the e-mail across them. If the groups differ before the e-mail, nothing after it can be read as an effect. Do this before computing any lift.</p>
+<details><summary>How would you audit an equal random split?</summary><div class='fold'>
+<p>Check the assigned counts against the planned split. Compare groups on facts measured before assignment. Chance produces some differences even in a valid experiment. Verify the assignment procedure and delivery records if possible, especially if a discrepancy is large.</p>
 </div></details>
-<details><summary>What is the outcome, and why is it awkward?</summary><div class='fold'>
-<p>Spend, per customer, for two weeks. Almost everybody spends nothing, and the few who buy spend very different amounts. A normal-theory interval on a mean of mostly zeros deserves suspicion. Use a bootstrap and say how many buyers there are in each group.</p>
+<details><summary>Who belongs in the spending average?</summary><div class='fold'>
+<p>Count every assigned customer, including people who spent zero. Spending among buyers alone describes a group whose membership the message may have changed.</p>
 </div></details>
-<details><summary>What does &quot;targeting&quot; mean when you only know past purchases?</summary><div class='fold'>
-<p>Ben wants men's e-mails for men. The file has no gender. It has &quot;bought men's items&quot; and &quot;bought women's items&quot;, and some customers bought both. A rule built on that is a rule about purchases, not about people.</p>
+<details><summary>What does targeting mean here?</summary><div class='fold'>
+<p>A targeting policy maps known customer attributes to an action. Here you can use past purchases and whether the customer is new. Ask whether the rule improves profit per eligible customer against sending the men's e-mail to everyone.</p>
 </div></details>
-<details><summary>How many groups are you allowed to look at?</summary><div class='fold'>
-<p>Each split by area, channel, newcomer or past spending gives a few more comparisons, and every comparison has a chance to look interesting. Decide beforehand which ones you will look at, and judge a targeting rule on customers it has not seen.</p>
+<details><summary>How many comparisons will you inspect?</summary><div class='fold'>
+<p>Each split adds opportunities to find an apparent winner by chance. Write down the planned comparisons. Keep customers used to choose actions separate from those used to evaluate the rule.</p>
 </div></details>
-<details><summary>What does an e-mail really cost?</summary><div class='fold'>
-<p>The tool costs half a cent per e-mail, and that is all Ben counts. Unsubscribes, people who stop opening, and the long-run effect are not in a two-week file. Say that the cost you use is the cost you can see.</p>
+<details><summary>Which costs can you include?</summary><div class='fold'>
+<p>Use Ben's per-message cost and contribution margin, the fraction of extra sales he retains before e-mail cost. Ask about the fixed tool fee and any other costs before signing off on renewal. A two-week file cannot measure fatigue or long-run lost sales.</p>
 </div></details>
+<p>Check allocation before using outcomes. Average spend over everyone assigned and compare each message with the same control. Price the extra spend, then test any targeting rule against a fixed send policy.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you need to know this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>How uncertain is extra spend?</td>
+<td>Resample customers within assigned arms</td>
+</tr>
+<tr>
+<td>Could the observed gap occur under no effect?</td>
+<td>Shuffle assignments under the randomization design</td>
+</tr>
+<tr>
+<td>Does a tailored send improve profit?</td>
+<td>Learn on one group and score on a held-out group</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='deliverable'>Deliverable</h2>
-<p>A one-page answer for Ben plus a notebook:</p>
+<p>Draft a one-page answer for Ben and a notebook:</p>
 <ol>
-<li><strong>The decision</strong>: who gets which e-mail, in one sentence at the top.</li>
-<li><strong>Money</strong>: expected extra profit per 1,000 e-mails and for the whole list, each with an interval, with margin, cost and list size written down.</li>
-<li><strong>How sure</strong>: what you checked (random assignment), what you could not show, and what test would settle it.</li>
-<li><strong>A table</strong> a non-technical person can read: group, customers, visit rate, purchase rate, spend per customer.</li>
-<li><strong>The code</strong>, rerunnable from the raw file.</li>
+<li>State who should get which e-mail in one sentence.</li>
+<li>Show expected extra profit and an interval per 1,000 sends and for the list. Include margin, send cost and list size.</li>
+<li>Report the allocation checks, limits of the evidence and the test you would run next.</li>
+<li>Give a readable table of arm, number assigned, visit rate, purchase rate and spend per customer.</li>
+<li>Supply code rerunnable from the raw file.</li>
 </ol>
 <p>Scoring (10 points):</p>
 <ul>
-<li><strong>2</strong> Random assignment is checked before any lift is computed.</li>
-<li><strong>2</strong> The lift in spend per customer has an interval that respects the many zeros, and is given per 1,000 e-mails in money.</li>
-<li><strong>2</strong> Targeting is judged on customers the rule has not seen, and the verdict follows the result.</li>
-<li><strong>2</strong> Assumptions (margin, cost, list size) are stated and the answer says what would change it.</li>
-<li><strong>2</strong> The memo starts with the action, has no jargon, and says what is not known.</li>
+<li><strong>2</strong> Check the assigned counts and pre-e-mail variables before estimating effects.</li>
+<li><strong>2</strong> Include all assigned customers in spend and resampling, and convert the estimate and interval to money per 1,000 e-mails.</li>
+<li><strong>2</strong> Compare the targeting rule against a fixed baseline on customers held aside from rule selection.</li>
+<li><strong>2</strong> State the assumptions and explain what could change the decision.</li>
+<li><strong>2</strong> Lead with the decision in plain language and describe what the test leaves open.</li>
 </ul>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>Was it random? Compare the group sizes, then compare what was known before the e-mail.</p>
+<h3>Check the allocation</h3>
+<p>How different can random groups look before the first e-mail? Suppose three arms get 9, 10 and 11 people when each was expected to get 10. The count differences are small. Pearson's chi-square from <a href="04-goodness-of-fit-1.html">Chapter 4</a> adds <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><msub><mi>O</mi><mi>j</mi></msub><mo>&#x02212;</mo><msub><mi>E</mi><mi>j</mi></msub><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup><mo>&#x0002F;</mo><msub><mi>E</mi><mi>j</mi></msub></mrow></math></span> over arms <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>j</mi></mrow></math></span>. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>O</mi><mi>j</mi></msub></mrow></math></span> is the observed count and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>E</mi><mi>j</mi></msub></mrow></math></span> is the planned expected count. The example gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>0</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>10</mn><mo>&#x0003D;</mo><mn>0.2</mn></mrow></math></span>.</p>
+<p>Next ask whether groups differ in what you knew beforehand. A <strong>standardized mean difference</strong> divides the difference between means by a common spread. Suppose the two groups' average time since purchase is 6 and 5 months, with standard deviations 2 and 2 months. The difference is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>6</mn><mo>&#x02212;</mo><mn>5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><msqrt><mrow><mo stretchy="false">&#x00028;</mo><msup><mn>2</mn><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mn>2</mn><mn>2</mn></msup><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn></mrow></msqrt><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span> in units of that common spread. The denominator is the square root of the average of the two group variances.</p>
+<p><code>stats.chisquare</code> compares the observed counts with equal counts by default. Its p-value is the reference probability of a count discrepancy at least this large under the equal split. The balance table subtracts the control's mean from each treatment mean. With a 0/1 variable such as past purchase of men's items, its mean gives a fraction of customers.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="nb">print</span><span class="p">(</span><span class="s2">"group sizes:"</span><span class="p">,</span> <span class="n">h</span><span class="o">.</span><span class="n">arm</span><span class="o">.</span><span class="n">value_counts</span><span class="p">()</span><span class="o">.</span><span class="n">to_dict</span><span class="p">(),</span> <span class="s2">"| equal-split test p ="</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">chisquare</span><span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">arm</span><span class="o">.</span><span class="n">value_counts</span><span class="p">())</span><span class="o">.</span><span class="n">pvalue</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
 <span class="n">pre</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"recency"</span><span class="p">:</span> <span class="n">h</span><span class="o">.</span><span class="n">recency</span><span class="p">,</span> <span class="s2">"history"</span><span class="p">:</span> <span class="n">h</span><span class="o">.</span><span class="n">history</span><span class="p">,</span> <span class="s2">"mens"</span><span class="p">:</span> <span class="n">h</span><span class="o">.</span><span class="n">mens</span><span class="p">,</span> <span class="s2">"womens"</span><span class="p">:</span> <span class="n">h</span><span class="o">.</span><span class="n">womens</span><span class="p">,</span> <span class="s2">"newbie"</span><span class="p">:</span> <span class="n">h</span><span class="o">.</span><span class="n">newbie</span><span class="p">,</span>
                     <span class="s2">"urban"</span><span class="p">:</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">zip_code</span> <span class="o">==</span> <span class="s2">"Urban"</span><span class="p">)</span> <span class="o">*</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"web"</span><span class="p">:</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">channel</span> <span class="o">==</span> <span class="s2">"Web"</span><span class="p">)</span> <span class="o">*</span> <span class="mi">1</span><span class="p">})</span>
@@ -82,7 +118,10 @@
 mens      0.007    0.008 -0.005   0.008  -0.001  0.002  0.011
 womens    0.005    0.007 -0.009   0.005   0.003 -0.002 -0.005
 largest standardised difference: 0.011</pre></div>
-<p>The three groups look like the same people. Now the outcome table.</p>
+<p>The equal-split p-value is 0.90. The largest absolute standardized mean difference is 0.011 among the printed variables. These checks give little reason to question the recorded split. They leave assignment logs, unmeasured variables and delivery records to separate checks.</p>
+<h3>Keep the zero-spend customers in the average</h3>
+<p>Would higher spend per buyer mean higher spend per person on the list? Try a hand example with dollar amounts. The mailed arm records 0, 0 and 12, while the control records 0, 0 and 6. The average across everyone is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>12</mn><mo>&#x0002F;</mo><mn>3</mn><mo>&#x0003D;</mo><mn>4</mn></mrow></math></span> for the mailed arm and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>6</mn><mo>&#x0002F;</mo><mn>3</mn><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> for the control. The difference is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>4</mn><mo>&#x02212;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> dollars per customer. Subtracting the two buyer-only means would give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>12</mn><mo>&#x02212;</mo><mn>6</mn><mo>&#x0003D;</mo><mn>6</mn></mrow></math></span> dollars per buyer, a different measure.</p>
+<p>The <strong>lift</strong> here is the absolute change from control, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover><mrow><mi>x</mi></mrow><mo stretchy="true">&#x000AF;</mo></mover><mi>a</mi></msub><mo>&#x02212;</mo><msub><mover><mrow><mi>x</mi></mrow><mo stretchy="true">&#x000AF;</mo></mover><mn>0</mn></msub></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover><mrow><mi>x</mi></mrow><mo stretchy="true">&#x000AF;</mo></mover><mi>a</mi></msub></mrow></math></span> is mean spend across all customers assigned to the e-mail and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mover><mrow><mi>x</mi></mrow><mo stretchy="true">&#x000AF;</mo></mover><mn>0</mn></msub></mrow></math></span> is the control mean. The same principle applies to the event rates. <code>groupby(&quot;arm&quot;).agg(...)</code> gathers one row per arm and takes the mean of the 0/1 visit and purchase columns. Buyer counts sum the purchase flags.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">t</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"arm"</span><span class="p">)</span><span class="o">.</span><span class="n">agg</span><span class="p">(</span><span class="n">customers</span><span class="o">=</span><span class="p">(</span><span class="s2">"spend"</span><span class="p">,</span> <span class="s2">"size"</span><span class="p">),</span> <span class="n">visit</span><span class="o">=</span><span class="p">(</span><span class="s2">"visit"</span><span class="p">,</span> <span class="s2">"mean"</span><span class="p">),</span> <span class="n">purchase</span><span class="o">=</span><span class="p">(</span><span class="s2">"conversion"</span><span class="p">,</span> <span class="s2">"mean"</span><span class="p">),</span> <span class="n">spend</span><span class="o">=</span><span class="p">(</span><span class="s2">"spend"</span><span class="p">,</span> <span class="s2">"mean"</span><span class="p">),</span> <span class="n">buyers</span><span class="o">=</span><span class="p">(</span><span class="s2">"conversion"</span><span class="p">,</span> <span class="s2">"sum"</span><span class="p">))</span>
 <span class="n">t</span><span class="p">[</span><span class="s2">"spend_per_buyer"</span><span class="p">]</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">h</span><span class="o">.</span><span class="n">spend</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"arm"</span><span class="p">)</span><span class="o">.</span><span class="n">spend</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">t</span><span class="o">.</span><span class="n">loc</span><span class="p">[[</span><span class="s2">"none"</span><span class="p">,</span> <span class="s2">"mens"</span><span class="p">,</span> <span class="s2">"womens"</span><span class="p">]]</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
@@ -93,7 +132,53 @@ none        21306  0.1062    0.0057  0.6528     122         114.0027
 mens        21307  0.1828    0.0125  1.4226     267         113.5269
 womens      21387  0.1514    0.0088  1.0772     189         121.8948
 share of customers who spent anything: 0.9 %</pre></div>
-<p>The lift per customer, with a bootstrap interval, and a permutation test for the men's e-mail against nothing.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Arm</th>
+<th style="text-align:right">Assigned</th>
+<th style="text-align:right">Visit rate</th>
+<th style="text-align:right">Purchase rate</th>
+<th style="text-align:right">Spend per assigned customer</th>
+<th style="text-align:right">Buyers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>None</td>
+<td style="text-align:right">21,306</td>
+<td style="text-align:right">10.62%</td>
+<td style="text-align:right">0.57%</td>
+<td style="text-align:right">$0.6528</td>
+<td style="text-align:right">122</td>
+</tr>
+<tr>
+<td>Men's</td>
+<td style="text-align:right">21,307</td>
+<td style="text-align:right">18.28%</td>
+<td style="text-align:right">1.25%</td>
+<td style="text-align:right">$1.4226</td>
+<td style="text-align:right">267</td>
+</tr>
+<tr>
+<td>Women's</td>
+<td style="text-align:right">21,387</td>
+<td style="text-align:right">15.14%</td>
+<td style="text-align:right">0.88%</td>
+<td style="text-align:right">$1.0772</td>
+<td style="text-align:right">189</td>
+</tr>
+</tbody>
+</table></div>
+<p>Only 0.9% spent anything. Look at the purchase rate and the separately printed spend per buyer. For the men's message, the purchase rate is higher while buyer spend is close to control. Buyer-only figures are descriptive because the messages can affect who buys.</p>
+<p><strong>Quick check.</strong> A customer receives an e-mail and spends nothing. Where does that customer appear in the lift calculation?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Their zero goes into the assigned arm's sum and they count as one person in its denominator. Both contributions matter when you estimate dollars per person you could mail.</p>
+</div></details>
+<h3>Separate uncertainty from a test of no effect</h3>
+<p>A <strong>bootstrap</strong> repeatedly draws customers from the observed groups, allowing the same customer to be drawn again. From the mailed example 0, 0, 12 you could draw 0, 12, 12, giving <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>24</mn><mo>&#x0002F;</mo><mn>3</mn><mo>&#x0003D;</mo><mn>8</mn></mrow></math></span> dollars for one resampled mean. A separate draw from control gives its mean. Repeating the difference shows how sensitive the lift is to which customers appear. The percentile interval uses the central range of these resampled differences. A 95% confidence interval comes from a procedure designed to cover the true lift in about 95% of repeated studies under its assumptions.</p>
+<p>A <strong>permutation test</strong> rearranges exchangeable labels under the null hypothesis, the reference claim. Here the sharp null says the men's message changes no individual's spend compared with no e-mail. Shuffle the pooled outcomes and then cut at the original arm size to simulate reallocating them. Compare the absolute observed gap with the shuffled gaps for a two-sided test. A shuffle tests no effect. The bootstrap estimates sampling variation at the observed arm distributions.</p>
+<p><code>rng.choice</code> samples with replacement by default. <code>np.percentile</code> gets the two bootstrap endpoints. The cell continues with the same seeded generator for the shuffles. It also subtracts women's from men's directly. A <strong>standard error</strong> measures how much an estimate would vary over repeated samples. For independent arms, add the estimated variances of their means and take the square root.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">2024</span><span class="p">)</span>
 <span class="n">spend</span> <span class="o">=</span> <span class="p">{</span><span class="n">a</span><span class="p">:</span> <span class="n">h</span><span class="o">.</span><span class="n">spend</span><span class="p">[</span><span class="n">h</span><span class="o">.</span><span class="n">arm</span> <span class="o">==</span> <span class="n">a</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"none"</span><span class="p">,</span> <span class="s2">"mens"</span><span class="p">,</span> <span class="s2">"womens"</span><span class="p">]}</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">lift</span><span class="p">(</span><span class="n">arm</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">3000</span><span class="p">):</span>
@@ -115,7 +200,38 @@ share of customers who spent anything: 0.9 %</pre></div>
 womens: lift 0.424 dollars per customer, 95% interval 0.165 to 0.675
 permutation p, men&#x27;s vs nothing: 0.0002 (5,000 shuffles; this is the smallest value it can give)
 men&#x27;s minus women&#x27;s: 0.345 +- 0.160 (z = 2.2)</pre></div>
-<p>Now money. The assumptions are Ben's own: margin 40%, 0.5 cents per e-mail, a list of 50,000. Chapter 10 gets 221 dollars of profit per 1,000 e-mails because it assumes a 30% margin and one cent per e-mail, so here the margin and the cost are the assumptions that differ, and the figure is 303.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Contrast</th>
+<th style="text-align:right">Extra dollars per assigned customer</th>
+<th>Uncertainty</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Men's vs none</td>
+<td style="text-align:right">0.770</td>
+<td>95% bootstrap interval 0.500 to 1.061</td>
+</tr>
+<tr>
+<td>Women's vs none</td>
+<td style="text-align:right">0.424</td>
+<td>95% bootstrap interval 0.165 to 0.675</td>
+</tr>
+<tr>
+<td>Men's vs women's</td>
+<td style="text-align:right">0.345</td>
+<td>Standard error 0.160</td>
+</tr>
+</tbody>
+</table></div>
+<p>The permutation p-value prints as 0.0002. With the observed test included by the add-one rule, the smallest reportable value is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>5</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>, so this run has reached its resolution.</p>
+<p>The direct comparison is around 2.2 standard errors above zero. This gives some evidence for men's over women's, with more uncertainty than the comparison of men's against no send. The intervals against control do not provide the interval for the direct difference.</p>
+<h3>Translate sales into profit</h3>
+<p><strong>Incremental spend</strong> is extra sales relative to the no-send group. The <strong>margin</strong> is the share of those sales left after the cost of the goods. <strong>Incremental profit</strong> here subtracts the e-mail cost from that contribution. At a 40% margin, an extra $0.02 per recipient contributes $0.008 before the $0.005 send cost. The net is $0.003 per send, or $150 for 50,000 sends before fixed costs. Apply the same arithmetic to the interval endpoints to show how uncertainty in spend carries through to profit.</p>
+<p>For Ben, use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi><mo stretchy="false">&#x00028;</mo><mi>m</mi><mi>d</mi><mo>&#x02212;</mo><mi>c</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>N</mi></mrow></math></span> e-mails, margin <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi></mrow></math></span>, absolute spend lift <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>d</mi></mrow></math></span> in dollars per customer and cost <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>c</mi></mrow></math></span> in dollars per send. With positive margin and fixed cost, apply the same calculation to each endpoint of the lift interval. Ben's assumptions are 40%, $0.005 and a 50,000-person list.</p>
+<p>The cell stores the point and interval endpoints in one array per arm. It scales those dollars per person to dollars per thousand, then applies margin and cost. The plot shows the point estimates with the converted intervals.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">MARGIN</span><span class="p">,</span> <span class="n">COST</span><span class="p">,</span> <span class="n">LIST</span> <span class="o">=</span> <span class="mf">0.40</span><span class="p">,</span> <span class="mf">0.005</span><span class="p">,</span> <span class="mi">50_000</span>
 <span class="n">money</span> <span class="o">=</span> <span class="p">{}</span>
 <span class="k">for</span> <span class="n">arm</span><span class="p">,</span> <span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">ci</span><span class="p">)</span> <span class="ow">in</span> <span class="n">res</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
@@ -139,7 +255,55 @@ men&#x27;s minus women&#x27;s: 0.345 +- 0.160 (z = 2.2)</pre></div>
 womens: extra revenue 424 dollars per 1,000 e-mails; extra profit 165 (95% interval 61 to 265)
 if the margin were 20% instead: 149 dollars of profit per 1,000 men&#x27;s e-mails
 whole list of 50,000, men&#x27;s e-mail: 15,147 dollars of extra profit (interval 9,755 to 20,965)</pre><figure><img loading='lazy' src='img/B03-who-gets-the-email-9-1.png' alt='Chart: Both e-mails pay; the men'></figure></div>
-<p>Targeting. The first look: lift by what customers bought before, with its uncertainty.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Send</th>
+<th style="text-align:right">Extra sales per 1,000</th>
+<th style="text-align:right">Extra profit per 1,000</th>
+<th style="text-align:right">95% interval for extra profit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Men's</td>
+<td style="text-align:right">$770</td>
+<td style="text-align:right">$303</td>
+<td style="text-align:right">$195 to $419</td>
+</tr>
+<tr>
+<td>Women's</td>
+<td style="text-align:right">$424</td>
+<td style="text-align:right">$165</td>
+<td style="text-align:right">$61 to $265</td>
+</tr>
+</tbody>
+</table></div>
+<p>At a 20% margin, men's e-mail gives about $149 extra profit per thousand. Chapter 10's $221 per thousand uses a 30% margin and a one-cent cost. The assumptions explain why the same study yields a different quote.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Men's e-mail projection</th>
+<th style="text-align:right">Extra profit (USD)</th>
+<th style="text-align:right">95% interval (USD)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full list, 50,000 sends</td>
+<td style="text-align:right">15,147</td>
+<td style="text-align:right">9,755 to 20,965</td>
+</tr>
+<tr>
+<td>Random 10% control, 45,000 sends</td>
+<td style="text-align:right">about 13,600</td>
+<td style="text-align:right">about 8,800 to 18,900</td>
+</tr>
+</tbody>
+</table></div>
+<p>Multiply the full-list figures by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>45</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn><mo>&#x0002F;</mo><mn>50</mn><mrow><mo>&#x0002C;</mo></mrow><mn>000</mn><mo>&#x0003D;</mo><mn>0.9</mn></mrow></math></span> for the second row and round to the nearest hundred dollars. Both projections apply spring-test effects to Ben's autumn list. The intervals cover estimated lift under fixed cost and margin, with additional uncertainty from the new audience, season and later customer behaviour. Subtract the fixed renewal fee to assess the tool.</p>
+<h3>Explore segments, then test the decision</h3>
+<p>Past purchases can suggest which content to try. They are separate from customer gender. <code>np.select</code> checks the “bought both” condition first so that these customers land in one group. <code>lift_se</code> uses the same all-person lift in each group and reports its standard error. <code>pivot</code> puts the two e-mails in adjacent columns for easy comparison.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">h</span><span class="p">[</span><span class="s2">"buyer"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">select</span><span class="p">([(</span><span class="n">h</span><span class="o">.</span><span class="n">mens</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">womens</span> <span class="o">==</span> <span class="mi">1</span><span class="p">),</span> <span class="n">h</span><span class="o">.</span><span class="n">mens</span> <span class="o">==</span> <span class="mi">1</span><span class="p">,</span> <span class="n">h</span><span class="o">.</span><span class="n">womens</span> <span class="o">==</span> <span class="mi">1</span><span class="p">],</span> <span class="p">[</span><span class="s2">"bought both"</span><span class="p">,</span> <span class="s2">"men's only"</span><span class="p">,</span> <span class="s2">"women's only"</span><span class="p">],</span> <span class="s2">"neither"</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">lift_se</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">arm</span><span class="p">):</span>
     <span class="n">a</span><span class="p">,</span> <span class="n">c</span> <span class="o">=</span> <span class="n">df</span><span class="o">.</span><span class="n">spend</span><span class="p">[</span><span class="n">df</span><span class="o">.</span><span class="n">arm</span> <span class="o">==</span> <span class="n">arm</span><span class="p">],</span> <span class="n">df</span><span class="o">.</span><span class="n">spend</span><span class="p">[</span><span class="n">df</span><span class="o">.</span><span class="n">arm</span> <span class="o">==</span> <span class="s2">"none"</span><span class="p">]</span>
@@ -180,7 +344,14 @@ bought both   1.82   0.16  0.68   0.50
 men&#x27;s only    0.68   0.28  0.22   0.21
 women&#x27;s only  0.62   0.63  0.18   0.17
 4 of 32 subgroup comparisons look different at 5%; luck alone would give about 1.6</pre><figure><img loading='lazy' src='img/B03-who-gets-the-email-11-1.png' alt='Chart: Most segment intervals overlap, so segments cannot be ranked'></figure></div>
-<p>The honest test of a targeting rule: build it on one half of the customers, judge it on the other half, many times. Cells are past purchases times new or old. Because assignment was random, the profit of a rule can be estimated on held-out customers by counting only those whose random group matches what the rule chooses.</p>
+<p>Among past buyers of women's items only, the lifts are $0.62 for the men's message and $0.63 for the women's message. The sampling variation is large compared with that difference. The plotted bands are approximate 95% intervals for each lift against control. Comparing e-mails or comparing groups requires a direct contrast.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The exploratory scan checks past purchase group, new status, channel, area and prior spend band. It compares each subgroup's lift with the lift in its complement, using the difference divided by the combined standard error. Four of 32 comparisons cross the approximate 5% cutoff. Under correctly calibrated tests and no subgroup differences, the expected count is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>32</mn><mo>&#x000D7;</mo><mn>0.05</mn><mo>&#x0003D;</mo><mn>1.6</mn></mrow></math></span>. The comparisons overlap in people, and the scan gives no adjusted significance claim.</p>
+</div></details>
+<h3>Estimate policy value on held-out customers</h3>
+<p>A <strong>cell</strong> here is a group with the same past-purchase category and new-customer status. On one half of the customers, choose the action with highest observed average profit in each cell. The other half is the <strong>held-out group</strong>. Its outcomes stay out of the choice and are used to score the fixed rule. For example, if the first half favors women's e-mail for customers who previously bought women's items only, keep that choice fixed while scoring the second half. <strong>Policy value</strong> is expected profit per eligible person under the rule, including people it would leave unmailed.</p>
+<p>How can you score a rule that would send a different message from the one a customer actually received? The random assignment supplies a sample of matches. With three equally likely arms, each person has a one-in-three chance of receiving the rule's action. Count a matching person's profit three times to represent those random assignments. For a toy test with six people and two matches yielding $2 and $4, the estimate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo>&#x0002B;</mo><mn>4</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>6</mn><mo>&#x0003D;</mo><mn>3</mn></mrow></math></span> dollars per eligible person. A nonmatch contributes zero to the weighted sum and still counts in its denominator.</p>
+<p><code>groupby</code> and <code>unstack</code> make a table of mean profits by cell and arm. <code>idxmax(axis=1)</code> finds the highest-mean arm along each row. In the held-out half, <code>map</code> looks up the chosen arm, and <code>policy_value</code> multiplies the matching sum by three before dividing by the full test size. The original comparison uses the observed mean of the held-out men's arm as the baseline. The supplementary comparison scores men's-to-all with the same three-times weighting as the targeted rule on the same splits. Both weighted estimates divide by the full test size, so the two policies use the same assignment probabilities and denominator.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">h</span><span class="p">[</span><span class="s2">"profit"</span><span class="p">]</span> <span class="o">=</span> <span class="n">MARGIN</span> <span class="o">*</span> <span class="n">h</span><span class="o">.</span><span class="n">spend</span> <span class="o">-</span> <span class="n">COST</span> <span class="o">*</span> <span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">arm</span> <span class="o">!=</span> <span class="s2">"none"</span><span class="p">)</span>
 <span class="n">h</span><span class="p">[</span><span class="s2">"cell"</span><span class="p">]</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">buyer</span> <span class="o">+</span> <span class="s2">" | "</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">newbie</span> <span class="o">==</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"new"</span><span class="p">,</span> <span class="s2">"old"</span><span class="p">)</span>
 <span class="n">arms</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"none"</span><span class="p">,</span> <span class="s2">"mens"</span><span class="p">,</span> <span class="s2">"womens"</span><span class="p">]</span>
@@ -190,13 +361,21 @@ women&#x27;s only  0.62   0.63  0.18   0.17
     <span class="n">chosen</span> <span class="o">=</span> <span class="n">test</span><span class="o">.</span><span class="n">cell</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">rule</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">test</span><span class="o">.</span><span class="n">profit</span><span class="p">[</span><span class="n">test</span><span class="o">.</span><span class="n">arm</span> <span class="o">==</span> <span class="n">chosen</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">test</span><span class="p">)</span> <span class="o">/</span> <span class="mi">3</span><span class="p">)</span>      <span class="c1"># each customer had a 1 in 3 chance of the matching group</span>
 <span class="n">gains</span><span class="p">,</span> <span class="n">v_rule</span><span class="p">,</span> <span class="n">v_mens</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[],</span> <span class="p">[]</span>
+<span class="n">v_mens_weighted</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="n">mens_to_all</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="s2">"mens"</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">h</span><span class="o">.</span><span class="n">cell</span><span class="o">.</span><span class="n">unique</span><span class="p">())</span>
 <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">200</span><span class="p">):</span>
     <span class="n">idx</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">permutation</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">h</span><span class="p">));</span> <span class="n">train</span><span class="p">,</span> <span class="n">test</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">idx</span><span class="p">[:</span><span class="mi">32000</span><span class="p">]],</span> <span class="n">h</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">idx</span><span class="p">[</span><span class="mi">32000</span><span class="p">:]]</span>
     <span class="n">rule</span> <span class="o">=</span> <span class="n">best_arm</span><span class="p">(</span><span class="n">train</span><span class="p">)</span>
     <span class="n">v_rule</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">policy_value</span><span class="p">(</span><span class="n">test</span><span class="p">,</span> <span class="n">rule</span><span class="p">));</span> <span class="n">v_mens</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">test</span><span class="o">.</span><span class="n">profit</span><span class="p">[</span><span class="n">test</span><span class="o">.</span><span class="n">arm</span> <span class="o">==</span> <span class="s2">"mens"</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">());</span> <span class="n">gains</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">v_rule</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">v_mens</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+    <span class="n">v_mens_weighted</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">policy_value</span><span class="p">(</span><span class="n">test</span><span class="p">,</span> <span class="n">mens_to_all</span><span class="p">))</span>
 <span class="n">gains</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">gains</span><span class="p">)</span>
+<span class="n">weighted_gains</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">v_rule</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">v_mens_weighted</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"men's e-mail to everyone: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">v_mens</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> dollars profit per customer; targeted rule: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">v_rule</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"rule minus men's-to-all: mean </span><span class="si">{</span><span class="n">gains</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, middle 90% of splits </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">percentile</span><span class="p">(</span><span class="n">gains</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">percentile</span><span class="p">(</span><span class="n">gains</span><span class="p">,</span><span class="w"> </span><span class="mi">95</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">; rule wins in </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">gains</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="si">:</span><span class="s2">.0%</span><span class="si">}</span><span class="s2"> of splits"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"men's-to-all with the same weights: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">v_mens_weighted</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> dollars profit per customer"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"common weights, rule minus men's-to-all: mean </span><span class="si">{</span><span class="n">weighted_gains</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">, "</span>
+      <span class="sa">f</span><span class="s2">"middle 90% of splits </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">percentile</span><span class="p">(</span><span class="n">weighted_gains</span><span class="p">,</span><span class="w"> </span><span class="mi">5</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> to </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">percentile</span><span class="p">(</span><span class="n">weighted_gains</span><span class="p">,</span><span class="w"> </span><span class="mi">95</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">. "</span>
+      <span class="sa">f</span><span class="s2">"Rule wins in </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">weighted_gains</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">0</span><span class="p">)</span><span class="si">:</span><span class="s2">.0%</span><span class="si">}</span><span class="s2"> of splits"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">best_arm</span><span class="p">(</span><span class="n">h</span><span class="p">)</span><span class="o">.</span><span class="n">to_string</span><span class="p">())</span>
 
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
@@ -204,38 +383,125 @@ women&#x27;s only  0.62   0.63  0.18   0.17
 <span class="n">ax</span><span class="o">.</span><span class="n">axvline</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"Targeted rule minus men's e-mail to everyone (dollars of profit per customer, held-out half)"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"Number of random splits"</span><span class="p">)</span>
-<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Targeting does not beat men's e-mail to everyone"</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Original comparison across the 200 splits"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre><pre class='out'>men&#x27;s e-mail to everyone: 0.558 dollars profit per customer; targeted rule: 0.518
 rule minus men&#x27;s-to-all: mean -0.040, middle 90% of splits -0.137 to 0.032; rule wins in 26% of splits
+men&#x27;s-to-all with the same weights: 0.557 dollars profit per customer
+common weights, rule minus men&#x27;s-to-all: mean -0.040, middle 90% of splits -0.139 to 0.033. Rule wins in 24% of splits
 cell
 bought both | new       mens
 bought both | old       mens
 men&#x27;s only | new        mens
 men&#x27;s only | old        mens
 women&#x27;s only | new    womens
-women&#x27;s only | old      mens</pre><figure><img loading='lazy' src='img/B03-who-gets-the-email-13-1.png' alt='Chart: Targeting does not beat men'></figure></div>
-<p>How big would a test have to be to settle a small targeting difference?</p>
+women&#x27;s only | old      mens</pre><figure><img loading='lazy' src='img/B03-who-gets-the-email-13-1.png' alt='Chart: Original comparison across the 200 splits'></figure></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Held-out result across 200 splits</th>
+<th style="text-align:right">Original comparison</th>
+<th style="text-align:right">Same weights for both policies</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Men's to all, profit per eligible customer</td>
+<td style="text-align:right">$0.558</td>
+<td style="text-align:right">$0.557</td>
+</tr>
+<tr>
+<td>Targeted rule, profit per eligible customer</td>
+<td style="text-align:right">$0.518</td>
+<td style="text-align:right">$0.518</td>
+</tr>
+<tr>
+<td>Average targeted minus men's</td>
+<td style="text-align:right">−$0.040</td>
+<td style="text-align:right">−$0.040</td>
+</tr>
+<tr>
+<td>Middle 90% of split differences</td>
+<td style="text-align:right">−$0.137 to +$0.032</td>
+<td style="text-align:right">−$0.139 to +$0.033</td>
+</tr>
+<tr>
+<td>Splits with a positive difference</td>
+<td style="text-align:right">26%</td>
+<td style="text-align:right">24%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Both comparisons put targeting about four cents per eligible customer below men's-to-all on average. Profit levels and differences are rounded separately. The middle 90% describes variation across overlapping splits of the same experiment. A confidence interval for the policy difference would require accounting for the shared data.</p>
+<p>The rule fit to all rows chooses women's only for new customers who previously bought women's items only. That printed rule has used everyone's outcomes. Its value on those same rows would overstate the evidence for targeting. The held-out comparisons give no reason to replace men's to all with this learned rule.</p>
+<p><strong>Quick check.</strong> Can you route the men's e-mail to customers identified as men by this file?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The file records past purchases by product type and has no customer gender. You can test a rule based on prior purchases.</p>
+</div></details>
+<h3>Size a follow-up experiment</h3>
+<p><strong>Power</strong> is the probability of detecting a specified effect under the assumed model and test. Ben needs to choose a smallest difference worth acting on. If the noise stays the same, detecting half the difference requires about four times as many customers per arm.</p>
+<p>The cell uses the overall spend standard deviation, <code>sd</code>, as a planning estimate of per-person noise. It computes a sample size for each of two target differences, in dollars per customer. Read <code>len(h) // 3</code> as the original test's approximate size per arm.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">sd</span> <span class="o">=</span> <span class="n">h</span><span class="o">.</span><span class="n">spend</span><span class="o">.</span><span class="n">std</span><span class="p">()</span>
 <span class="k">for</span> <span class="n">delta</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="mf">0.15</span><span class="p">):</span>
     <span class="n">n</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">((</span><span class="mf">1.96</span> <span class="o">+</span> <span class="mf">0.84</span><span class="p">)</span> <span class="o">*</span> <span class="n">sd</span> <span class="o">/</span> <span class="n">delta</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"to detect </span><span class="si">{</span><span class="n">delta</span><span class="si">}</span><span class="s2"> dollars per customer between two e-mails (80% power, 5%): about </span><span class="si">{</span><span class="n">n</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2"> customers per group; the whole test had </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">h</span><span class="p">)</span><span class="w"> </span><span class="o">//</span><span class="w"> </span><span class="mi">3</span><span class="si">:</span><span class="s2">,.0f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>to detect 0.3 dollars per customer between two e-mails (80% power, 5%): about 39,391 customers per group; the whole test had 21,333
 to detect 0.15 dollars per customer between two e-mails (80% power, 5%): about 157,563 customers per group; the whole test had 21,333</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Spend difference to detect</th>
+<th style="text-align:right">Planned customers per arm</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>$0.30</td>
+<td style="text-align:right">39,391</td>
+</tr>
+<tr>
+<td>$0.15</td>
+<td style="text-align:right">157,563</td>
+</tr>
+</tbody>
+</table></div>
+<p>The experiment had about 21,333 in each arm. Segment-specific comparisons generally use even fewer observations. A 10% no-send group on Ben's current list is a way to measure his overall send effect, with a separate power calculation needed for the actual split and any targeting comparison.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>For two equally sized arms, the standard error of a mean difference is approximately <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi><msqrt><mrow><mn>2</mn><mo>&#x0002F;</mo><mi>n</mi></mrow></msqrt></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> is the common spend standard deviation and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> is customers per arm. Use <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x0003D;</mo><mn>2</mn><mo stretchy="false">[</mo><mo stretchy="false">&#x00028;</mo><mn>1.96</mn><mo>&#x0002B;</mo><mn>0.84</mn><mo stretchy="false">&#x00029;</mo><mi>s</mi><mo>&#x0002F;</mo><mi>&#x003B4;</mi><msup><mo stretchy="false">]</mo><mn>2</mn></msup></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B4;</mi></mrow></math></span> is the target difference. The two normal cutoffs come from a two-sided 5% test and 80% power. This is a planning approximation for independent rows with comparable variance in the two arms.</p>
+</div></details>
 <details><summary>Memo to the client</summary><div class='fold'>
-<p><strong>What to do.</strong> Send the men's e-mail to your whole list in the autumn. Do not split the list by customer type yet. Keep paying for the e-mail tool: on your numbers it pays for itself many times over. Keep a random 10% of the list as a no-e-mail group, so the next test can answer the questions this one could not.</p>
-<p><strong>The money.</strong> Assumptions: margin 40%, half a cent per e-mail, a list of 50,000. In the spring test, the men's e-mail brought in 77 cents more per customer than sending nothing (interval 50 to 106 cents). For every 1,000 e-mails that is about 770 dollars of extra sales and about 303 dollars of extra profit after the e-mail cost (interval 195 to 419). For the whole list: about 15,100 dollars of extra profit (interval 9,800 to 21,000). The women's e-mail also paid, but less: about 165 dollars of extra profit per 1,000 e-mails (interval 61 to 265). Men's beats women's by 35 cents per customer; that is likely but not certain (about 2 standard errors).</p>
-<p><strong>Who gets which.</strong> We tried to build a rule that picks the men's, the women's or no e-mail by what customers bought before and whether they are new. We judged it on customers it had not seen, 200 times. It did not beat sending the men's e-mail to everybody: on average it was 4 cents per customer worse. Some groups look like they prefer one e-mail: 4 of 32 comparisons stand out, where luck alone would give about 1.6. That is a hint, not proof, because the intervals overlap and the rule built on it did not hold up. The e-mail costs so little that even a weak response is worth sending.</p>
-<p><strong>What is not known.</strong> We see two weeks after one send. We do not know whether people unsubscribe, get tired or buy less later. The file has no gender, only past purchases, so &quot;men's to men&quot; cannot be done. Customers are from a retailer's test published in 2008, not yours. If your margin is 20% instead of 40%, the men's e-mail still earns about 149 dollars per 1,000 e-mails; the decision does not change. To learn about segments you need a test of roughly 40,000 customers per group for a difference of 30 cents, and far more for smaller ones.</p>
+<p><strong>What to do.</strong> Use the men's e-mail as the default and randomly leave 10% of your list unmailed so you can measure what happens at your shop. The tested purchase-history rule earned less on average than using the men's message for everyone.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Spring test, per 1,000 sends</th>
+<th style="text-align:right">Extra profit</th>
+<th style="text-align:right">Estimated range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Men's</td>
+<td style="text-align:right">$303</td>
+<td style="text-align:right">$195 to $419</td>
+</tr>
+<tr>
+<td>Women's</td>
+<td style="text-align:right">$165</td>
+<td style="text-align:right">$61 to $265</td>
+</tr>
+</tbody>
+</table></div>
+<p>These figures use your 40% margin and half-cent cost. For a full 50,000-person send, the men's projection is about $15,100, with an estimated range of $9,800 to $21,000. With a tenth of the list unmailed, 45,000 sends are projected to yield about $13,600, with an estimated range of $8,800 to $18,900. Compare that expected contribution against your fixed renewal fee.</p>
+<p>The estimate comes from another retailer's test and covers two weeks. Your customers may respond differently. We cannot see later sales or unsubscribes. Past purchases tell us what somebody bought. A larger test designed to compare the two messages directly would give a better basis for deciding whether to target by purchase history.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These figures are assumptions to adapt, not market facts. A first analysis of an A/B test for a small shop might take 10 to 14 hours, so about USD 500 to 900 (an assumption: hours x your rate), fixed. Offer a second, separately priced piece: designing and sizing the next test with a permanent hold-out group, which is where the segment question gets answered.</p>
-<p>Say no to:</p>
+<p>A fixed quote of USD 500 to 900 for 10 to 14 hours is an assumption for this analysis. Price design and sizing of the follow-up separately, including the no-send group and the decision it should inform.</p>
 <ul>
-<li><strong>A promise about segments.</strong> The data does not support one. Offer the test that would.</li>
-<li><strong>&quot;How much will this make&quot; as one number.</strong> Always give the interval and the three assumptions that produce it.</li>
-<li><strong>Using the whole list as if it were the test.</strong> The test customers are a sample from another company's list. Your result for Ben's list is an estimate, not a measurement.</li>
-<li><strong>Machine learning for its own sake.</strong> A model is only worth building when it beats &quot;mail everybody&quot; on customers it has not seen.</li>
+<li>Base claims about smaller groups on a planned comparison with enough customers.</li>
+<li>Give a range with margin, send cost and list size whenever you quote a profit projection.</li>
+<li>Treat the other retailer's result as the basis of a projection and use Ben's own random comparison to measure his outcome.</li>
+<li>Require a targeting model to beat the fixed send rule on customers held aside before putting it into use.</li>
 </ul>
 <div class='ends'><a href='B02-best-customers.html'>Previous: Who are our best customers, and why did sales fall?</a><a href='B04-who-to-call-first.html'>Next: Who do we call first?</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>

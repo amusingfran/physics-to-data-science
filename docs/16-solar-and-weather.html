@@ -5,9 +5,39 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--satellite)'><p class='facts'>Week 17, about 22 hours</p><h1>Sun and weather for energy</h1><p>Turn nineteen years of simulated solar output into kilowatt-hours per kilowatt-peak, a P50 and a P90 you can defend, and an honest statement of what so few yearly totals can and cannot tell you.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/16-solar-and-weather.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/16-solar-and-weather.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='16-solar-and-weather'> Done</label></div></div><div class='wrap' style='--p:var(--satellite)'><main><h2 id='the-problem'>The problem</h2>
-<p>A small food factory in Monterrey wants to put solar panels on its roof and has asked a bank for a loan. The bank does not want to hear &quot;about 1,600 kWh per kilowatt&quot;. It wants two numbers: the energy you expect in a normal year (P50) and the energy you can count on in nine years out of ten (P90), because the loan payments do not shrink when the year is cloudy.</p>
-<p>You have no meter on the roof yet. You have a nineteen-year simulation of a 1 kWp array at that location, and seven years of hourly weather. This chapter turns that into units a finance person can use, gives P50 and P90 with an honest error bar, asks whether a normal curve is acceptable for nineteen yearly totals (it is not testable in any strong sense), builds a small next-day model, and ends with a payback calculation whose assumptions are on the page.</p>
+<p>A food factory in Monterrey is considering rooftop solar and needs to decide how much it can borrow. Loan payments continue in cloudy years. The lender wants a typical year and a low-yield year for its planning. The factory also wants to know whether tomorrow's production is predictable and how long the investment would take to recover.</p>
+<p>Start with energy generated per unit of installed capacity. That ratio lets you compare roofs of different sizes. Estimating the bill saving takes another step because the value of a unit of electricity can depend on when the factory uses it. By the end you can</p>
+<ul>
+<li>compute specific yield and performance ratio from hourly values,</li>
+<li>estimate a low annual yield and show how uncertain it is,</li>
+<li>compare next-day forecasts using only information available when they are issued,</li>
+<li>calculate payback and discounted value under stated price and cost assumptions.</li>
+</ul>
+<p>Review <a href="03-least-squares-nist.html">least squares</a>, <a href="04-goodness-of-fit-1.html">power and refitted tests</a>, and <a href="12-forecasting-load.html">time-based forecast evaluation</a>.</p>
 <h2 id='the-data'>The data</h2>
+<p>Both files have one row per hour. PVGIS simulates a 1 kWp array. <strong>kWp</strong>, or kilowatt-peak, measures rated power under reference sunlight of 1 kW/m² and cell temperature of 25 °C. Open-Meteo supplies hourly weather. Both use ERA5 <strong>reanalysis</strong>, a reconstruction of past weather that combines measurements with an atmospheric model.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Table</th>
+<th>Time stamp in UTC</th>
+<th>What to inspect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pv</code></td>
+<td>Middle of the hour</td>
+<td>Simulated power in W, sunlight on the tilted array in W/m², air temperature and wind</td>
+</tr>
+<tr>
+<td><code>wx</code></td>
+<td>End of the hour for the accumulated radiation interval</td>
+<td>Horizontal sunlight and weather near the same site</td>
+</tr>
+</tbody>
+</table></div>
+<p>Read both tables. The <code>.dt</code> accessor exposes calendar quantities on a pandas time column. Use it to inspect the minute of the PV timestamp and count hours per year.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
@@ -28,8 +58,11 @@ mean    187.5       246.8    19.5   1.5
 max     880.0      1142.4    38.3   6.7
 hours with zero power: 50.0 %
 (61368, 6) 2019-01-01 00:00:00 to 2025-12-31 23:00:00 | missing: 0</pre></div>
+<p>The PV simulation covers 2005–2023, while the weather file covers 2019–2025. The hourly counts include leap days. Half the PV hours have zero power, consistent with nighttime. These are simulations and weather estimates. An inverter or radiation sensor at the site would provide an independent observation.</p>
 <h2 id='watts-kilowatt-hours-and-kwh-per-kwp'>Watts, kilowatt-hours and kWh per kWp</h2>
-<p>Power is a rate, energy is power times time. A row in this table is the mean power over one hour, so dividing by 1000 gives kWh in that hour directly. The array is 1 kWp, the power it delivers at 1000 W/m<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi /><mn>2</mn></msup></mrow></math></span> and 25 degC cells. Everything is then &quot;per kWp&quot;, and a 5 MWp plant is 5000 times the numbers. The yearly total in kWh/kWp is the specific yield. Dividing it by the 8766 hours of a year gives the capacity factor, the number to compare with a gas plant.</p>
+<p>How much energy does one row represent? In exercise 16.1 an hour averaging 1,000 W on a 2 kWp system contributes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>1000</mn><mo>&#x0002F;</mo><mn>1000</mn><mo stretchy="false">&#x00029;</mo><mo>&#x000D7;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>0.5</mn></mrow></math></span> kWh/kWp. Two such hours contribute 1 kWh/kWp.</p>
+<p>For each interval, the <strong>specific yield</strong> is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>Y</mi><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mi>P</mi><mo>&#x0002F;</mo><mn>1000</mn><mo stretchy="false">&#x00029;</mo><mi>&#x00394;</mi><mi>t</mi><mo>&#x0002F;</mo><mi>S</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>P</mi></mrow></math></span> is average power in W, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x00394;</mi><mi>t</mi></mrow></math></span> is interval length in hours, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math></span> is rated power in kWp. Sum these row values for the year. To scale a suitable per-kWp model to the same design at 5 MWp, multiply by 5,000. <strong>Capacity factor</strong> divides energy by the amount that continuous rated power would deliver over the same period.</p>
+<p>Convert power to energy first. Group annual totals by UTC year. Make a separate local timestamp by subtracting six hours, a fixed standard-time clock with no daylight saving. The monthly summary here groups by local month within UTC year. Daily forecasting below uses local dates throughout.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">pv</span><span class="p">[</span><span class="s2">"kwh"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">power_w</span> <span class="o">/</span> <span class="mi">1000</span>            <span class="c1"># one-hour mean power in kW times 1 h</span>
 <span class="n">pv</span><span class="p">[</span><span class="s2">"year"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">year</span>
 <span class="n">pv</span><span class="p">[</span><span class="s2">"local"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">ts</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">6</span><span class="p">)</span>   <span class="c1"># fixed UTC-6, no daylight saving</span>
@@ -41,7 +74,8 @@ hours with zero power: 50.0 %
 </code></pre><pre class='out'>{2005: 1609, 2006: 1646, 2007: 1603, 2008: 1669, 2009: 1643, 2010: 1689, 2011: 1775, 2012: 1647, 2013: 1594, 2014: 1614, 2015: 1527, 2016: 1633, 2017: 1665, 2018: 1575, 2019: 1649, 2020: 1668, 2021: 1675, 2022: 1701, 2023: 1640}
 mean 1643 kWh/kWp per year, capacity factor 0.187, mean power 187.5 W per kWp
 monthly mean kWh/kWp: {1: 134, 2: 131, 3: 153, 4: 146, 5: 142, 6: 137, 7: 137, 8: 147, 9: 128, 10: 138, 11: 125, 12: 127}</pre></div>
-<p>Half the hours are exactly zero, as you would expect. Timestamps are UTC, so the figure shifts them by six hours to Monterrey standard time. The series carries no daylight saving, and neither does this clock.</p>
+<p>The mean annual yield is 1,643 kWh/kWp. Dividing by the approximate average hours in a year gives a capacity factor of 0.187, or 18.7% of continuous rated output. This puts time-averaged use of rated capacity on a common scale across plant types.</p>
+<p>Plot the power by local time for several months and the spread of monthly totals across years. The vertical bars span the 5th to 95th percentiles of each month's totals.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">prof</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">groupby</span><span class="p">([</span><span class="n">pv</span><span class="o">.</span><span class="n">local</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">month</span><span class="p">,</span> <span class="n">pv</span><span class="o">.</span><span class="n">local</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">hour</span><span class="p">])</span><span class="o">.</span><span class="n">power_w</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">unstack</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">m</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">lab</span> <span class="ow">in</span> <span class="p">[(</span><span class="mi">12</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="s2">"December"</span><span class="p">),</span> <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">green</span><span class="p">,</span> <span class="s2">"March"</span><span class="p">),</span> <span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="s2">"June"</span><span class="p">),</span> <span class="p">(</span><span class="mi">9</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">magenta</span><span class="p">,</span> <span class="s2">"September"</span><span class="p">)]:</span>
@@ -55,10 +89,23 @@ monthly mean kWh/kWp: {1: 134, 2: 131, 3: 153, 4: 146, 5: 142, 6: 137, 7: 137, 8
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Monthly energy is nearly flat across the year"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">200</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper center"</span><span class="p">,</span> <span class="n">ncol</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/16-solar-and-weather-5-0.png' alt='Chart: The day is a hump, and March has the tallest one; Monthly energy is nearly flat across the year'></figure></div>
-<p>The yearly total moves by about 3% (the extremes are 1527 in 2015 and 1775 in 2011), while single months move by far more: the spread bars show it. A month is a worse unit than a year for a bank.</p>
-<h2 id='performance-ratio-and-the-temperature-loss'>Performance ratio and the temperature loss</h2>
-<p>The performance ratio is energy delivered divided by the energy a perfect 1 kWp would give at the same light, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">R</mi></mrow><mo>&#x0003D;</mo><mi>E</mi><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mi>H</mi><mo>&#x0002F;</mo><mn>1</mn><mspace width="0.167em" /><mrow><mi mathvariant="normal">k</mi><mi mathvariant="normal">W</mi><mo>&#x0002F;</mo><msup><mi mathvariant="normal">m</mi><mn>2</mn></msup></mrow><mo stretchy="false">&#x00029;</mo></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math></span> the in-plane irradiation. It removes the sun and leaves the plant. Here it is 0.76, between 0.753 and 0.764 in every year. Note what this number is: PVGIS already applied a flat 14% system loss, so the best PR it could return is 0.86. The remaining gap is temperature, and a small low-light penalty that I did not separate.</p>
-<p>To measure the temperature part, regress power per unit irradiance on the cell temperature, using hours above 600 W/m<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi /><mn>2</mn></msup></mrow></math></span> to stay clear of the low-light region. The cell temperature is not in the table. I rebuilt it from air temperature, irradiance and wind with the Faiman model, whose coefficients (26.9 and 6.2) I took from the literature and did not fit. A different module model moves the answer.</p>
+<p>March has the tallest average daytime hump in the plot. Monthly totals have substantial year-to-year ranges even though their typical values are similar across months. Annual yields range from 1,527 kWh/kWp in 2015 to 1,775 in 2011. Use annual totals for annual loan scenarios, and keep monthly totals for seasonal cash planning.</p>
+<p><strong>Quick check.</strong> Would the same watts-to-energy calculation work for data recorded every half hour?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Include the half-hour duration. Dividing watts by 1,000 converts to kW. Multiplying by the duration converts kW to kWh.</p>
+</div></details>
+<h2 id='performance-temperature-and-the-weather-inputs'>Performance, temperature and the weather inputs</h2>
+<h3>Performance ratio and the temperature loss</h3>
+<p>How much of the reference output does the simulated plant deliver at the sunlight it receives? <strong>Irradiance</strong> is incoming power per area. <strong>Irradiation</strong> integrates that rate over time. Use irradiation on the tilted panel plane for the <strong>performance ratio</strong>, which compares specific yield with equivalent hours of reference sunlight.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mrow><mi mathvariant="normal">P</mi><mi mathvariant="normal">R</mi></mrow><mo>&#x0003D;</mo><mfrac><mrow><mi>E</mi><mo>&#x0002F;</mo><mi>S</mi></mrow><mrow><mi>H</mi><mo>&#x0002F;</mo><msub><mi>I</mi><mrow><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">f</mi></mrow></mrow></msub></mrow></mfrac><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>E</mi></mrow></math></span> is delivered energy, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi></mrow></math></span> is rated capacity, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi></mrow></math></span> is panel-plane irradiation in kWh/m², and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>I</mi><mrow><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">f</mi></mrow></mrow></msub><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> kW/m². For <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>E</mi><mo>&#x0003D;</mo><mn>3</mn></mrow></math></span> kWh, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>S</mi><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> kWp and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>H</mi><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> kWh/m², specific yield is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span> and reference sunlight gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x0002F;</mo><mn>1</mn></mrow></math></span> equivalent hours. The ratio is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.75</mn></mrow></math></span>.</p>
+<p>To isolate the modelled effect of temperature, look at power divided by irradiance during bright hours. The <strong>cell temperature</strong> is estimated from air temperature, sunlight and wind. Use a regression, a fitted relationship with multiple inputs, to compare temperatures while holding irradiance fixed.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The Faiman model estimates temperature as air temperature plus irradiance divided by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>26.9</mn><mo>&#x0002B;</mo><mn>6.2</mn><mi>u</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>u</mi></mrow></math></span> is wind speed in m/s. These coefficients are assumed. An alternative module or mounting design can change the result. The regression uses a constant, estimated cell temperature and irradiance as its design matrix columns. It computes the coefficient standard errors from the ordinary least-squares covariance formula in <a href="03-least-squares-nist.html">Chapter 3</a>. Those standard errors describe scatter under the regression assumptions.</p>
+</div></details>
+<p>Compute the ratio by year, fit on rows above 600 W/m², and divide the temperature coefficient by the fitted ratio at 25 °C and 800 W/m². This expresses the slope as a percentage of the reference ratio. The last calculation compares total output with modelled output if the cells were held at the reference temperature.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">H</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"year"</span><span class="p">)</span><span class="o">.</span><span class="n">irradiance</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="mi">1000</span>          <span class="c1"># kWh/m2 on the tilted plane</span>
 <span class="n">pr</span> <span class="o">=</span> <span class="n">annual</span> <span class="o">/</span> <span class="n">H</span>                                           <span class="c1"># per kWp, 1 kW/m2 reference</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"in-plane irradiation kWh/m2:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">H</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span> <span class="s2">"| performance ratio"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">pr</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"min"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">pr</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="mi">3</span><span class="p">),</span> <span class="s2">"max"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">pr</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="mi">3</span><span class="p">))</span>
@@ -78,6 +125,9 @@ monthly mean kWh/kWp: {1: 134, 2: 131, 3: 153, 4: 146, 5: 142, 6: 137, 7: 137, 8
 </code></pre><pre class='out'>in-plane irradiation kWh/m2: 2164 | performance ratio 0.76 min 0.753 max 0.764
 34407 hours above 600 W/m2. d(ratio)/d(Tcell) = -0.447 +- 0.0003 % per degC
 energy-weighted cell temperature 41.3 degC; yield lost against cells held at 25 degC: 7.5 %</pre></div>
+<p>The mean performance ratio is 0.76, ranging from 0.753 to 0.764 in the annual printout. PVGIS already includes a flat 14% system loss, so the corresponding loss-only reference is 0.86. Temperature and a low-light penalty contribute to the remaining gap.</p>
+<p>The regression estimates a decrease of 0.447% per degree, comparable to about 0.4% per degree on typical silicon-module datasheets. The printed standard error of 0.0003% per degree comes from fitting simulated responses. Field uncertainty also includes weather and module assumptions. The energy-weighted cell temperature is 41.3 °C, and the estimate of heat-related yield loss is 7.5% relative to cells held at the reference temperature.</p>
+<p>Group bright hours into temperature intervals and compare their mean power-to-irradiance ratio with the line evaluated at mean irradiance.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">b</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">tb</span><span class="o">=</span><span class="p">(</span><span class="n">b</span><span class="o">.</span><span class="n">tcell</span> <span class="o">//</span> <span class="mi">3</span><span class="p">)</span> <span class="o">*</span> <span class="mi">3</span> <span class="o">+</span> <span class="mf">1.5</span><span class="p">)</span>
 <span class="n">g</span> <span class="o">=</span> <span class="n">b</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"tb"</span><span class="p">)</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="k">lambda</span> <span class="n">d</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">({</span><span class="s2">"ratio"</span><span class="p">:</span> <span class="p">(</span><span class="n">d</span><span class="o">.</span><span class="n">power_w</span> <span class="o">/</span> <span class="n">d</span><span class="o">.</span><span class="n">irradiance</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="s2">"n"</span><span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">)}),</span> <span class="n">include_groups</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
 <span class="n">g</span> <span class="o">=</span> <span class="n">g</span><span class="p">[</span><span class="n">g</span><span class="o">.</span><span class="n">n</span> <span class="o">&gt;</span> <span class="mi">200</span><span class="p">]</span>
@@ -89,9 +139,15 @@ energy-weighted cell temperature 41.3 degC; yield lost against cells held at 25 
 <span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Hot hours convert less light into power"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/16-solar-and-weather-9-0.png' alt='Chart: Hot hours convert less light into power'></figure></div>
-<p>The loss is 0.447% of the output per degree of cell temperature, in the range of datasheets for silicon modules (a figure of about 0.4% is typical). The standard error prints as 0.0003 % because the series is itself a model output with no noise: the regression is recovering PVGIS's own formula, not discovering physics. Cells average 41.3 degC when weighted by energy, so against cells held at 25 degC the plant loses 7.5% of its yield to heat.</p>
-<h2 id='reanalysis-against-reanalysis'>Reanalysis against reanalysis</h2>
-<p>The task list asks for a comparison of reanalysis radiation with satellite radiation. That is not possible here. PVGIS has no satellite database for Mexico in this service, so the only choice was PVGIS-ERA5, and the weather file is ERA5 as well. Both come from the same atmospheric model. Their agreement tells you the pipelines are consistent, not that either is right. What does the comparison show, for the five overlapping years?</p>
+<p>The downward slope shows how simulated hot cells convert less power per unit of sunlight. The grouped means can also reflect changes in irradiance across temperature bins.</p>
+<p><strong>Quick check.</strong> A colleague divides the yield by horizontal irradiation. Is that the performance ratio above?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Use irradiation on the tilted plane. The horizontal denominator also folds the geometry of the array into the ratio.</p>
+</div></details>
+<h3>Reanalysis against reanalysis</h3>
+<p>What does agreement between two sources establish? PVGIS has no satellite-based series for Mexico in this service. Both files use ERA5, so this comparison checks clocks and processing. Independent validation requires a different measurement source.</p>
+<p>Match the middle-of-hour stamp to the end-of-hour stamp before joining. A PV stamp of 12:30 and a weather stamp of 13:00 describe 12:00–13:00 UTC. For local days, subtract six hours and move the end stamp back into its covered hour. For example, an interval ending at 06:00 UTC belongs to the previous local day.</p>
+<p>Try a shift in either direction and compare correlations, which measure linear co-movement. Sum each source by year and by local day. Compare paired air temperatures too.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">key</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="n">pv</span><span class="o">.</span><span class="n">ts</span> <span class="o">+</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">minutes</span><span class="o">=</span><span class="mi">30</span><span class="p">))</span>        <span class="c1"># hour ending, like Open-Meteo</span>
 <span class="n">m</span> <span class="o">=</span> <span class="n">wx</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">"ts"</span><span class="p">)</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">key</span><span class="p">[[</span><span class="s2">"irradiance"</span><span class="p">,</span> <span class="s2">"temp_c"</span><span class="p">,</span> <span class="s2">"power_w"</span><span class="p">]],</span> <span class="n">how</span><span class="o">=</span><span class="s2">"inner"</span><span class="p">)</span>
 <span class="k">for</span> <span class="n">shift</span> <span class="ow">in</span> <span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">):</span>
@@ -116,15 +172,47 @@ ts
 2023               1948.0      2178.0  1.118
 daily sums, 1826 days: correlation 0.748 | hourly: 0.953
 temperature, Open-Meteo minus PVGIS: mean 1.90, sd 1.89 degC</pre></div>
-<p>The hourly correlation is 0.953 when the PVGIS stamp (:30) is moved to the end of the hour, as Open-Meteo labels it, and falls to 0.936 or 0.865 with a shift of one hour either way. So the clocks are understood. The in-plane irradiation is 12 to 15% above the horizontal one, which is what a 25 degree tilt towards the south should give. Temperatures differ by 1.9 degC on average with a spread of 1.9 degC, a gap I did not chase.</p>
-<p>The surprise is the daily sums. Over 1826 days the correlation between the two sources is only 0.748, against 0.953 by the hour. The hourly figure is mostly the shared day and night cycle, which any two models reproduce. What a bank cares about is whether a given day was cloudy, and the two ERA5 products often disagree on that: on 7 March 2021 (UTC day), for example, PVGIS gives 3838 Wh/m<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi /><mn>2</mn></msup></mrow></math></span> in the plane and Open-Meteo 2132 on the horizontal.</p>
-<p>To validate on site you need a pyranometer (or the inverter log, as a poor man's version) for at least one full year, ideally in the plane of the array. Compare monthly sums with this model, correct the model by the ratio, and keep the leftover scatter as an uncertainty. This is called measure-correlate-predict. One year of measurements cannot tell you the year-to-year spread, which is why the nineteen reanalysis years are still needed.</p>
-<h2 id='one-year-nineteen-years-and-the-p90'>One year, nineteen years, and the P90</h2>
-<p>Yearly totals are what the loan depends on. The mean is 1643 kWh/kWp and the standard deviation 52.6 (3.2%). The P50 is the median, 1646, essentially the mean. The P90 is the level exceeded in 90% of years, so it is the 10th percentile. With a normal curve it is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003BC;</mi><mo>&#x02212;</mo><mn>1.2816</mn><mspace width="0.167em" /><mi>&#x003C3;</mi></mrow></math></span>, which gives 1576, 4.1% under the mean. The empirical 10th percentile of the 19 values is 1590.</p>
-<p>Two uncertainties hide in those lines. The mean has a 95% half-width of 25 kWh/kWp. The standard deviation, estimated from 19 values, has a 95% interval of 39.7 to 77.8, almost a factor of two wide. A bootstrap of the P90 gives 1551 to 1607 at 90% confidence. The P90 is known to about plus or minus 28, which is half the standard deviation. There is no trend in the series: 0.66 plus or minus 2.26 kWh/kWp per year, p = 0.77.</p>
-<aside class='note'><strong>Physics bridge</strong>
-<p>Estimating a variance from 19 samples is like estimating a temperature from the fluctuations of 19 atoms. The relative error of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> is about <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>2</mn><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></msqrt></mrow></math></span>, here 17%. A tail percentile is worse, because it multiplies that error by 1.28.</p>
-</aside>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hourly, −1 h test shift</td>
+<td>0.865 correlation</td>
+</tr>
+<tr>
+<td>Hourly, aligned</td>
+<td>0.953 correlation</td>
+</tr>
+<tr>
+<td>Hourly, +1 h test shift</td>
+<td>0.936 correlation</td>
+</tr>
+<tr>
+<td>Daily sums, 1,826 days</td>
+<td>0.748 correlation</td>
+</tr>
+<tr>
+<td>Tilted versus horizontal annual irradiation</td>
+<td>About 12–15% higher on the tilted plane</td>
+</tr>
+<tr>
+<td>Open-Meteo minus PVGIS temperature</td>
+<td>Mean 1.90 °C, standard deviation 1.89 °C</td>
+</tr>
+</tbody>
+</table></div>
+<p>The aligned hours agree most closely. A south-facing 25° tilt is consistent with the larger panel-plane total. Shared day and night cycles raise the hourly correlation even when cloud estimates disagree at daily scale. For the UTC day of 7 March 2021, the original comparison recorded 3,838 Wh/m² on the panel plane and 2,132 Wh/m² on the horizontal. The source and geometry both differ.</p>
+<p>A <strong>pyranometer</strong> measures incoming radiation. Use one on the panel plane for at least a full year, or use inverter energy logs as a proxy with plant losses included. <strong>Measure–correlate–predict</strong> uses overlapping site measurements to adjust the long weather history. For example, compare monthly totals, apply the observed-to-model ratio, and keep the residual scatter as an uncertainty. The short site record anchors the level. The longer record still supplies the variation between years.</p>
+<h2 id='annual-yield-and-the-p90'>Annual yield and the P90</h2>
+<h3>One year, nineteen years, and the P90</h3>
+<p>Which side of the distribution matters to the lender? Imagine ten equally likely years ordered from lowest to highest yield, with the first three at 1,500, 1,550 and 1,600 kWh/kWp. A threshold between the lowest two is exceeded in nine of the ten years. The <strong>P90</strong> is the yield exceeded with probability 90%, so it is the lower 10th percentile. The <strong>P50</strong> is exceeded in half of years, so it is the median.</p>
+<p>Estimate the lower percentile from the sorted observations (<strong>empirical percentile</strong>) or from a fitted probability curve. For a normal curve the P90 estimate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003BC;</mi><mo>&#x0005E;</mo></mover><mo>&#x02212;</mo><msub><mi>z</mi><mrow><mn>0.90</mn></mrow></msub><mi>s</mi></mrow></math></span>. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mover accent="true"><mi>&#x003BC;</mi><mo>&#x0005E;</mo></mover></mrow></math></span> is the sample mean, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> is the sample standard deviation, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mrow><mn>0.90</mn></mrow></msub><mo>&#x0003D;</mo><mn>1.2816</mn></mrow></math></span> is the standard normal's 90th percentile. With mean 1,600 and spread 50, subtracting <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1.2816</mn><mo>&#x000D7;</mo><mn>50</mn></mrow></math></span> gives about 1,536 kWh/kWp.</p>
+<p>Compute both estimates. <code>ddof=1</code> divides the variance by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi><mo>&#x02212;</mo><mn>1</mn></mrow></math></span> for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> annual totals. <code>isf</code> returns the value with the requested probability above it. To see how much the fitted P90 changes with the sample, draw rows of years with replacement and recompute the P90 on each row. This <a href="02-probability-by-simulation.html">percentile bootstrap</a> treats years as interchangeable repeats.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">x</span> <span class="o">=</span> <span class="n">annual</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">();</span> <span class="n">n</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
 <span class="n">mu</span><span class="p">,</span> <span class="n">sd</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">mean</span><span class="p">(),</span> <span class="n">x</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 <span class="n">z90</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">isf</span><span class="p">(</span><span class="mf">0.10</span><span class="p">)</span>
@@ -143,9 +231,59 @@ P90 (exceeded in 9 years of 10): normal 1576 (-4.1 % of mean), empirical 10th pe
 bootstrap 90% interval for the normal-theory P90: [1551.0, 1607.0]
 95% interval for sd: 39.7 to 77.8 kWh/kWp; for the mean: +- 25
 trend 0.66 +- 2.26 kWh/kWp per year, p = 0.77</pre></div>
-<h2 id='is-a-normal-curve-acceptable-for-19-numbers'>Is a normal curve acceptable for 19 numbers?</h2>
-<p>The P90 above assumed normality. The Shapiro-Wilk test gives p = 0.67. Do not stop there, and do not run <code>kstest</code> on the fitted curve either. Estimating the mean and sd from the same 19 numbers makes the data look closer to the curve than they are. The naive KS p-value is 0.95. With the null distribution simulated while refitting on every simulated sample (see <a href="gof.html">GoF</a>), KS has p = 0.74 and Anderson-Darling (A<span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mi /><mn>2</mn></msup></mrow></math></span> = 0.335) p = 0.48. All tests agree: nothing against normality. The code writes the refit by hand: simulate normal samples of 19, standardise each by its own mean and sd, compute the statistic, and read the tail.</p>
-<p>A pass of a test with 19 points means very little. Draw samples of 19 from other shapes, with the same mean and spread, and count how often each test rejects.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Annual quantity</th>
+<th style="text-align:right">Result (kWh/kWp unless noted)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mean and sample median</td>
+<td style="text-align:right">1,643 and 1,646</td>
+</tr>
+<tr>
+<td>Standard deviation</td>
+<td style="text-align:right">52.6, or 3.2% of the mean</td>
+</tr>
+<tr>
+<td>Normal P90</td>
+<td style="text-align:right">1,576, or 4.1% below the mean</td>
+</tr>
+<tr>
+<td>Empirical P90</td>
+<td style="text-align:right">1,590</td>
+</tr>
+<tr>
+<td>Bootstrap 90% interval for normal-theory P90</td>
+<td style="text-align:right">1,551 to 1,607</td>
+</tr>
+<tr>
+<td>Normal-theory 95% interval for the standard deviation</td>
+<td style="text-align:right">39.7 to 77.8</td>
+</tr>
+<tr>
+<td>95% confidence half-width for the mean</td>
+<td style="text-align:right">25</td>
+</tr>
+</tbody>
+</table></div>
+<p>The P90 interval spans about 56 kWh/kWp, or a half-width of about 28. It describes sampling variation of the estimated level under the analysis assumptions. It leaves out site measurement error and future changes in climate or equipment.</p>
+<p>The fitted trend is 0.66 kWh/kWp per year with a standard error of 2.26 in the same units. With <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003D;</mo><mn>0.77</mn></mrow></math></span>, the data give little evidence of a linear trend and allow slopes in either direction.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Under independent normal sampling, the relative standard error of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>s</mi></mrow></math></span> is approximately <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><msqrt><mrow><mn>2</mn><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo></mrow></msqrt></mrow></math></span>, about 17% for these data. The normal P90 includes this estimate multiplied by the normal cutoff as well as uncertainty in the mean. The printed intervals for the standard deviation and mean use chi-square and Student t references, respectively.</p>
+</div></details>
+<p><strong>Quick check.</strong> Which value is lower, P90 or P99?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>P99. A lower energy threshold is exceeded more often.</p>
+</div></details>
+<h3>Can the normal curve support the decision?</h3>
+<p>Recall <a href="05-goodness-of-fit-2.html">goodness of fit for a fitted distribution</a>. The KS statistic measures the largest difference between cumulative probabilities in the sample and model. Anderson–Darling gives more weight to the tails. Shapiro–Wilk measures how well ordered observations align with the pattern expected under normal sampling. Their p-values describe extremeness under the reference model, with small values raising evidence of misfit.</p>
+<p>With only 19 annual totals, refit the simulated samples just as you fit the observed values. For the KS and Anderson–Darling checks, standardise each row by its own mean and standard deviation, then sort it. The observed row uses the same procedure. <code>x[None, :]</code> makes the annual series a one-row array.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The test functions operate on all simulated rows at once. Their normal CDF values are computed at each sorted observation. KS compares them with both sides of each empirical jump. Anderson–Darling pairs the low-tail probabilities with reversed high-tail probabilities and uses logs to emphasise extreme ranks.</p>
+</div></details>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">a2</span><span class="p">(</span><span class="n">zs</span><span class="p">):</span>                           <span class="c1"># Anderson-Darling A2 for sorted standardised values, rows</span>
     <span class="n">nn</span> <span class="o">=</span> <span class="n">zs</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">];</span> <span class="n">p</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">zs</span><span class="p">);</span> <span class="n">i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">nn</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="o">-</span><span class="n">nn</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">((</span><span class="mi">2</span> <span class="o">*</span> <span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">p</span><span class="p">)</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">p</span><span class="p">[:,</span> <span class="p">::</span><span class="o">-</span><span class="mi">1</span><span class="p">])),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
@@ -169,6 +307,39 @@ trend 0.66 +- 2.26 kWh/kWp per year, p = 0.77</pre></div>
 </code></pre><pre class='out'>Shapiro-Wilk p = 0.67
 KS = 0.113: naive p = 0.95, bootstrap p = 0.74 | Anderson-Darling A2 = 0.335, bootstrap p = 0.48
 95% critical values at n = 19: A2 0.72, KS 0.196</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Test</th>
+<th style="text-align:right">Statistic</th>
+<th style="text-align:right">p-value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shapiro–Wilk</td>
+<td style="text-align:right">See test definition</td>
+<td style="text-align:right">0.67</td>
+</tr>
+<tr>
+<td>KS with naive fixed-curve reference</td>
+<td style="text-align:right">0.113</td>
+<td style="text-align:right">0.95</td>
+</tr>
+<tr>
+<td>KS with refit</td>
+<td style="text-align:right">0.113</td>
+<td style="text-align:right">0.74</td>
+</tr>
+<tr>
+<td>Anderson–Darling with refit</td>
+<td style="text-align:right">0.335</td>
+<td style="text-align:right">0.48</td>
+</tr>
+</tbody>
+</table></div>
+<p>The naive KS reference gives the fitted sample an advantage because it leaves the reference curve fixed. With refitting, the simulated 95th-percentile cutoffs are 0.196 for KS and 0.72 for Anderson–Darling. The observed statistics do not reach those cutoffs. To judge what that tells you, ask how often these tests can detect departures you care about.</p>
+<p><strong>Power</strong> is the rejection probability for a specified alternative. Simulate samples of the observed length from several shapes, fit and test each, and count rejections. Standardising within rows makes the simulated tests about shape. The gamma and lognormal are right-skewed, with longer upper tails. The Student t example is symmetric with heavier tails, and the uniform has bounded support and constant density. Also compute the P90 of selected shapes at the same mean and spread as the observed totals.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">power</span><span class="p">(</span><span class="n">draw</span><span class="p">,</span> <span class="n">B</span><span class="o">=</span><span class="mi">6000</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
     <span class="n">s</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="n">seed</span><span class="p">)</span>
     <span class="n">out</span> <span class="o">=</span> <span class="p">{}</span>
@@ -198,6 +369,8 @@ Student t, 3 df                      34                31  25
 uniform                              18                16  10
 P90 position in standard deviations from the mean: {&#x27;normal&#x27;: np.float64(-1.282), &#x27;gamma, skewness 1&#x27;: np.float64(-1.128), &#x27;lognormal, sigma 0.5&#x27;: np.float64(-1.004)}
 P90 with our mean and sd under each: {&#x27;normal&#x27;: 1576, &#x27;gamma, skewness 1&#x27;: 1584, &#x27;lognormal, sigma 0.5&#x27;: 1591}</pre></div>
+<p>Read the normal row as the simulated false rejection rate, close to 5%. For the gamma with skewness 1, Shapiro–Wilk and Anderson–Darling flag only about a quarter of samples. Shapiro–Wilk flags about half of the lognormal samples, even though this alternative has skewness near 1.75. Skewness measures distribution asymmetry on a standardised scale.</p>
+<p>Plot the ordered observed values against normal quantiles in a <strong>QQ plot</strong> and compare test rejection rates. The shaded band covers the middle 95% of simulated values at each separate rank. It is a pointwise reference.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <span class="n">zz</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sort</span><span class="p">((</span><span class="n">x</span> <span class="o">-</span> <span class="n">mu</span><span class="p">)</span> <span class="o">/</span> <span class="n">sd</span><span class="p">);</span> <span class="n">th</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">n</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mf">.5</span><span class="p">)</span> <span class="o">/</span> <span class="n">n</span><span class="p">)</span>
 <span class="n">env</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">sims</span><span class="p">,</span> <span class="p">[</span><span class="mf">.025</span><span class="p">,</span> <span class="mf">.975</span><span class="p">],</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
@@ -216,9 +389,42 @@ P90 with our mean and sd under each: {&#x27;normal&#x27;: 1576, &#x27;gamma, ske
 <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"With 19 points, a wrong shape usually passes"</span><span class="p">);</span> <span class="n">ax</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/16-solar-and-weather-19-0.png' alt='Chart: The 19 totals sit inside the band; With 19 points, a wrong shape usually passes'></figure></div>
-<p>Even a lognormal with a skewness near 1.75 is caught only about half the time, a gamma with skewness 1 about a quarter of the time. This is the low power of a small sample: not rejected is not correct. The useful question is whether the choice changes the decision. Under the three shapes the P90 comes out at 1576 (normal), 1584 (gamma) and 1591 (lognormal): a difference of under 1%, far smaller than the 28 kWh/kWp bootstrap uncertainty. So for P90 the normal assumption is acceptable, not because we proved it, but because the alternatives do not matter. For P99 the same exercise would give a wider spread and you should repeat it.</p>
+<p>The observed values sit inside the displayed band, and the power bars explain why that can happen under a wrong shape too.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Shape at the observed mean and spread</th>
+<th style="text-align:right">Lower-tail position in standard deviations</th>
+<th style="text-align:right">P90 (kWh/kWp)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">−1.282</td>
+<td style="text-align:right">1,576</td>
+</tr>
+<tr>
+<td>Gamma</td>
+<td style="text-align:right">−1.128</td>
+<td style="text-align:right">1,584</td>
+</tr>
+<tr>
+<td>Lognormal</td>
+<td style="text-align:right">−1.004</td>
+<td style="text-align:right">1,591</td>
+</tr>
+</tbody>
+</table></div>
+<p>The range across these shapes is under 1% of the estimated yield, smaller than the bootstrap half-width. That comparison supports the normal curve as a working choice for this P90 among the tested shapes. A more extreme P99 requires a separate sensitivity check because the models can diverge farther in the tail.</p>
 <h2 id='a-next-day-model-and-why-the-weather-forecast-is-the-whole-game'>A next-day model, and why the weather forecast is the whole game</h2>
-<p>A grid operator or a plant with storage needs tomorrow's energy. Let <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>k</mi><mi>d</mi></msub><mo>&#x0003D;</mo><msub><mi>E</mi><mi>d</mi></msub><mo>&#x0002F;</mo><msubsup><mi>E</mi><mi>d</mi><mrow><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow></mrow></msubsup></mrow></math></span> be the day's energy divided by a clear-day envelope, here the 90th percentile of that calendar day over 2005-2020 (smoothed). Fit on 2005-2020 and test on 2021-2023, 1095 days. Mean daily energy in the test is 4.58 kWh/kWp with an sd of 1.05.</p>
+<p>If tomorrow is usually sunnier than today because of season, how much can today's weather help? First account for the seasonal pattern. <strong>Climatology</strong> forecasts the historical mean for that calendar day. <strong>Persistence</strong> forecasts yesterday's energy. For the model, also estimate a clear-day envelope from past upper-percentile energy and divide by it to compare days across seasons.</p>
+<p>Suppose yesterday produced 3 kWh/kWp with envelope 5. Its normalised yield is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mn>5</mn><mo>&#x0003D;</mo><mn>0.6</mn></mrow></math></span>. If you predicted a normalised yield of 0.6 for tomorrow with envelope 4, the energy forecast would be <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.6</mn><mo>&#x000D7;</mo><mn>4</mn><mo>&#x0003D;</mo><mn>2.4</mn></mrow></math></span> kWh/kWp.</p>
+<p>Write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>k</mi><mi>d</mi></msub><mo>&#x0003D;</mo><msub><mi>E</mi><mi>d</mi></msub><mo>&#x0002F;</mo><msubsup><mi>E</mi><mi>d</mi><mrow><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow></mrow></msubsup></mrow></math></span>, with daily energy <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>E</mi><mi>d</mi></msub></mrow></math></span> and envelope <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msubsup><mi>E</mi><mi>d</mi><mrow><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow></mrow></msubsup></mrow></math></span>. The envelope is the smoothed historical 90th percentile for that day of year. Fit a least-squares line for <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>k</mi><mi>d</mi></msub></mrow></math></span> using yesterday's <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>k</mi><mn>1</mn></msub></mrow></math></span> and the mean <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>k</mi><mn>7</mn></msub></mrow></math></span> of the previous seven days. Multiply by tomorrow's envelope to recover the forecast in energy units.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Estimate the day-of-year curves from training years only. The original comparison clips day 366 to 365. This combines two December dates in leap years and shifts the matching dates after February. It also keeps partial days at the file edges. It pads each curve with days from the other end before averaging neighbouring values, so the smoothing window wraps at New Year.</p>
+</div></details>
+<p>Aggregate by local date and build the lagged inputs. <code>shift(1)</code> moves past values to the row you are predicting. Train on 2005–2020 and evaluate on 2021–2023 with <strong>mean absolute error</strong> (MAE), the mean magnitude of the per-day misses. As a separate retrospective experiment, estimate error if you could use the future day's reanalysis irradiation. This uses a later training cutoff and should be read against its own climatology baseline.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">pv</span><span class="p">[</span><span class="s2">"day"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">local</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">normalize</span><span class="p">()</span>
 <span class="n">dd</span> <span class="o">=</span> <span class="n">pv</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"day"</span><span class="p">)</span><span class="o">.</span><span class="n">agg</span><span class="p">(</span><span class="n">e</span><span class="o">=</span><span class="p">(</span><span class="s2">"kwh"</span><span class="p">,</span> <span class="s2">"sum"</span><span class="p">),</span> <span class="n">g</span><span class="o">=</span><span class="p">(</span><span class="s2">"irradiance"</span><span class="p">,</span> <span class="s2">"sum"</span><span class="p">))</span><span class="o">.</span><span class="n">reset_index</span><span class="p">()</span>
 <span class="n">dd</span><span class="p">[</span><span class="s2">"doy"</span><span class="p">]</span> <span class="o">=</span> <span class="n">dd</span><span class="o">.</span><span class="n">day</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">day_of_year</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">upper</span><span class="o">=</span><span class="mi">365</span><span class="p">);</span> <span class="n">dd</span><span class="p">[</span><span class="s2">"year"</span><span class="p">]</span> <span class="o">=</span> <span class="n">dd</span><span class="o">.</span><span class="n">day</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">year</span>
@@ -255,10 +461,108 @@ P90 with our mean and sd under each: {&#x27;normal&#x27;: 1576, &#x27;gamma, ske
 regression k = 0.32 + 0.46 k1 + 0.16 k7 | daily energy mean 4.58 sd 1.05
 {&#x27;climatology&#x27;: &#x27;0 %&#x27;, &#x27;persistence&#x27;: &#x27;13 %&#x27;, &#x27;climatology + yesterday and last week&#x27;: &#x27;18 %&#x27;} skill against climatology
 if tomorrow&#x27;s horizontal radiation were known: MAE 0.634 against climatology 0.794 on 730 days (2022-2023)</pre></div>
-<p>Mean absolute error in kWh/kWp per day: climatology (the mean of that calendar day) 0.785, persistence 0.681, and the regression <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>0.32</mn><mo>&#x0002B;</mo><mn>0.46</mn><mspace width="0.167em" /><msub><mi>k</mi><mn>1</mn></msub><mo>&#x0002B;</mo><mn>0.16</mn><mspace width="0.167em" /><msub><mi>k</mi><mn>7</mn></msub></mrow></math></span> on yesterday and the last week 0.642. That is 13% and 18% better than climatology. Weather persistence has a modest effect: tomorrow resembles today only a little.</p>
-<p>The last line asks what a perfect forecast of tomorrow's horizontal radiation would give, using the Open-Meteo values of 2022-2023 as that forecast. The mean absolute error falls to 0.634 against 0.794 for climatology. That is only 20% better, and it is not a limit of the idea: it is the disagreement from the previous section. A real forecast would be an independent product, and its skill would be tested on data it never saw. Reanalysis values are not forecasts: they contain the observations that arrived later, so using them as tomorrow's weather is a leak.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Forecast, 1,095 test days</th>
+<th style="text-align:right">MAE (kWh/kWp per day)</th>
+<th style="text-align:right">Improvement over climatology</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Climatology</td>
+<td style="text-align:right">0.785</td>
+<td style="text-align:right">0%</td>
+</tr>
+<tr>
+<td>Persistence</td>
+<td style="text-align:right">0.681</td>
+<td style="text-align:right">13%</td>
+</tr>
+<tr>
+<td>Lagged regression</td>
+<td style="text-align:right">0.642</td>
+<td style="text-align:right">18%</td>
+</tr>
+</tbody>
+</table></div>
+<p>The daily test yields have mean 4.58 and standard deviation 1.05 kWh/kWp. The fitted relationship is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>k</mi><mo>&#x0003D;</mo><mn>0.32</mn><mo>&#x0002B;</mo><mn>0.46</mn><msub><mi>k</mi><mn>1</mn></msub><mo>&#x0002B;</mo><mn>0.16</mn><msub><mi>k</mi><mn>7</mn></msub></mrow></math></span>. The previous day's normalised yield gets the larger coefficient.</p>
+<p>Using the later Open-Meteo reanalysis gives MAE 0.634 against 0.794 for climatology on the 2022–2023 subset, about a 20% improvement. This retrospective input differs from panel-plane irradiation and cannot establish how a genuine weather forecast would perform. Reanalysis uses later observations. Using those values at forecast time would be <strong>leakage</strong>, the use of information unavailable when the prediction must be made.</p>
+<h3>Would a consistent calendar change the comparison?</h3>
+<p>Repeat the lagged forecast with complete local dates only. This example uses a fixed offset, so each complete date has 24 hourly readings. Map each month and day to the leap year 2000 to keep March aligned across years. Compute the lags on the complete sequence before taking the test period.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">aligned_check</span><span class="p">(</span><span class="n">frame</span><span class="p">):</span>
+    <span class="n">daily</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"day"</span><span class="p">)</span><span class="o">.</span><span class="n">kwh</span><span class="o">.</span><span class="n">agg</span><span class="p">([</span><span class="s2">"sum"</span><span class="p">,</span> <span class="s2">"count"</span><span class="p">])</span>
+    <span class="n">energy</span> <span class="o">=</span> <span class="n">daily</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">daily</span><span class="p">[</span><span class="s2">"count"</span><span class="p">]</span> <span class="o">==</span> <span class="mi">24</span><span class="p">,</span> <span class="s2">"sum"</span><span class="p">]</span>
+    <span class="k">assert</span> <span class="n">energy</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">to_series</span><span class="p">()</span><span class="o">.</span><span class="n">diff</span><span class="p">()</span><span class="o">.</span><span class="n">dropna</span><span class="p">()</span><span class="o">.</span><span class="n">eq</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">days</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
+    <span class="n">key</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">energy</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="k">lambda</span> <span class="n">d</span><span class="p">:</span> <span class="n">d</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="n">year</span><span class="o">=</span><span class="mi">2000</span><span class="p">)</span><span class="o">.</span><span class="n">dayofyear</span><span class="p">),</span> <span class="n">index</span><span class="o">=</span><span class="n">energy</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+    <span class="n">train</span> <span class="o">=</span> <span class="n">energy</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">year</span> <span class="o">&lt;=</span> <span class="mi">2020</span>
+    <span class="n">profile</span> <span class="o">=</span> <span class="n">energy</span><span class="p">[</span><span class="n">train</span><span class="p">]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">key</span><span class="p">[</span><span class="n">train</span><span class="p">])</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">curve</span><span class="p">(</span><span class="n">s</span><span class="p">):</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">reindex</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">367</span><span class="p">))</span><span class="o">.</span><span class="n">interpolate</span><span class="p">()</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+        <span class="n">wrapped</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"wrap"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">key</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">convolve</span><span class="p">(</span><span class="n">wrapped</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">31</span><span class="p">)</span><span class="o">/</span><span class="mi">31</span><span class="p">,</span> <span class="s2">"valid"</span><span class="p">),</span> <span class="n">index</span><span class="o">=</span><span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="mi">367</span><span class="p">)))</span>
+    <span class="n">envelope</span> <span class="o">=</span> <span class="n">curve</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="mf">.9</span><span class="p">))</span>
+    <span class="n">ratio</span> <span class="o">=</span> <span class="n">energy</span> <span class="o">/</span> <span class="n">envelope</span>
+    <span class="n">design</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"offset"</span><span class="p">:</span> <span class="mf">1.</span><span class="p">,</span> <span class="s2">"lag"</span><span class="p">:</span> <span class="n">ratio</span><span class="o">.</span><span class="n">shift</span><span class="p">(),</span> <span class="s2">"week"</span><span class="p">:</span> <span class="n">ratio</span><span class="o">.</span><span class="n">shift</span><span class="p">()</span><span class="o">.</span><span class="n">rolling</span><span class="p">(</span><span class="mi">7</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()})</span>
+    <span class="n">fit</span> <span class="o">=</span> <span class="n">train</span> <span class="o">&amp;</span> <span class="n">design</span><span class="o">.</span><span class="n">notna</span><span class="p">()</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">lstsq</span><span class="p">(</span><span class="n">design</span><span class="p">[</span><span class="n">fit</span><span class="p">],</span> <span class="n">ratio</span><span class="p">[</span><span class="n">fit</span><span class="p">],</span> <span class="n">rcond</span><span class="o">=</span><span class="kc">None</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="n">predictions</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"calendar"</span><span class="p">:</span> <span class="n">curve</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span> <span class="s2">"previous"</span><span class="p">:</span> <span class="n">energy</span><span class="o">.</span><span class="n">shift</span><span class="p">(),</span>
+                                <span class="s2">"lagged"</span><span class="p">:</span> <span class="n">envelope</span> <span class="o">*</span> <span class="p">(</span><span class="n">design</span> <span class="o">@</span> <span class="n">weights</span><span class="p">)})</span>
+    <span class="k">return</span> <span class="p">(</span><span class="o">~</span><span class="n">train</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="n">predictions</span><span class="o">.</span><span class="n">sub</span><span class="p">(</span><span class="n">energy</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">abs</span><span class="p">()[</span><span class="o">~</span><span class="n">train</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">aligned_check</span><span class="p">(</span><span class="n">pv</span><span class="p">))</span>
+</code></pre><pre class='out'>(np.int64(1094), calendar    0.784
+previous    0.681
+lagged      0.642
+dtype: float64)</pre><pre class='out'>/var/folders/pb/6dzkrm_17bjd6xr2f4qhlm640000gn/T/ipykernel_36501/2072679775.py:5: Pandas4Warning: Timestamp.dayofyear is deprecated and will be removed in a future version. Use Timestamp.day_of_year instead.
+  key = pd.Series(energy.index.map(lambda d: d.replace(year=2000).dayofyear), index=energy.index)</pre></div>
+<p>There are 1,094 complete test days. The lagged model still gives 0.642 kWh/kWp per day at this precision. Compare the three errors in kWh/kWp per day with the earlier table. Small differences can disappear at the displayed precision. Use the aligned calculation for calendar comparisons.</p>
+<p><strong>Quick check.</strong> Could you issue the retrospective model's prediction tomorrow morning as written?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The reanalysis for tomorrow is only available later. For a deployable model, use weather forecasts as they were issued at the decision time and evaluate on later dates.</p>
+</div></details>
 <h2 id='payback-with-the-assumptions-written-down'>Payback, with the assumptions written down</h2>
-<p>A payback calculation is a function of numbers that are not in the data. The code puts every one of them at the top. The assumptions (mine, replace them): installed cost USD 1000 per kWp, each kWh saves USD 0.12, degradation 0.5% per year, operation and maintenance 1% of the cost each year, discount rate 8%, 25 years.</p>
+<p><strong>Payback</strong> is how long cumulative net savings take to cover the initial installed cost, also called capital expenditure or capex. If the upfront cost is USD 750 and the system saves USD 500 each year, there is USD 250 left after the first year. At the same rate, break-even is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002B;</mo><mn>250</mn><mo>&#x0002F;</mo><mn>500</mn><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span> years.</p>
+<p><strong>Net present value</strong> (NPV) counts all future net savings in today's dollars, then subtracts the initial cost. At an 8% discount rate a USD 108 payment in one year has present value <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>108</mn><mo>&#x0002F;</mo><mn>1.08</mn><mo>&#x0003D;</mo><mn>100</mn></mrow></math></span> dollars. In the model,</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>C</mi><mi>t</mi></msub><mo>&#x0003D;</mo><msub><mi>Y</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>d</mi><msup><mo stretchy="false">&#x00029;</mo><mrow><mi>t</mi><mo>&#x02212;</mo><mn>1</mn></mrow></msup><mi>p</mi><mo>&#x02212;</mo><mi>m</mi><mi>K</mi><mo>&#x0002C;</mo><mspace width="2em" /><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">P</mi><mi mathvariant="normal">V</mi></mrow><mo>&#x0003D;</mo><munderover><mo>&#x02211;</mo><mrow><mi>t</mi><mo>&#x0003D;</mo><mn>1</mn></mrow><mrow><mi>T</mi></mrow></munderover><mfrac><mrow><msub><mi>C</mi><mi>t</mi></msub></mrow><mrow><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x0002B;</mo><mi>r</mi><msup><mo stretchy="false">&#x00029;</mo><mi>t</mi></msup></mrow></mfrac><mo>&#x02212;</mo><mi>K</mi><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>Y</mi><mn>1</mn></msub></mrow></math></span> is first-year yield per kWp, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> is savings per kWh, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>d</mi></mrow></math></span> is the annual fractional decline in yield, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>K</mi></mrow></math></span> is installed cost per kWp. The annual operations and maintenance cost is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>m</mi><mi>K</mi></mrow></math></span>. The discount rate is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>r</mi></mrow></math></span>, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>T</mi></mrow></math></span> is the number of years evaluated.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Scenario input</th>
+<th style="text-align:right">Assumed value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Installed cost</td>
+<td style="text-align:right">USD 1,000/kWp</td>
+</tr>
+<tr>
+<td>Savings rate</td>
+<td style="text-align:right">USD 0.12/kWh</td>
+</tr>
+<tr>
+<td>Annual yield degradation</td>
+<td style="text-align:right">0.5%</td>
+</tr>
+<tr>
+<td>Annual operations and maintenance</td>
+<td style="text-align:right">1% of installed cost</td>
+</tr>
+<tr>
+<td>Discount rate</td>
+<td style="text-align:right">8%</td>
+</tr>
+<tr>
+<td>Horizon</td>
+<td style="text-align:right">25 years</td>
+</tr>
+</tbody>
+</table></div>
+<p>Accumulate the yearly cash flows with <code>np.cumsum</code>. In the first year where cumulative savings cover cost, divide the shortfall entering that year by its savings. Payback interpolates within that year. Next change the installed cost and the savings per kWh to see which combinations cross the owner's deadline.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">payback</span><span class="p">(</span><span class="n">capex</span><span class="p">,</span> <span class="n">e1</span><span class="p">,</span> <span class="n">price</span><span class="p">,</span> <span class="n">degr</span><span class="o">=</span><span class="mf">0.005</span><span class="p">,</span> <span class="n">om</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">years</span><span class="o">=</span><span class="mi">25</span><span class="p">,</span> <span class="n">rate</span><span class="o">=</span><span class="mf">0.08</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Years until cumulative savings cover capex (linear inside the year), and NPV over the horizon. Per kWp."""</span>
     <span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">years</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
@@ -285,9 +589,69 @@ best year seen               5.0             1076.0
 price 0.08        6.6         8.4        10.3
 price 0.12        4.3         5.4         6.6
 price 0.16        3.2         4.0         4.8</pre></div>
-<p>Payback is 5.4 years at the P50 yield and 5.7 years at the P90, with an NPV of USD 914 and USD 832 per kWp. The worst year seen (1527) gives 5.8 and the best 5.0. The weather matters little here. Price and cost matter a lot: the grid of the last table runs from 3.2 to 10.3 years. Tell the owner to spend their time on the tariff and the quote, not on the nineteenth decimal of the irradiance.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>First-year yield scenario</th>
+<th style="text-align:right">Payback (years)</th>
+<th style="text-align:right">NPV (USD/kWp)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Normal-model P50 (the mean)</td>
+<td style="text-align:right">5.4</td>
+<td style="text-align:right">914.4</td>
+</tr>
+<tr>
+<td>Normal-model P90</td>
+<td style="text-align:right">5.7</td>
+<td style="text-align:right">831.5</td>
+</tr>
+<tr>
+<td>Worst year seen</td>
+<td style="text-align:right">5.8</td>
+<td style="text-align:right">771.9</td>
+</tr>
+<tr>
+<td>Best year seen</td>
+<td style="text-align:right">5.0</td>
+<td style="text-align:right">1,076.0</td>
+</tr>
+</tbody>
+</table></div>
+<p>The P90 row starts a multi-year scenario at the low annual yield and then applies degradation. It gives a conditional payback, with no probability attached to the payback itself.</p>
+<p>The tariff and cost grid spans 3.2 to 10.3 years. At the baseline cost, changing the assumed savings rate from USD 0.12 to USD 0.08 per kWh takes payback from 5.4 to 8.4 years. This can change an under-six-year decision even with the same weather assumptions.</p>
+<p><strong>Quick check.</strong> Two projects recover cost in the same year. Can one have a higher NPV?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. Savings after payback still contribute to NPV, and the timing of each payment affects its value.</p>
+</div></details>
+<h3>Before you practise</h3>
+<p>Convert each hour to energy and divide by rated power. Use tilted-plane irradiation for PR. Read P90 in the lower tail and report sampling uncertainty. Keep forecasts time-ordered. State cost and tariff assumptions next to payback.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If the decision is about</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A low annual yield</td>
+<td>P90 plus an interval and a shape sensitivity check</td>
+</tr>
+<tr>
+<td>Tomorrow's schedule</td>
+<td>Held-out forecast error with inputs available at issue time</td>
+</tr>
+<tr>
+<td>Recovering cash versus valuing the project</td>
+<td>Payback and discounted NPV</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='exercises'>Exercises</h2>
-<p>Exercise 16.1. Write <code>annual_yield(ts, power_w, kwp=1.0)</code>: the yearly energy in kWh per kWp, as a pandas Series indexed by calendar year, from hourly mean power in W.</p>
+<p>Exercise 16.1. Write <code>annual_yield(ts, power_w, kwp=1.0)</code>: the yearly energy in kWh per kWp, as a pandas Series indexed by calendar year, from hourly mean power in W. Use the calendar year of each supplied timestamp and include every hour in the group.</p>
 <div class='cell'><div class='exercise' id='ex-16.1'><p class='exn'>Exercise 16.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">annual_yield</span><span class="p">(</span><span class="n">ts</span><span class="p">,</span> <span class="n">power_w</span><span class="p">,</span> <span class="n">kwp</span><span class="o">=</span><span class="mf">1.0</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Energy per calendar year, kWh per kWp, from hourly mean power in W."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -303,7 +667,7 @@ price 0.16        3.2         4.0         4.8</pre></div>
     <span class="n">s</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">power_w</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span> <span class="o">/</span> <span class="mi">1000</span> <span class="o">/</span> <span class="n">kwp</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">pd</span><span class="o">.</span><span class="n">DatetimeIndex</span><span class="p">(</span><span class="n">ts</span><span class="p">))</span>
     <span class="k">return</span> <span class="n">s</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">year</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 </code></pre></div></details></div>
-<p>Exercise 16.2. Write <code>p_level(totals, p)</code>: the yield exceeded with probability <code>p</code> (so <code>p = 0.9</code> is the P90), using a normal curve with the sample sd (ddof 1).</p>
+<p>Exercise 16.2. Write <code>p_level(totals, p)</code>: the yield exceeded with probability <code>p</code> (so <code>p = 0.9</code> is the P90), using a normal curve with the sample standard deviation (`ddof=1`). Start by converting exceedance probability to cumulative probability.</p>
 <div class='cell'><div class='exercise' id='ex-16.2'><p class='exn'>Exercise 16.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">p_level</span><span class="p">(</span><span class="n">totals</span><span class="p">,</span> <span class="n">p</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Normal-theory level exceeded with probability p."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -347,7 +711,7 @@ price 0.16        3.2         4.0         4.8</pre></div>
     <span class="n">slope</span><span class="p">,</span> <span class="n">icpt</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">polyfit</span><span class="p">(</span><span class="n">tcell</span><span class="p">,</span> <span class="n">ratio</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="mi">100</span> <span class="o">*</span> <span class="n">slope</span> <span class="o">/</span> <span class="p">(</span><span class="n">icpt</span> <span class="o">+</span> <span class="mi">25</span> <span class="o">*</span> <span class="n">slope</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p>Exercise 16.5. Write <code>payback_years(capex, annual_kwh, price, degr=0.005)</code>: years until cumulative savings cover the capex, with linear interpolation inside the year. Ignore maintenance and discounting. Return <code>inf</code> if it never happens in 40 years.</p>
+<p>Exercise 16.5. Write <code>payback_years(capex, annual_kwh, price, degr=0.005)</code>: years until cumulative savings cover the capex, with linear interpolation inside the year. For this exercise set maintenance and discounting aside. Compute cumulative savings, then interpolate within the first year that covers the cost. Return <code>inf</code> if it never happens in 40 years.</p>
 <div class='cell'><div class='exercise' id='ex-16.5'><p class='exn'>Exercise 16.5</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">payback_years</span><span class="p">(</span><span class="n">capex</span><span class="p">,</span> <span class="n">annual_kwh</span><span class="p">,</span> <span class="n">price</span><span class="p">,</span> <span class="n">degr</span><span class="o">=</span><span class="mf">0.005</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Years to recover capex from savings annual_kwh * price, falling by degr per year."""</span>
     <span class="k">raise</span> <span class="ne">NotImplementedError</span>
@@ -370,7 +734,7 @@ price 0.16        3.2         4.0         4.8</pre></div>
     <span class="k">return</span> <span class="n">k</span> <span class="o">+</span> <span class="p">(</span><span class="n">capex</span> <span class="o">-</span> <span class="p">(</span><span class="n">cum</span><span class="p">[</span><span class="n">k</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="n">k</span> <span class="k">else</span> <span class="mi">0</span><span class="p">))</span> <span class="o">/</span> <span class="n">cash</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
 </code></pre></div></details></div>
 <h2 id='what-a-company-would-ask'>What a company would ask</h2>
-<p><strong>&quot;Give us the P50 and P90 for our 800 kWp roof.&quot;</strong> A good answer multiplies the per-kWp numbers by 800, states the data source and the period, adds the losses the simulation does not contain (soiling, inverter and grid downtime, any shading) as explicit percentages, and gives the P90 with its interval. It says the interval comes from 19 years of a model and not from measurements.</p>
+<p><strong>&quot;Give us the P50 and P90 for our 800 kWp roof.&quot;</strong> Scale comparable per-kWp estimates by 800. State the source, period and assumptions about soiling (dirt on panels), shading and inverter or grid downtime. Give a P90 interval based on the 19 simulated years and specify which site losses it leaves outside.</p>
 <p><strong>&quot;Can we trust ERA5 radiation?&quot;</strong> A good answer says that it is a model of the atmosphere, that its error on cloudy days is largest, and that two ERA5-based products disagreed on daily sums here. It proposes a year of on-site data and a correction factor, and says what that factor would change.</p>
 <p><strong>&quot;Will it pay back in under six years?&quot;</strong> A good answer gives the payback as a table against price and cost, as above, and says which of the two inputs the company can check this week.</p>
 <h2 id='interview'>Interview</h2>
@@ -378,13 +742,13 @@ price 0.16        3.2         4.0         4.8</pre></div>
 <details><summary>Answer</summary><div class='fold'>
 <p>P50 is the yield exceeded in half of the years, P90 the yield exceeded in nine years of ten, so it is the 10th percentile of yearly energy. A bank sizes debt on P90 because it must be repaid in the bad years too.</p>
 </div></details>
-<p><strong>A test says the yearly totals are normal, p = 0.7. Is the normal P90 right?</strong></p>
+<p><strong>A normality test gives p = 0.7 for yearly totals. What does that tell you about P90?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>No conclusion follows from that p-value. With 19 points a skewed alternative passes the test more than half the time. What can be said is that the plausible alternatives move the P90 by under 1%, so the choice does not matter for P90.</p>
+<p>The p-value gives little evidence against the fitted normal model. With 19 points even a skewed alternative can often pass. Here the tested shapes move the P90 by under 1%, so report the normal P90 with the sensitivity comparison and its uncertainty.</p>
 </div></details>
 <p><strong>Why do you refit the parameters inside the bootstrap when testing for normality?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The fitted mean and sd were chosen to follow this sample, so the sample looks closer to the curve than a fresh one would. The null distribution must include that effect, and the only way to include it is to fit again on every simulated sample.</p>
+<p>The fitted mean and sd were chosen to follow this sample, so the sample looks closer to the curve than a fresh one would. The null distribution must include that effect, so the parametric bootstrap repeats the fit on every simulated sample.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
 <p>Replace the flat 14% loss with a modelled one: soiling (a dry, dusty city, so assume a rate and washing dates), inverter clipping with a DC to AC ratio of 1.2, and hourly temperature. Report how the P50 changes. Then ask what two years of inverter data would do to the uncertainty.</p>
@@ -392,6 +756,6 @@ price 0.16        3.2         4.0         4.8</pre></div>
 <li>Duffie and Beckman, <em>Solar Engineering of Thermal Processes</em>, Wiley.</li>
 <li>PVGIS user manual, European Commission Joint Research Centre (online).</li>
 </ul>
-<div class='ends'><a href='15-reservoir-from-space.html'>Previous: Measure a reservoir from space</a><a href='17-extreme-rain.html'>Next: Extreme rain and insurance</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#watts-kilowatt-hours-and-kwh-per-kwp'>Watts, kilowatt-hours and kWh per kWp</a><a href='#performance-ratio-and-the-temperature-loss'>Performance ratio and the temperature loss</a><a href='#reanalysis-against-reanalysis'>Reanalysis against reanalysis</a><a href='#one-year-nineteen-years-and-the-p90'>One year, nineteen years, and the P90</a><a href='#is-a-normal-curve-acceptable-for-19-numbers'>Is a normal curve acceptable for 19 numbers?</a><a href='#a-next-day-model-and-why-the-weather-forecast-is-the-whole-game'>A next-day model, and why the weather forecast is the whole game</a><a href='#payback-with-the-assumptions-written-down'>Payback, with the assumptions written down</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
+<div class='ends'><a href='15-reservoir-from-space.html'>Previous: Measure a reservoir from space</a><a href='17-extreme-rain.html'>Next: Extreme rain and insurance</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-problem'>The problem</a><a href='#the-data'>The data</a><a href='#watts-kilowatt-hours-and-kwh-per-kwp'>Watts, kilowatt-hours and kWh per kWp</a><a href='#performance-temperature-and-the-weather-inputs'>Performance, temperature and the weather inputs</a><a href='#annual-yield-and-the-p90'>Annual yield and the P90</a><a href='#a-next-day-model-and-why-the-weather-forecast-is-the-whole-game'>A next-day model, and why the weather forecast is the whole game</a><a href='#payback-with-the-assumptions-written-down'>Payback, with the assumptions written down</a><a href='#exercises'>Exercises</a><a href='#what-a-company-would-ask'>What a company would ask</a><a href='#interview'>Interview</a><a href='#take-it-further'>Take it further</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

@@ -11,8 +11,10 @@
 <p>Regards, the owner</p>
 </blockquote>
 <h2 id='what-you-have'>What you have</h2>
-<p>One file of 1,567 production units with 590 process-sensor readings each, a pass or fail result and a timestamp, from July to October 2008. The data are real, from a semiconductor manufacturing line (the UCI SECOM data set). The plant and the owner are invented around them. There is no tool, recipe or maintenance information and the sensors are anonymous numbers.</p>
-<p>You have no budget for new data, 12 to 16 hours, and one week. The owner needs a decision, so a clear &quot;not yet&quot; with a plan is a valid answer. A model that looks good and fails in production is the expensive answer.</p>
+<p>The owner needs a purchase decision. A useful score would move failures near the top of the inspection queue <strong>before</strong> the unit is tested. You have one week and 12 to 16 hours. There is no budget for new data during this brief.</p>
+<p>By the end you can audit which sensor readings are available at decision time, compare three ways of holding out units, use two different shuffle tests, and specify the evidence needed before buying. Use <a href="02-probability-by-simulation.html">simulation and power</a>, <a href="07-magic-signal-background.html">classification and pipelines</a>, <a href="11-credit-risk.html">ranking risk</a> and <a href="14-sensors-hydraulic.html">sensor monitoring</a>.</p>
+<p>Each row of UCI SECOM is a production unit with a timestamp, anonymous sensor readings and a pass or fail result. The plant and its owner are fictional. The file records neither when each sensor reading became available nor which tool, chamber, recipe or maintenance conditions produced it.</p>
+<p>Load the table. The list comprehension keeps names that start with <code>f</code> followed by digits. <code>X</code> is the table of sensor inputs and <code>y</code> is the label array, with a failure marked as one. When you take the mean of a Boolean column, true counts as one and false as zero.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
 <span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
@@ -41,46 +43,105 @@ failure rate by month: {7: 0.222, 8: 0.092, 9: 0.029, 10: 0.061} | rows per mont
 sensors: 590 | constant: 116 | more than half missing: 28 | rows with at least one gap: 100%
 rows in time order: True
 usable sensors: 446</pre></div>
+<p>Read the months and the row counts together. The failure rate goes from 22.2% in July to 2.9% in September and then rises in October. July has fewer observed units than the other months. The file is already in timestamp order.</p>
+<p>Every unit has at least one gap. The cell keeps 446 sensors after screening the whole file for missing and constant columns. That screen uses no labels, but it does use future sensor values. Keep it in mind when interpreting the later split.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<details><summary>What does the owner mean by &quot;predict a failure&quot;?</summary><div class='fold'>
-<p>Predict before the unit is tested, with information that exists at that moment. Check when each reading is taken. A sensor measured after the test is not a predictor.</p>
+<p>Think through each question before opening the answer.</p>
+<details><summary>What could the inspector know at decision time?</summary><div class='fold'>
+<p>Ask when each reading is recorded and when it reaches the system. A <strong>feature</strong> is an input available at decision time. A reading produced by the final test or measured only in response to a failure can leak the answer. <strong>Leakage</strong> means using information a real decision would lack.</p>
 </div></details>
-<details><summary>How many failures are there?</summary><div class='fold'>
-<p>Not how many rows. With 104 failures in 1,567 units, any test set has few. Everything you report needs an interval.</p>
+<details><summary>Which units should you hold out?</summary><div class='fold'>
+<p>Match the owner's use case. Train on earlier units and score a later, untouched period. Random folds mix earlier and later production. Holding out contiguous blocks helps probe dependence between neighbouring units, but the remaining blocks can still include units from the future.</p>
 </div></details>
-<details><summary>Which split matches how it will be used?</summary><div class='fold'>
-<p>The model will be used on units not yet made. Train on the past, test on the future. Random folds mix July and October and let the model use the date as a clue.</p>
+<details><summary>What should happen to a missing reading?</summary><div class='fold'>
+<p><strong>Imputation</strong> fills missing entries using a rule learned from training data. If training readings are 2, 4 and 6, the median is 4. Fill a held-out gap with 4 even if another held-out unit reads 100. Apply the same boundary to deciding which columns to keep and to learning how to centre and scale them.</p>
 </div></details>
-<details><summary>What happens to missing values and to hundreds of columns?</summary><div class='fold'>
-<p>Every unit has at least one gap and some sensors are constant. Impute and select inside each fold, never before the split. Test the pipeline on shuffled labels: it must score about 0.5.</p>
+<details><summary>What would make “not yet” actionable?</summary><div class='fold'>
+<p>Agree on the number of units inspectors can review and the improvement worth paying for. Count failures in the future test window and give an uncertainty interval. State which new fields would let you check timing and explain changes in the process.</p>
 </div></details>
-<details><summary>Is &quot;not yet&quot; an acceptable answer?</summary><div class='fold'>
-<p>Yes, if you say what evidence would change it, how much, and what to collect.</p>
+<details><summary>A small example before you commit to a method</summary><div class='fold'>
+<p>AUC asks how often a randomly chosen failure outranks a randomly chosen pass, giving half credit for ties. Keep the latest units separate. Learn which sensors to keep and how to fill missing values on the earlier units, then apply those same choices to later units. A list selected with all labels can leak information even if the classifier never sees a later row.</p>
 </div></details>
 <h2 id='deliverable'>Deliverable</h2>
+<p>Group consecutive units into ten time blocks of roughly equal size. Hold whole blocks out together. Learn the sensor list on the training portion each time. Do not assume a time block corresponds to a known manufacturing batch.</p>
+<p>Prepare the following before opening the reference solution.</p>
 <ol>
-<li><code>memo.md</code>: one page, starting with yes, no or not yet and what to do this month.</li>
-<li><code>evaluation.csv</code>: AUC for each model and split, with the interval for the last one.</li>
-<li>One chart: the same models under three ways of testing.</li>
-<li><code>data_to_collect.md</code>: the list of data that would change the answer, in order of value.</li>
-<li><code>pipeline_check.md</code>: the shuffled-label test and its result.</li>
+<li><code>memo.md</code> gives a one-page yes, no or not yet, with an action for this month.</li>
+<li><code>evaluation.csv</code> gives the area under the ROC curve (AUC) for each model and split. AUC is the chance a failure outranks a pass, with a tie counting as half. Include the interval for the final forest score.</li>
+<li>Make one chart comparing the two models across the three evaluation designs.</li>
+<li><code>data_to_collect.md</code> prioritizes fields and states how many new failures you want.</li>
+<li><code>pipeline_check.md</code> explains the shuffled-label check and records its result.</li>
 </ol>
-<p>Scoring (10 points):</p>
-<ul>
-<li><strong>2</strong> The split respects time and the final test set is used once.</li>
-<li><strong>2</strong> The result carries an interval and a test against chance, not only a point estimate.</li>
-<li><strong>2</strong> Selection and imputation happen inside the folds, with a shuffled-label check.</li>
-<li><strong>2</strong> The memo opens with the answer and says what the data cannot show.</li>
-<li><strong>2</strong> The collection plan says how many failures and which fields, and why.</li>
-</ul>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you need to know</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Whether the score works on later production</td>
+<td>Earlier training, later testing</td>
+</tr>
+<tr>
+<td>Whether an evaluation can find patterns in noise</td>
+<td>Retraining on shuffled labels</td>
+</tr>
+<tr>
+<td>Whether fixed scores beat chance on the held-out units</td>
+<td>A fixed-score label shuffle</td>
+</tr>
+<tr>
+<td>Whether a useful signal could be detected</td>
+<td>A power calculation for that target</td>
+</tr>
+</tbody>
+</table></div>
+<p>Scoring (10 points, two per row)</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>What earns credit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Time</td>
+<td>Protect the final period and use it once for a frozen evaluation.</td>
+</tr>
+<tr>
+<td>Evidence</td>
+<td>Give an interval and a chance comparison.</td>
+</tr>
+<tr>
+<td>Preprocessing</td>
+<td>Fit transformations within training, and report the shuffled-label result. Audit the initial screen too.</td>
+</tr>
+<tr>
+<td>Memo</td>
+<td>Lead with the decision and bound what the evidence shows.</td>
+</tr>
+<tr>
+<td>Collection</td>
+<td>Give a target failure count and explain which fields matter.</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>The failure rate falls over the three months, so time itself carries information. Check that first, and check whether the missing values are random.</p>
+<h3>Can the calendar rank units by itself?</h3>
+<p>AUC compares failures with passes. Suppose the failure scores are 0.8 and 0.4 and the pass scores are 0.4 and 0.2. The first failure beats both passes. The second beats one and ties the other. AUC is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>2</mn><mo>&#x0002B;</mo><mn>1</mn><mo>&#x0002B;</mo><mn>0.5</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>4</mn><mo>&#x0003D;</mo><mn>0.875</mn></mrow></math></span>. These scores need only be in rank order. Even a strong ranking can give inaccurate failure probabilities.</p>
+<p>Use row position as a calendar-only score. <code>np.arange(len(d))</code> counts rows from zero, so negating it makes early units rank first. Also count the missing values across each row with <code>axis=1</code>.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">t</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"AUC of 'earlier means more likely to fail' with no sensor at all:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="o">-</span><span class="n">t</span><span class="p">),</span> <span class="mi">3</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"AUC of the number of gaps in a row:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">X</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)),</span> <span class="mi">3</span><span class="p">))</span>
 </code></pre><pre class='out'>AUC of &#x27;earlier means more likely to fail&#x27; with no sensor at all: 0.636
 AUC of the number of gaps in a row: 0.462</pre></div>
-<p>Three ways to score the same two models: random folds, blocks of consecutive units held out together, and the honest one for a plant, train on the first 60% of the time line and test on the last 40%.</p>
+<p>Earlier units outrank later ones enough to give AUC 0.636 across the full file. The gap count alone scores 0.462. Neither calculation establishes why the production failure rate changed, and the gap count cannot establish whether readings are missing at random.</p>
+<h3>Which score answers the purchasing question?</h3>
+<p>A <a href="07-magic-signal-background.html">pipeline</a> fits a sequence of transformations and a model together. Here the imputer learns a median per training column. The logistic pipeline then centres and scales the columns using training statistics. Logistic regression models the log of the failure odds as a linear function of the inputs. The random forest averages predictions from many decision trees fit with random variation in their training rows and candidate inputs.</p>
+<p>A <strong>fold</strong> is a held-out subset, and <strong>cross-validation</strong> rotates the held-out fold. <code>cross_val_predict</code> puts each fold's predictions back in original row order. <code>[:, 1]</code> picks the failure probability column. The last fit uses <code>.iloc[:cut]</code> for earlier rows and scores <code>.iloc[cut:]</code> for later rows.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">blocks</span> <span class="o">=</span> <span class="p">(</span><span class="n">t</span> <span class="o">*</span> <span class="mi">10</span><span class="p">)</span> <span class="o">//</span> <span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>                      <span class="c1"># ten consecutive blocks of about 157 units</span>
 <span class="n">cut</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="mf">0.6</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">))</span>
 <span class="n">models</span> <span class="o">=</span> <span class="p">{</span>
@@ -93,15 +154,42 @@ AUC of the number of gaps in a row: 0.462</pre></div>
     <span class="n">p_b</span> <span class="o">=</span> <span class="n">cross_val_predict</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="n">X</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">cv</span><span class="o">=</span><span class="n">GroupKFold</span><span class="p">(</span><span class="mi">5</span><span class="p">),</span> <span class="n">groups</span><span class="o">=</span><span class="n">blocks</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"predict_proba"</span><span class="p">)[:,</span> <span class="mi">1</span><span class="p">]</span>
     <span class="n">m</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">X</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span><span class="n">cut</span><span class="p">],</span> <span class="n">y</span><span class="p">[:</span><span class="n">cut</span><span class="p">])</span>
     <span class="n">fwd</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">m</span><span class="o">.</span><span class="n">predict_proba</span><span class="p">(</span><span class="n">X</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">cut</span><span class="p">:])[:,</span> <span class="mi">1</span><span class="p">]</span>
-    <span class="n">rows</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"model"</span><span class="p">:</span> <span class="n">name</span><span class="p">,</span> <span class="s2">"random folds"</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">p_r</span><span class="p">),</span> <span class="s2">"blocks"</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">p_b</span><span class="p">),</span> <span class="s2">"last 40</span><span class="si">% o</span><span class="s2">f time"</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">[</span><span class="n">cut</span><span class="p">:],</span> <span class="n">fwd</span><span class="p">[</span><span class="n">name</span><span class="p">])})</span>
+    <span class="n">rows</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"model"</span><span class="p">:</span> <span class="n">name</span><span class="p">,</span> <span class="s2">"random folds"</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">p_r</span><span class="p">),</span> <span class="s2">"blocks"</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">p_b</span><span class="p">),</span> <span class="s2">"last 40</span><span class="si">% o</span><span class="s2">f units by time"</span><span class="p">:</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">[</span><span class="n">cut</span><span class="p">:],</span> <span class="n">fwd</span><span class="p">[</span><span class="n">name</span><span class="p">])})</span>
 <span class="n">res</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">rows</span><span class="p">)</span><span class="o">.</span><span class="n">set_index</span><span class="p">(</span><span class="s2">"model"</span><span class="p">)</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">res</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">rename_axis</span><span class="p">(</span><span class="kc">None</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"training fails: </span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">y</span><span class="p">[:</span><span class="n">cut</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="n">cut</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">y</span><span class="p">[:</span><span class="n">cut</span><span class="p">]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%) | test fails: </span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">y</span><span class="p">[</span><span class="n">cut</span><span class="p">:]</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">d</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">cut</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="mi">100</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">y</span><span class="p">[</span><span class="n">cut</span><span class="p">:]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">%)"</span><span class="p">)</span>
-</code></pre><pre class='out'>               random folds  blocks  last 40% of time
-model                                                
-logistic              0.676   0.636             0.546
-random forest         0.746   0.651             0.561
+</code></pre><pre class='out'>               random folds  blocks  last 40% of units by time
+logistic              0.676   0.636                      0.546
+random forest         0.746   0.651                      0.561
 training fails: 76 of 940 (8.1%) | test fails: 28 of 627 (4.5%)</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Split</th>
+<th>What can the model see?</th>
+<th>What the result tells you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Random folds</td>
+<td>Earlier and later units, with roughly the same failure share in each fold</td>
+<td>Performance when past and future are mixed</td>
+</tr>
+<tr>
+<td>Block folds</td>
+<td>Entire held-out stretches excluded, with training stretches on either side possible</td>
+<td>Whether the score travels across held-out stretches</td>
+</tr>
+<tr>
+<td>Final 40%</td>
+<td>Only earlier units when fitting the model and the imputer</td>
+<td>Closest replay of scoring new units, subject to the initial full-file screen</td>
+</tr>
+</tbody>
+</table></div>
+<p>The forest falls from 0.746 with random folds to 0.561 on later units. The logistic model also drops. The held-out period contains 28 failures, so small changes in how those units rank can matter.</p>
+<p>Plot the columns of <code>res</code> as side-by-side bars, one group per model. The horizontal line marks chance ranking.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">res</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">col</span><span class="p">,</span> <span class="n">c</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">columns</span><span class="p">,</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">yellow</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">])):</span>
@@ -114,7 +202,14 @@ training fails: 76 of 940 (8.1%) | test fails: 28 of 627 (4.5%)</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"upper right"</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre><figure><img loading='lazy' src='img/B10-ai-for-the-fab-7-0.png' alt='Chart: The more honest the test, the closer to a coin toss'></figure></div>
-<p>With 28 failures in the test part, how sure are you of that last number? Bootstrap the test units for an interval, and shuffle the labels to see how often chance alone gives an AUC that large.</p>
+<p>Compare the blue bar for each model with its other bars. The gap shows how much the reported ranking depends on the evaluation design. It does not isolate a cause such as a particular recipe change.</p>
+<p><strong>Quick check.</strong> In a block split, should a median for an October test unit use the rest of its held-out block?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>No. Fit the median on the training blocks. For a forward test, also exclude every unit at or after the cutoff from the training and column-screening steps.</p>
+</div></details>
+<h3>How much weight should you put on the forward score?</h3>
+<p>A <a href="02-probability-by-simulation.html">bootstrap</a> resamples the held-out units with replacement, keeping each score with its label. The middle 95% of the resampled AUCs gives a percentile interval. A second calculation keeps the same forest scores but shuffles which units failed. This makes a reference for chance ranking when the labels are exchangeable, meaning their joint distribution would be unchanged by reordering under the null hypothesis.</p>
+<p>The first loop draws row indices with replacement. The permutation calculation rearranges the labels while keeping their total count. Finally, <code>argsort(-st)</code> puts the highest scores first so you can count failures at a specific inspection capacity.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">rankdata</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">auc_fast</span><span class="p">(</span><span class="n">yy</span><span class="p">,</span> <span class="n">s</span><span class="p">):</span>
     <span class="n">r</span> <span class="o">=</span> <span class="n">rankdata</span><span class="p">(</span><span class="n">s</span><span class="p">)</span>
@@ -137,7 +232,35 @@ training fails: 76 of 940 (8.1%) | test fails: 28 of 627 (4.5%)</pre></div>
 </code></pre><pre class='out'>random forest, last 40%: AUC 0.561, 95% interval 0.47 to 0.65
 one-sided p-value against a coin toss, by shuffling labels: 0.147
 flagging the riskiest 10% of the last 40%: 1 of 28 failures caught; a random 10% would catch 2.8</pre></div>
-<p>A pipeline can fool you without any model being good. Shuffle the failure labels, so no sensor can carry real information, and select the best 20 sensors before cross-validation, then inside it.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Forward forest question</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>How well did it rank?</td>
+<td>AUC 0.561, with a 95% bootstrap interval of 0.47 to 0.65</td>
+</tr>
+<tr>
+<td>How often did the shuffle reach it?</td>
+<td>One-sided p-value 0.147</td>
+</tr>
+<tr>
+<td>What if inspection covers roughly a tenth of units?</td>
+<td>One failure found out of 28, versus about 2.8 expected with random flags</td>
+</tr>
+</tbody>
+</table></div>
+<p>The p-value is a tail probability under the shuffle reference. The interval and shuffle both treat units as interchangeable for resampling. Clustering or changes in failure rates within the test period could undermine that assumption. These checks address this batch and fixed model scores.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p><code>rankdata</code> assigns tied scores their average rank. The sum of ranks for the failures includes their ranks among themselves. Subtracting <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><msub><mi>n</mi><mn>1</mn></msub><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mn>2</mn></mrow></math></span>, with <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mn>1</mn></msub></mrow></math></span> failures, removes that contribution. Dividing by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>n</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><mi>n</mi><mo>&#x02212;</mo><msub><mi>n</mi><mn>1</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span>, the number of failure–pass pairs among <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>n</mi></mrow></math></span> units, gives the pairwise AUC.</p>
+</div></details>
+<h3>Could the pipeline discover skill in shuffled labels?</h3>
+<p>Suppose two training labels and two held-out labels are both <code>[0, 1]</code> after shuffling. If a search over many sensor columns happens to find that pattern across all four units, a model using the selected column can score well on the held-out pair. The held-out labels helped choose the column.</p>
+<p>Compare selection on all units with selection refit in every training fold. <code>SelectKBest</code> keeps the sensors with the strongest individual training associations with the label. In the second branch, <code>cross_val_predict</code> fits that choice separately for each fold.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">Xi</span> <span class="o">=</span> <span class="n">SimpleImputer</span><span class="p">(</span><span class="n">strategy</span><span class="o">=</span><span class="s2">"median"</span><span class="p">)</span><span class="o">.</span><span class="n">fit_transform</span><span class="p">(</span><span class="n">X</span><span class="p">)</span>
 <span class="n">cv5</span> <span class="o">=</span> <span class="n">StratifiedKFold</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span> <span class="n">shuffle</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 <span class="n">leaky</span><span class="p">,</span> <span class="n">honest</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
@@ -149,7 +272,21 @@ flagging the riskiest 10% of the last 40%: 1 of 28 failures caught; a random 10%
     <span class="n">honest</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">roc_auc_score</span><span class="p">(</span><span class="n">ys</span><span class="p">,</span> <span class="n">cross_val_predict</span><span class="p">(</span><span class="n">pipe</span><span class="p">,</span> <span class="n">X</span><span class="p">,</span> <span class="n">ys</span><span class="p">,</span> <span class="n">cv</span><span class="o">=</span><span class="n">cv5</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"predict_proba"</span><span class="p">)[:,</span> <span class="mi">1</span><span class="p">]))</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"shuffled labels, selection before the split: mean AUC </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">leaky</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> | selection inside each fold: </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">honest</span><span class="p">)</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre><pre class='out'>shuffled labels, selection before the split: mean AUC 0.614 | selection inside each fold: 0.490</pre></div>
-<p>How many failures would it take to see a modest signal? A normal approximation for the AUC gives the number of failures needed to tell AUC <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math></span> from 0.5 with 80% power at the 5% level.</p>
+<p>Several preprocessing choices change together. The difference diagnoses the workflow as a whole. The global label-based screen reaches a mean AUC of 0.614. Fold-local selection brings it to 0.490. The experiment catches this route for leakage. The initial screen for missing and constant columns still uses future inputs, and a score near chance in this check cannot establish when sensors became available.</p>
+<h3>How many failures would make a new test informative?</h3>
+<p>Repeat the forward comparison with a sensor list learned from earlier units alone. Keep the earlier results as a diagnostic of the original workflow.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">sklearn.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">clone</span>
+<span class="n">early</span> <span class="o">=</span> <span class="n">d</span><span class="o">.</span><span class="n">iloc</span><span class="p">[:</span><span class="n">cut</span><span class="p">][</span><span class="n">cols</span><span class="p">]</span>
+<span class="n">usable</span> <span class="o">=</span> <span class="n">early</span><span class="o">.</span><span class="n">columns</span><span class="p">[(</span><span class="n">early</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">&lt;</span> <span class="mf">.5</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">early</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">)]</span>
+<span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">model</span> <span class="ow">in</span> <span class="n">models</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">clean_model</span> <span class="o">=</span> <span class="n">clone</span><span class="p">(</span><span class="n">model</span><span class="p">)</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">early</span><span class="p">[</span><span class="n">usable</span><span class="p">],</span> <span class="n">y</span><span class="p">[:</span><span class="n">cut</span><span class="p">])</span>
+    <span class="n">clean_scores</span> <span class="o">=</span> <span class="n">clean_model</span><span class="o">.</span><span class="n">predict_proba</span><span class="p">(</span><span class="n">d</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="n">cut</span><span class="p">:][</span><span class="n">usable</span><span class="p">])[:,</span> <span class="mi">1</span><span class="p">]</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">label</span><span class="p">,</span> <span class="s2">"training-only screen, forward AUC:"</span><span class="p">,</span> <span class="n">roc_auc_score</span><span class="p">(</span><span class="n">y</span><span class="p">[</span><span class="n">cut</span><span class="p">:],</span> <span class="n">clean_scores</span><span class="p">))</span>
+</code></pre><pre class='out'>logistic training-only screen, forward AUC: 0.5460290961125686
+random forest training-only screen, forward AUC: 0.5214643453374672</pre></div>
+<p>The forest now scores 0.521 and the logistic model 0.546. Use these scores for the forward comparison. The same training-only rule belongs inside each split if you repeat the other diagnostics. This still reuses the final period, so reserve new units before making a purchase commitment.</p>
+<p><strong>Power</strong> is the probability of rejecting the chance-ranking hypothesis when a specified real advantage exists. If eight of ten hypothetical future tests reject it when AUC is truly 0.65, estimated power is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>8</mn><mo>&#x0002F;</mo><mn>10</mn><mo>&#x0003D;</mo><mn>0.8</mn></mrow></math></span>. Power is a planning quantity. To use it, specify the smallest advantage worth detecting.</p>
+<p>The function tries increasing numbers of failures. It converts each to an expected number of passes using the observed failure share, then stops when the normal approximation meets the power target. Read the resulting counts as requirements for the <strong>test set</strong>.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">norm</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">n_fail_needed</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">prev</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">power</span><span class="o">=</span><span class="mf">0.8</span><span class="p">):</span>
     <span class="n">q1</span><span class="p">,</span> <span class="n">q2</span> <span class="o">=</span> <span class="n">a</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">-</span> <span class="n">a</span><span class="p">),</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">a</span> <span class="o">*</span> <span class="n">a</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">a</span><span class="p">)</span>
@@ -161,33 +298,31 @@ flagging the riskiest 10% of the last 40%: 1 of 28 failures caught; a random 10%
             <span class="k">return</span> <span class="n">npos</span>
 <span class="n">need</span> <span class="o">=</span> <span class="p">{</span><span class="n">a</span><span class="p">:</span> <span class="n">n_fail_needed</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">y</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span> <span class="k">for</span> <span class="n">a</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">0.60</span><span class="p">,</span> <span class="mf">0.65</span><span class="p">,</span> <span class="mf">0.70</span><span class="p">)}</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"failures needed in a test set, and units at the current failure rate:"</span><span class="p">,</span>
-      <span class="p">{</span><span class="n">a</span><span class="p">:</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">n</span> <span class="o">/</span> <span class="n">y</span><span class="o">.</span><span class="n">mean</span><span class="p">()))</span> <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">need</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
-</code></pre><pre class='out'>failures needed in a test set, and units at the current failure rate: {0.6: (57, 858), 0.65: (26, 391), 0.7: (14, 210)}</pre></div>
+      <span class="p">{</span><span class="n">a</span><span class="p">:</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">n</span> <span class="o">/</span> <span class="n">y</span><span class="o">.</span><span class="n">mean</span><span class="p">())))</span> <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">need</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
+</code></pre><pre class='out'>failures needed in a test set, and units at the current failure rate: {0.6: (57, 859), 0.65: (26, 392), 0.7: (14, 211)}</pre></div>
+<p>For a second planning scenario, use the failure fraction from the later period. Divide the required failures by that fraction and round up.</p>
+<div class='cell'><pre class='code' data-lang='python'><code><span class="n">future_share</span> <span class="o">=</span> <span class="n">y</span><span class="p">[</span><span class="n">cut</span><span class="p">:]</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">target</span> <span class="ow">in</span> <span class="n">need</span><span class="p">:</span>
+    <span class="n">required</span> <span class="o">=</span> <span class="n">n_fail_needed</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">future_share</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">required</span><span class="p">,</span> <span class="s2">"failures in about"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">required</span> <span class="o">/</span> <span class="n">future_share</span><span class="p">)),</span> <span class="s2">"units"</span><span class="p">)</span>
+</code></pre><pre class='out'>0.6 56 failures in about 1254 units
+0.65 25 failures in about 560 units
+0.7 14 failures in about 314 units</pre></div>
+<p>Compare the required unit counts. A change in prevalence can change the time needed to accumulate evidence.</p>
+<p>The approximation calls for 26 failures at target AUC 0.65 and 57 at target AUC 0.60. The forward holdout reaches the first count under the assumed failure share and independent-unit approximation. A lower future failure share means observing more units to reach either target.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The inequality in the loop requires <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi><mo>&#x02212;</mo><mn>0.5</mn></mrow></math></span> to exceed <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>z</mi><mrow><mn>1</mn><mo>&#x02212;</mo><mi>&#x003B1;</mi></mrow></msub><msub><mi>s</mi><mn>0</mn></msub><mo>&#x0002B;</mo><msub><mi>z</mi><mrow><mrow><mi mathvariant="normal">p</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">w</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi></mrow></mrow></msub><msub><mi>s</mi><mn>1</mn></msub></mrow></math></span>. Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>a</mi></mrow></math></span> is the target AUC. The <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>z</mi></mrow></math></span> values are normal quantiles, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mn>0</mn></msub></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>s</mi><mn>1</mn></msub></mrow></math></span> approximate the standard errors of AUC under chance and the target. A standard error is the spread of an estimate over repeated samples. The calculation treats the fitted score as fixed and omits uncertainty from retraining and temporal clustering.</p>
+</div></details>
 <details><summary>The memo to the client</summary><div class='fold'>
-<p><strong>Subject: not yet, and what to do this quarter</strong></p>
-<p><strong>Answer: not yet. Do not buy the platform on this evidence.</strong> Spend the quarter collecting the data that would let anyone, including the vendor, prove it works.</p>
-<p><strong>Why.</strong> I gave 446 usable sensors to a logistic model and a random forest. Tested the easy way, with units shuffled, the forest looks useful (AUC 0.75, where 0.5 is a coin toss). Tested the way you would use it, train on the first 60% of the time line and predict the last 40%, it falls to 0.56, with a 95% interval of 0.47 to 0.65. Shuffling the labels gives a score at least that high 15% of the time. If it flagged the riskiest 10% of units, it caught 1 of the 28 failures, where a random 10% would catch about 3. That is no evidence of skill.</p>
-<p>Part of what looks like skill is the calendar. Failures fell from 22% in July to 2.9% in September, and the date alone, with no sensor, gets an AUC of 0.64.</p>
-<p><strong>Is the test fair to the method?</strong> It is large enough to see a good model: with 28 failures we could have seen an AUC of 0.65 about four times in five, and we did not. It cannot rule out a weak signal near 0.6, which needs about 57 failures. So the honest statement is: no useful prediction found, a small one not excluded.</p>
-<p><strong>What to do now.</strong></p>
-<ol>
-<li>Find out why failures fell from July to September. A fix on the line is worth more than a model.</li>
-<li>Keep records for three to six months: tool and chamber used at each step, recipe, maintenance and sensor-replacement dates, the time each reading is taken, and one fixed definition of failure.</li>
-<li>Reserve the last month of data. Nobody touches it until a model is final.</li>
-<li>Ask the vendor for the same test on your data: trained on the past, scored on the future, with an interval.</li>
-<li>Aim for at least 60 to 100 new failures. At today's rate that is 900 to 1,500 more units.</li>
-</ol>
-<p><strong>What I did not do.</strong> I did not tune models until one looked good. I did not use a method that selected sensors before splitting: on shuffled labels that mistake gave an AUC of 0.614 where the right pipeline gave 0.490.</p>
+<p><strong>Not yet. Spend this quarter gathering the evidence for a purchase decision.</strong></p>
+<p>The forest scored 0.75 when earlier and later units were mixed. When trained on earlier units and tested on later ones it scored 0.56, where 0.50 is chance ranking. That first comparison used a sensor list screened across the whole file. Its interval includes chance. When the sensor list is also learned from earlier units alone, the forest scores 0.52. Inspecting the highest-risk tenth would have caught one failure, versus about three with random inspection.</p>
+<p>Start by investigating why the failure rate changed. Record the tool and chamber at each step, the recipe, maintenance and sensor replacements, and when each reading becomes available. Use a consistent definition of failure.</p>
+<p>Aim for 60 to 100 new failures. At the observed overall failure share this is roughly 900 to 1,500 units. Collect over three to six months if possible and reserve the last month for one evaluation, extending collection if too few failures fall in that period.</p>
+<p>Ask the vendor to train and screen sensors on earlier units only, then report later performance with an interval and results at your inspection capacity. This study leaves room for a weak signal, and the initial sensor screen used information about missingness and variance from the whole file. A purchase should rest on a test that fixes that boundary and documents sensor timing.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These figures are assumptions to adapt. A feasibility memo like this could be quoted as 12 to 16 hours at USD 70 to 90 an hour, so USD 900 to 1,400, fixed price. Count three hours for the data checks, four for the models and splits, two for the shuffled-label and sample-size checks, four for the memo and plan.</p>
-<p>Say no to:</p>
-<ul>
-<li><strong>A &quot;yes&quot; you cannot defend.</strong> A random-fold score is not a forecast.</li>
-<li><strong>Tuning until the number looks good.</strong> Each try spends part of a small test set.</li>
-<li><strong>Evaluating the vendor's product for free.</strong> Offer a fixed-price check of their claim with your protocol.</li>
-<li><strong>Promising a date for a working model.</strong> It depends on failures yet to occur.</li>
-</ul>
+<p>Quote USD 900 to 1,400 as an assumed fixed price for the diagnosis and memo. A planning breakdown is three hours for data checks, four for models and splits, two for the shuffled-label and sample-size checks, and four for the memo and plan.</p>
+<p>Keep vendor evaluation as a separate paid test with the same protocol. Decline a production guarantee or a delivery date for a working predictor on this sample. If you tune a model after reading the final-period scores, reserve a new period for the next evaluation.</p>
 <div class='ends'><a href='B09-motor-tariff.html'>Previous: A fairer motor tariff</a><a href='B11-fraud-two-hundred-a-day.html'>Next: Two hundred alerts a day</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
 <script src="assets/site.js"></script></body></html>

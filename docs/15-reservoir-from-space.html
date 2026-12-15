@@ -5,9 +5,48 @@
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
 <body><nav class="nav" aria-label="Main"><a href='index.html'>Plan</a><a href='guide.html'>How it works</a><a href='gof.html'>Goodness of fit</a><a href='cards.html'>Daily cards</a><a href='sql-gym.html'>SQL gym</a><a href='interviews.html'>Interviews</a><a href='career.html'>Career</a><a href='data.html'>Data</a><button id="theme" type="button">Dark mode</button></nav>
 <div class='band ' style='--p:var(--satellite)'><p class='facts'>Weeks 15-16, about 40 hours</p><h1>Measure a reservoir from space</h1><p>Turn Sentinel-2 images into a water mask and a water area per date, say how wrong each area is by computing the error instead of asserting it, and state clearly why area is not yet volume.</p><div class='row'><a class='btn' href='https://colab.research.google.com/github/amusingfran/physics-to-data-science/blob/main/notebooks/15-reservoir-from-space.ipynb'>Open in Colab</a><a class='btn alt' href='notebooks/15-reservoir-from-space.ipynb' download>Download notebook</a><label class='done'><input type='checkbox' data-slug='15-reservoir-from-space'> Done</label></div></div><div class='wrap' style='--p:var(--satellite)'><main><h2 id='the-problem'>The problem</h2>
-<p>A water utility in Nuevo Leon wants to know how much water its supply reservoir held at the worst of the drought and how fast it recovered, and a parametric-insurance buyer wants a trigger that nobody can argue about. Gauge readings are not public. The Cerro Prieto reservoir near Linares can be seen every five days or so by Sentinel-2, for free, since 2017.</p>
-<p>What can you say from images alone, and how wrong is it? The deliverable is a water area per date with a computed error bar. The decision is how far to trust it, and whether anybody may call it a volume. They may not.</p>
+<p>A water utility in Nuevo León needs to know how far Cerro Prieto shrank during the drought and how quickly it recovered. A buyer of <strong>parametric insurance</strong>, which pays when an observable index meets a contract trigger, wants a rule both sides can reproduce. Imagine a contract that pays a fixed sum when the area of visible water falls below an agreed threshold. You can check that condition without knowing how deep the water is. You still need depth information to estimate the fraction of storage remaining.</p>
+<p>You have free Sentinel-2 images back to 2017, with a revisit roughly every five days. The operator's gauge readings are unavailable to you.</p>
+<p>By the end you can build a water mask from clear pixels, compare automatic and fixed thresholds, test a fitted pixel distribution, and report area sensitivity and the extra information needed for storage. Review <a href="01-python-for-julia-users.html">array indexing and masks</a> and <a href="05-goodness-of-fit-2.html">refitted fit tests</a>.</p>
 <h2 id='the-data'>The data</h2>
+<p>A <strong>scene</strong> is a snapshot of the study box. The reflectance cube has axes for date, band, row and column. A <strong>band</strong> records a wavelength range. <strong>Surface reflectance</strong> measures the fraction of incident light reflected in that range after atmospheric correction. Sentinel-2 has 13 bands. The cube keeps these five.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Band</th>
+<th>Region</th>
+<th style="text-align:right">Approximate wavelength (nm)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>B02</td>
+<td>Blue</td>
+<td style="text-align:right">490</td>
+</tr>
+<tr>
+<td>B03</td>
+<td>Green</td>
+<td style="text-align:right">560</td>
+</tr>
+<tr>
+<td>B04</td>
+<td>Red</td>
+<td style="text-align:right">665</td>
+</tr>
+<tr>
+<td>B08</td>
+<td>Near infrared (NIR)</td>
+<td style="text-align:right">842</td>
+</tr>
+<tr>
+<td>B11</td>
+<td>Shortwave infrared</td>
+<td style="text-align:right">1610</td>
+</tr>
+</tbody>
+</table></div>
+<p>Load the named arrays from the archive. The <strong>scene classification layer</strong> (SCL) supplies the provider's per-pixel labels, such as cloud or water. The metadata has one row per date. Its <strong>processing baseline</strong> identifies the version of the processing rules.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
 <span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
@@ -39,6 +78,15 @@ nodata pixels: 0 | negative reflectances: 0
 2024-10-10         0.00               05.11           1.000          26.06           26.77
 2025-04-08         0.02               05.11           0.997          24.11           26.97
 2025-12-19         0.00               05.11           1.000          26.21           26.99</pre></div>
+<p>The square pixels have side 20 m and area <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>20</mn><mn>2</mn></msup><mo>&#x0003D;</mo><mn>400</mn></mrow></math></span> m². The reflectance is stored as signed integers and scales by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>4</mn></mrow></msup></mrow></math></span>. The special no-data code represents an absent measurement and must be removed before scaling. Compare the reported cloud percentage for the original scene with the clear fraction inside the crop.</p>
+<h2 id='bands-true-colour-and-ndwi'>Bands, true colour and NDWI</h2>
+<p>What makes a pixel look like water? Liquid water absorbs strongly in the near infrared, so open water often reflects more green than near infrared. Vegetation and soil often do the reverse. Shallow water, mud and haze complicate the comparison.</p>
+<p>For green reflectance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.10</mn></mrow></math></span> and NIR reflectance <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.05</mn></mrow></math></span>, subtract and divide by the sum. The <strong>normalised difference water index</strong> (NDWI, McFeeters, 1996) in this example is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo stretchy="false">&#x00028;</mo><mn>0.10</mn><mo>&#x02212;</mo><mn>0.05</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>0.10</mn><mo>&#x0002B;</mo><mn>0.05</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>3</mn></mrow></math></span>.</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">D</mi><mi mathvariant="normal">W</mi><mi mathvariant="normal">I</mi></mrow><mo>&#x0003D;</mo><mfrac><mrow><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">g</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi></mrow></mrow></msub><mo>&#x02212;</mo><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">R</mi></mrow></mrow></msub></mrow><mrow><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">g</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi></mrow></mrow></msub><mo>&#x0002B;</mo><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">R</mi></mrow></mrow></msub></mrow></mfrac><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>The <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003C1;</mi></mrow></math></span> values are scaled reflectances in bands B03 and B08. A common brightness multiplier cancels. Additive offsets can shift the result. If the sum is zero, the ratio is undefined. Exercise 15.1 handles that case before dividing.</p>
+<p>Convert missing codes to <code>np.nan</code>, the floating-point marker for an undefined value, and stack NDWI grids along the date axis. <code>np.isin</code> identifies excluded scene classes including cloud, shadow, saturation, snow and missing data. The valid mask requires both a clear label and a finite index. The <strong>water mask</strong> is a Boolean grid marking valid pixels above the cut.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">band</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">i</span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">refl</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">bands</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">b</span><span class="p">)]</span> <span class="o">==</span> <span class="n">NODATA</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">refl</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">bands</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">b</span><span class="p">)]</span> <span class="o">/</span> <span class="mf">1e4</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"float32"</span><span class="p">)</span>
 <span class="c1"># SCL classes: 0 no data, 1 saturated, 3 cloud shadow, 8-9 cloud, 10 cirrus, 11 snow are "not clear"</span>
 <span class="n">clear</span> <span class="o">=</span> <span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">scl</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">11</span><span class="p">])</span>
@@ -49,19 +97,12 @@ nodata pixels: 0 | negative reflectances: 0
 <span class="nb">print</span><span class="p">(</span><span class="s2">"pixels with a valid reflectance but not clear:"</span><span class="p">,</span> <span class="nb">int</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">ND</span><span class="p">)</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">clear</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
 </code></pre><pre class='out'>max abs difference with the table: 0.0 km2
 pixels with a valid reflectance but not clear: 43024</pre></div>
-<h2 id='bands-true-colour-and-ndwi'>Bands, true colour and NDWI</h2>
-<p>A <strong>band</strong> is the image recorded in one slice of wavelengths. Sentinel-2 has 13; the cube here keeps five: blue B02 (490 nm), green B03 (560), red B04 (665), near infrared B08 (842) and shortwave infrared B11 (1610). <strong>Surface reflectance</strong> is the fraction of sunlight a pixel sends back after the processor has removed the atmosphere, stored as an integer times <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>4</mn></mrow></msup></mrow></math></span>. It is a calibrated spectrum, and you read it as you read an absorption line: by where it is low.</p>
-<p>True colour just puts B04, B03, B02 in the red, green and blue channels. Figure 1 shows the same box before the drought, at the bottom of it, and after the refill.</p>
-<p>The surprise is the middle panel: in July 2022 there is hardly a lake, only pale mud.</p>
-<p>Water is easy to find because it behaves unlike anything on land. It reflects a little visible light and almost no near infrared, because liquid water absorbs strongly beyond about 700 nm. Soil and leaves reflect more near infrared than green. Figure 2 shows this with the processor's own scene classification (SCL) used as labels on 2018-01-20.</p>
-<p>The <strong>normalised difference water index</strong> (McFeeters, 1996) turns this into one number per pixel:</p>
-<div class="math block">
-<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">D</mi><mi mathvariant="normal">W</mi><mi mathvariant="normal">I</mi></mrow><mo>&#x0003D;</mo><mfrac><mrow><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">g</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi></mrow></mrow></msub><mo>&#x02212;</mo><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">R</mi></mrow></mrow></msub></mrow><mrow><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">g</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">n</mi></mrow></mrow></msub><mo>&#x0002B;</mo><msub><mi>&#x003C1;</mi><mrow><mrow><mi mathvariant="normal">N</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">R</mi></mrow></mrow></msub></mrow></mfrac></mrow></math>
-</div>
-<p>It is positive when green beats near infrared, and dividing by the sum cancels most of the change in brightness from sun angle and haze. The code above reproduces the <code>ndwi_water_km2</code> column to the last digit.</p>
-<aside class='note'><strong>SCL is a second opinion, not a truth</strong>
-<p>SCL comes from the same pixels, through rules written by the data provider. It agrees with NDWI on 97.7% of its water pixels and disagrees on 0.23% of the rest, which sounds good until you remember that 0.23% of some 300,000 land pixels is about 700 pixels. It is a cross-check by a colleague who read the same data.</p>
-</aside>
+<p>Summing axes 1 and 2 leaves a pixel count for each date. The converted areas match the metadata. There are 43,024 pixels whose index is finite but whose labels exclude them.</p>
+<p><strong>Quick check.</strong> A cloud has positive NDWI. How should you count it?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Keep it unknown. Its index cannot establish how much water lies below the cloud.</p>
+</div></details>
+<p>Display B04, B03 and B02 in the red, green and blue channels. The display brightening leaves the analysis arrays unchanged.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">true_colour</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">gain</span><span class="o">=</span><span class="mf">3.2</span><span class="p">):</span>
     <span class="n">rgb</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">band</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="s2">"B04"</span><span class="p">),</span> <span class="n">band</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="s2">"B03"</span><span class="p">),</span> <span class="n">band</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="s2">"B02"</span><span class="p">)],</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nan_to_num</span><span class="p">(</span><span class="n">rgb</span><span class="p">)</span> <span class="o">*</span> <span class="n">gain</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="o">**</span> <span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="mf">1.5</span><span class="p">)</span>
@@ -76,6 +117,8 @@ pixels with a valid reflectance but not clear: 43024</pre></div>
 <span class="n">fig</span><span class="o">.</span><span class="n">suptitle</span><span class="p">(</span><span class="s2">"The same 14 x 10 km box: full, nearly empty, full again"</span><span class="p">,</span> <span class="n">x</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">ha</span><span class="o">=</span><span class="s2">"left"</span><span class="p">,</span> <span class="n">fontweight</span><span class="o">=</span><span class="s2">"bold"</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/15-reservoir-from-space-5-0.png' alt='Chart: The same 14 x 10 km box: full, nearly empty, full again'></figure></div>
+<p>Compare the same box across dates. In July 2022, pale exposed ground takes the place of much of the lake. The remaining small patches warrant a closer look.</p>
+<p>Use the provider's labels to group clear pixels by surface and plot their mean reflectance and NDWI distributions.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="bp">cls</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"water (SCL 6)"</span><span class="p">:</span> <span class="mi">6</span><span class="p">,</span> <span class="s2">"vegetation (SCL 4)"</span><span class="p">:</span> <span class="mi">4</span><span class="p">,</span> <span class="s2">"bare soil (SCL 5)"</span><span class="p">:</span> <span class="mi">5</span><span class="p">}</span>
 <span class="n">wl</span> <span class="o">=</span> <span class="p">[</span><span class="mi">490</span><span class="p">,</span> <span class="mi">560</span><span class="p">,</span> <span class="mi">665</span><span class="p">,</span> <span class="mi">842</span><span class="p">,</span> <span class="mi">1610</span><span class="p">]</span>
 <span class="n">fig</span><span class="p">,</span> <span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mf">10.5</span><span class="p">,</span> <span class="mf">3.6</span><span class="p">),</span> <span class="n">constrained_layout</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -92,21 +135,16 @@ pixels with a valid reflectance but not clear: 43024</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"SCL water pixels with NDWI &gt; 0: </span><span class="si">%.1f%%</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span><span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">ND</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="n">m</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()),</span>
       <span class="s2">"| SCL non-water with NDWI &gt; 0: </span><span class="si">%.2f%%</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span><span class="mi">100</span> <span class="o">*</span> <span class="p">(</span><span class="n">ND</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="o">~</span><span class="n">m</span> <span class="o">&amp;</span> <span class="n">valid</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">()))</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/15-reservoir-from-space-7-0.png' alt='Chart: Water goes dark in the near infrared; NDWI by SCL class, 2018-01-20'></figure><pre class='out'>SCL water pixels with NDWI &gt; 0: 97.7% | SCL non-water with NDWI &gt; 0: 0.23%</pre></div>
+<p>Look for the water curve to drop in the near infrared and for the histograms to overlap. NDWI is positive for 97.7% of SCL water pixels and 0.23% of SCL non-water pixels. Even a small fraction of a large land class can give hundreds of disputed pixels. The rules share the image as a source of error.</p>
 <h2 id='where-to-cut-otsu-a-mixture-and-how-well-it-fits'>Where to cut: Otsu, a mixture, and how well it fits</h2>
-<p>NDWI above zero is a physical statement: more green than near infrared. But zero is a convention, and an analyst can choose another cut from the data. Two classic automatic choices:</p>
-<ul>
-<li><strong>Otsu</strong>: choose the threshold that maximises the between-class variance of the histogram. It is a one-dimensional analogue of choosing a cut between two peaks to separate them best.</li>
-<li><strong>Two-component mixture</strong>: fit <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo stretchy="false">&#x00028;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>w</mi><mspace width="0.167em" /><mi>&#x1D4A9;</mi><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003BC;</mi><mn>1</mn></msub><mo>&#x0002C;</mo><msub><mi>&#x003C3;</mi><mn>1</mn></msub><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>w</mi><mo stretchy="false">&#x00029;</mo><mspace width="0.167em" /><mi>&#x1D4A9;</mi><mo stretchy="false">&#x00028;</mo><msub><mi>&#x003BC;</mi><mn>2</mn></msub><mo>&#x0002C;</mo><msub><mi>&#x003C3;</mi><mn>2</mn></msub><mo stretchy="false">&#x00029;</mo></mrow></math></span> by maximum likelihood with EM, and cut where the posterior probability of the water component is 0.5.</li>
-</ul>
-<p>The table compares them on every date. On the 11 dates where water is a real fraction of the box, they give thresholds from -0.27 to 0.37 and areas within 4% of the NDWI &gt; 0 area (2018-01-20: 19.8 and 19.5 km2 against 20.1), except the mixture on 2024-10-10 (29.5 against 26.8). On the drought date and on 2024-06-17 they fail badly: water is 0.5% to 2.3% of the pixels, so both methods split vegetation from bare soil and report 48 to 140 km2 of &quot;water&quot;. The 2024-07-02 scene also goes wrong (18 km2 against 14.7) because haze moves the distribution. Both methods assume that the class you want is a big, separate hump. A fixed physical threshold does not, so the rest of the chapter uses zero and treats the automatic cuts as a sensitivity check.</p>
-<p>Now the goodness of fit, the thread of this course. Is the mixture a good description of the NDWI histogram on 2018-01-20? In figure 3 both humps are fitted well at their peaks, but the pixels in between (shoreline, shallows, mixed pixels) sit far above the two Gaussians. The QQ plot bends at the same place.</p>
-<p>For a number, use the largest gap between the data CDF and the mixture CDF, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>D</mi></mrow></math></span>. Two traps apply, and both are in <code>pages/gof.md</code>.</p>
-<ol>
-<li><strong>Sample size.</strong> On all 349,816 pixels, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>D</mi><mo>&#x0003D;</mo><mn>0.031</mn></mrow></math></span> and the textbook Kolmogorov p-value is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>291</mn></mrow></msup></mrow></math></span>. That reflects the sample size, and it is wrong anyway because neighbouring pixels are strongly correlated.</li>
-<li><strong>Fitted parameters.</strong> The Kolmogorov distribution is for a model fixed in advance. Here five parameters came from the same data. The fix is the parametric bootstrap: simulate from the fit, <strong>refit</strong>, recompute <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>D</mi></mrow></math></span>.</li>
-</ol>
-<p>So take every 10th pixel in each direction (200 m apart, 3,499 of them) and bootstrap with refit. The null median of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>D</mi></mrow></math></span> is 0.0094 and its 95th percentile 0.0137, against 0.0296 observed. None of 300 simulations came close, so <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo>&#x0003C;</mo><mn>0.01</mn></mrow></math></span>. Without the refit the null is too wide (median 0.0140 instead of 0.0094, the yellow histogram), which would make borderline fits pass.</p>
-<p>What to conclude: the model is rejected, and rightly. But the gap is 3 points of CDF, concentrated where mixed pixels live. The 50% cut sits at 0.37 instead of 0 and moves the area by 3%, which the next section carries as error. A rejected model whose answer is right within the uncertainty is usable.</p>
+<h3>Compare the cuts</h3>
+<p>Take NDWI values <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.6</mn><mo>&#x0002C;</mo><mo>&#x02212;</mo><mn>0.4</mn><mo>&#x0002C;</mo><mn>0.4</mn><mo>&#x0002C;</mo><mn>0.6</mn></mrow></math></span>. A cut at zero leaves equal groups with means <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.5</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.5</mn></mrow></math></span>. <strong>Otsu's threshold</strong> maximises <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>w</mi><mn>0</mn></msub><msub><mi>w</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><msub><mi>m</mi><mn>0</mn></msub><mo>&#x02212;</mo><msub><mi>m</mi><mn>1</mn></msub><msup><mo stretchy="false">&#x00029;</mo><mn>2</mn></msup></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>w</mi><mi>j</mi></msub></mrow></math></span> is the fraction in group <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>j</mi></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>m</mi><mi>j</mi></msub></mrow></math></span> its mean. Here the score is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.5</mn><mo>&#x000D7;</mo><mn>0.5</mn><mo>&#x000D7;</mo><msup><mn>1</mn><mn>2</mn></msup><mo>&#x0003D;</mo><mn>0.25</mn></mrow></math></span>. Photograph-sized samples use histogram counts and bin centres.</p>
+<p>A <strong>Gaussian mixture</strong> combines two normal densities with weights that sum to one. For NDWI <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>x</mi></mrow></math></span>, write <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi><mo stretchy="false">&#x00028;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mi>w</mi><msub><mi>N</mi><mn>1</mn></msub><mo stretchy="false">&#x00028;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mn>1</mn><mo>&#x02212;</mo><mi>w</mi><mo stretchy="false">&#x00029;</mo><msub><mi>N</mi><mn>2</mn></msub><mo stretchy="false">&#x00028;</mo><mi>x</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>N</mi><mi>j</mi></msub></mrow></math></span> is the normal density with fitted mean <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003BC;</mi><mi>j</mi></msub></mrow></math></span> and standard deviation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>&#x003C3;</mi><mi>j</mi></msub></mrow></math></span>. At one pixel, if the shares are 0.8 and 0.2 and the densities are 0.5 and 3, the weighted densities are 0.4 and 0.6. The second component's membership probability is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>0.6</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>0.4</mn><mo>&#x0002B;</mo><mn>0.6</mn><mo stretchy="false">&#x00029;</mo></mrow></math></span>.</p>
+<p>The code takes the first grid point where membership in the higher-mean group exceeds half. Calling that group water is an assumption about the scene.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The mixture maximises likelihood by expectation–maximisation (EM). It alternates estimating membership fractions and updating component weights, means and spreads from those fractions. If the half-probability crossing is absent on the grid, <code>argmax</code> on the all-false comparison returns the left endpoint. Inspect boundary cuts.</p>
+</div></details>
+<p>Compute cumulative weights and weighted sums with <code>np.cumsum</code> for Otsu's score. For the mixture, <code>x[:, None]</code> makes each pixel a row with one input. Compare the area columns for the three cut rules.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">otsu</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">bins</span><span class="o">=</span><span class="mi">256</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Threshold that maximises the between-class variance of a 1-D sample in [-1, 1]."""</span>
     <span class="n">h</span><span class="p">,</span> <span class="n">e</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">histogram</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">bins</span><span class="o">=</span><span class="n">bins</span><span class="p">,</span> <span class="nb">range</span><span class="o">=</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">));</span> <span class="n">p</span> <span class="o">=</span> <span class="n">h</span> <span class="o">/</span> <span class="n">h</span><span class="o">.</span><span class="n">sum</span><span class="p">();</span> <span class="n">c</span> <span class="o">=</span> <span class="p">(</span><span class="n">e</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">e</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span> <span class="o">/</span> <span class="mi">2</span>
@@ -147,6 +185,56 @@ pixels with a valid reflectance but not clear: 43024</pre></div>
 2024-10-10  -0.078 -0.268    0.210  26.770     27.275    29.495
 2025-04-08   0.023  0.002    0.193  26.975     26.833    26.968
 2025-12-19   0.086  0.050    0.190  26.986     26.521    26.704</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Date</th>
+<th style="text-align:right">Zero (km²)</th>
+<th style="text-align:right">Otsu (km²)</th>
+<th style="text-align:right">Mixture (km²)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2018-01-20</td>
+<td style="text-align:right">20.09</td>
+<td style="text-align:right">19.77</td>
+<td style="text-align:right">19.49</td>
+</tr>
+<tr>
+<td>2022-07-18</td>
+<td style="text-align:right">0.72</td>
+<td style="text-align:right">93.16</td>
+<td style="text-align:right">115.05</td>
+</tr>
+<tr>
+<td>2024-06-17</td>
+<td style="text-align:right">3.22</td>
+<td style="text-align:right">48.47</td>
+<td style="text-align:right">139.52</td>
+</tr>
+<tr>
+<td>2024-07-02</td>
+<td style="text-align:right">14.67</td>
+<td style="text-align:right">18.37</td>
+<td style="text-align:right">17.57</td>
+</tr>
+<tr>
+<td>2024-10-10</td>
+<td style="text-align:right">26.77</td>
+<td style="text-align:right">27.28</td>
+<td style="text-align:right">29.50</td>
+</tr>
+</tbody>
+</table></div>
+<p>Most other dates agree within about 4%. The drought mask covers about 0.5% of the box. The automatic methods split abundant land types when the target is scarce. Haze and flooded ground complicate July 2024, and the October mixture also assigns extra area. Use the zero cut for its physical band comparison, with the automatic cuts as checks.</p>
+<p><strong>Quick check.</strong> Can two sharp peaks appear when water is scarce?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Yes. They can represent two land types. Map the selected pixels to check what the split means.</p>
+</div></details>
+<h3>Test the fitted distribution</h3>
+<p>The <a href="05-goodness-of-fit-2.html">KS distance</a> is the largest absolute gap between two cumulative distribution functions (CDFs). A CDF gives the fraction at or below a value. If three of four pixels lie below a cut where the model predicts one half, the gap there is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002F;</mo><mn>4</mn><mo>&#x02212;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>1</mn><mo>&#x0002F;</mo><mn>4</mn></mrow></math></span>. The code checks both sides of each observed jump.</p>
+<p>The textbook KS reference assumes independent points and a CDF fixed before seeing them. Here nearby pixels share ground conditions, and the mixture has five parameters fitted to the data. Space the pixels farther apart and simulate a reference by <strong>parametric bootstrap</strong>: draw from the mixture, refit, and recompute the distance on each draw.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">x0</span> <span class="o">=</span> <span class="n">ND</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="n">valid</span><span class="p">[</span><span class="mi">0</span><span class="p">]]</span>
 <span class="n">P0</span> <span class="o">=</span> <span class="n">fit_mix</span><span class="p">(</span><span class="n">x0</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">mix_cdf</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">p</span><span class="p">):</span> <span class="k">return</span> <span class="nb">sum</span><span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">v</span><span class="p">,</span> <span class="n">m</span><span class="p">,</span> <span class="n">s</span><span class="p">)</span> <span class="k">for</span> <span class="n">w</span><span class="p">,</span> <span class="n">m</span><span class="p">,</span> <span class="n">s</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="o">*</span><span class="n">p</span><span class="p">[:</span><span class="mi">3</span><span class="p">]))</span>
@@ -175,6 +263,45 @@ pixels with a valid reflectance but not clear: 43024</pre></div>
 naive Kolmogorov p-value at n = 349816: 3e-291
 thinned sample n = 3499: D = 0.0296 | null with refit: median 0.0094, 95% 0.0137 | without refit: median 0.0140
 parametric bootstrap p-value (300 refits): 0.003</pre></div>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Comparison</th>
+<th style="text-align:right">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All pixels, observed KS distance</td>
+<td style="text-align:right">0.0309</td>
+</tr>
+<tr>
+<td>All pixels, naive p-value</td>
+<td style="text-align:right"><span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x000D7;</mo><msup><mn>10</mn><mrow><mo>&#x02212;</mo><mn>291</mn></mrow></msup></mrow></math></span></td>
+</tr>
+<tr>
+<td>Thinned grid, observed KS distance</td>
+<td style="text-align:right">0.0296</td>
+</tr>
+<tr>
+<td>Refitted reference median</td>
+<td style="text-align:right">0.0094</td>
+</tr>
+<tr>
+<td>Refitted reference 95th percentile</td>
+<td style="text-align:right">0.0137</td>
+</tr>
+<tr>
+<td>Fixed-fit reference median</td>
+<td style="text-align:right">0.0140</td>
+</tr>
+</tbody>
+</table></div>
+<p>The thinned grid has 3,499 pixels at 200 m spacing. Spacing reduces dependence without establishing independence. None of the 300 refitted repeats reaches the observed distance, giving the finite-simulation tail estimate <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>1</mn><mo>&#x0002F;</mo><mo stretchy="false">&#x00028;</mo><mn>300</mn><mo>&#x0002B;</mo><mn>1</mn><mo stretchy="false">&#x00029;</mo><mo>&#x02248;</mo><mn>0.003</mn></mrow></math></span>. Treat it as evidence of misfit relative to the simulated reference.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The fixed-fit simulation leaves the model parameters unchanged. It gives the simulated sample less opportunity to agree with its model and yields a wider reference here. That can let a borderline misfit pass.</p>
+</div></details>
+<p>Plot the component densities, their sum, the QQ plot (matching data and model quantiles), and the simulated distances.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">xs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">400</span><span class="p">)</span>
 <span class="n">dens</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">w</span><span class="p">,</span> <span class="n">m</span><span class="p">,</span> <span class="n">s</span><span class="p">:</span> <span class="n">w</span> <span class="o">*</span> <span class="n">stats</span><span class="o">.</span><span class="n">norm</span><span class="o">.</span><span class="n">pdf</span><span class="p">(</span><span class="n">xs</span><span class="p">,</span> <span class="n">m</span><span class="p">,</span> <span class="n">s</span><span class="p">)</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">axs</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">11</span><span class="p">,</span> <span class="mf">3.5</span><span class="p">),</span> <span class="n">constrained_layout</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
@@ -200,18 +327,41 @@ parametric bootstrap p-value (300 refits): 0.003</pre></div>
 <span class="n">c</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Bootstrap p = </span><span class="si">%.3f</span><span class="s2">"</span> <span class="o">%</span> <span class="n">p_boot</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">10</span><span class="p">);</span> <span class="n">c</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/15-reservoir-from-space-13-0.png' alt='Chart: Two Gaussians miss the pixels in between; QQ: tails and the middle; Bootstrap p = %.3f'></figure></div>
+<p>The largest practical mismatch is between the peaks. <strong>Mixed pixels</strong>, which cover more than one surface, can land in that region. The cumulative gap is about three percentage points. The mixture cut of 0.37 changes the area by about 3% on this date. Compare that difference with the sensitivity allowances below before deciding whether the misfit matters.</p>
 <h2 id='area-per-date-and-how-wrong-it-is'>Area per date, and how wrong it is</h2>
-<p>The area of a mask is its pixel count times 400 m2. Any single number needs a way to be wrong, and there are four here.</p>
-<ul>
-<li><strong>Threshold.</strong> Move the cut from <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x02212;</mo><mn>0.1</mn></mrow></math></span> to <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mo>&#x0002B;</mo><mn>0.1</mn></mrow></math></span> and take half the range of the area. I chose 0.1 because the two humps have standard deviations of 0.07 and 0.12. Figure 6 shows the choice is not delicate: the curve is flat near zero.</li>
-<li><strong>Mixed pixels.</strong> A 20 m pixel on the shore is part water, part land. Count the water pixels that touch land (figure 4, orange). Each is between 0% and 100% water, so I take half the count times 400 m2 as a bound.</li>
-<li><strong>Second opinion.</strong> The absolute difference between the NDWI area and the SCL water area. The table also holds MNDWI, with shortwave infrared instead of near infrared (Xu, 2006).</li>
-<li><strong>Clouds.</strong> Pixels flagged as cloud, shadow or cirrus cannot be seen. Define the basin as every pixel that was water on some clear date (28.5 km2). On each date, count the basin pixels that are hidden and, if they were wet in the same proportion as the visible basin, estimate what is missing.</li>
-</ul>
-<p>The first three combine in quadrature into <code>err</code>. The cloud term is one-sided and kept apart. It matters on a single date.</p>
-<p>Results. On 2018-01-20 the area is 20.09 km2 with error 0.54 (3%). The last three dates are 26.77, 26.97 and 26.99 km2 with errors 1.3, 3.0 and 1.2; the 3.0 is on 2025-04-08, where SCL labels 8,023 pixels (3.2 km2) as unclassified. The basin envelope is 28.5 km2, so December 2025 is at 95% of the largest extent seen.</p>
-<p>The drought date, 2022-07-18, has 0.72 km2 with an error of 0.47: two thirds of the value. A small lake has almost as much shore as a big one, so the relative error explodes. Figure 5 has one more odd date: 2024-07-02, 89% clear. Here 6.8 km2 of the basin is hidden, so the printed 14.7 km2 is a lower bound. If the hidden part were as wet as the rest you would add about 4.6 km2, and at most 6.8. The threshold term is also large (6.7 km2) because haze and turbid flooded ground push pixels through zero. Report &quot;at least 14.7 km2, probably near 19, at most 21.5&quot;. Do not drop the date: it is the only one just after the storm.</p>
-<p>The story: 20.1 km2 in January 2018, a steady fall to 5.2 in February 2022, 0.72 in July 2022 (a 96% fall), a partial refill to 8.4 by October 2022, 5.9 in December 2023, 3.2 on 2024-06-17, at least 14.7 on 2 July, then 26.8 in October. Storm Alberto made landfall around 20 June 2024, and the two dates around it differ by at least 11.4 km2.</p>
+<p>How much can the area move? Imagine three adjacent pixels, water, water, land. The mapped area is <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>2</mn><mo>&#x000D7;</mo><mn>400</mn><mo>&#x0003D;</mo><mn>800</mn></mrow></math></span> m². Only the second water pixel touches land. Assigning it half water would lower that estimate by <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>400</mn><mo>&#x0002F;</mo><mn>2</mn><mo>&#x0003D;</mo><mn>200</mn></mrow></math></span> m².</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What to compute</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Threshold</td>
+<td>Half the area difference between cuts at −0.1 and +0.1. The fitted peak spreads motivate the tested range.</td>
+</tr>
+<tr>
+<td>Shoreline</td>
+<td>Half the area of water pixels touching clear land above, below, left or right.</td>
+</tr>
+<tr>
+<td>Shared-source disagreement</td>
+<td>Absolute area gap against SCL. Compare also with <strong>MNDWI</strong>, the modified index that substitutes shortwave infrared for NIR (Xu, 2006).</td>
+</tr>
+<tr>
+<td>Hidden basin</td>
+<td>Area you cannot classify within the union of water masks from dates with more than 99% clear coverage.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Combine the first three terms as <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>e</mi><mo>&#x0003D;</mo><msqrt><mrow><msup><mi>t</mi><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mi>b</mi><mn>2</mn></msup><mo>&#x0002B;</mo><msup><mi>s</mi><mn>2</mn></msup></mrow></msqrt></mrow></math></span> for threshold, boundary and SCL differences <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>t</mi><mo>&#x0002C;</mo><mi>b</mi><mo>&#x0002C;</mo><mi>s</mi></mrow></math></span>. Allowances of <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x0002C;</mo><mn>4</mn><mo>&#x0002C;</mo><mn>0</mn></mrow></math></span> would give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>5</mn></mrow></math></span>. The three allowances may move together. The resulting bar is a sensitivity estimate with no stated coverage probability.</p>
+<p>Keep hidden area separate. If four of six visible basin pixels are wet and three are hidden, applying the visible wet fraction gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x000D7;</mo><mn>4</mn><mo>&#x0002F;</mo><mn>6</mn><mo>&#x0003D;</mo><mn>2</mn></mrow></math></span> additional pixels. The visibility-only upper allowance counts all three hidden pixels as wet.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>Binary dilation with a cross marks each true cell and its four direct neighbours. Intersect expanded clear land with water to find water-side edge pixels. Intersect expanded water with clear land to find the other side.</p>
+</div></details>
+<p>Compute the basin envelope with <code>np.any(..., axis=0)</code>, which asks whether any selected date marked each pixel wet. Compare <code>err</code> with <code>area</code>, and use <code>up</code> for the estimated addition from the hidden basin.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">ndimage</span> <span class="k">as</span> <span class="n">ndi</span>
 <span class="n">cross</span> <span class="o">=</span> <span class="n">ndi</span><span class="o">.</span><span class="n">generate_binary_structure</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
 
@@ -260,6 +410,70 @@ parametric bootstrap p-value (300 refits): 0.003</pre></div>
 2024-10-10 26.77 0.60 0.90 0.71     26.06       27.22    0.00 0.00 1.29 0.05
 2025-04-08 26.97 0.72 0.71 2.86     24.11       26.43    0.35 0.33 3.04 0.11
 2025-12-19 26.99 0.58 0.70 0.78     26.21       26.18    0.00 0.00 1.19 0.04</pre></div>
+<p>The 28.5 km² envelope collects all observed water locations. December 2025 covers about 95% of this envelope.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Date</th>
+<th style="text-align:right">Area (km²)</th>
+<th style="text-align:right">Sensitivity (km²)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2018-01-20</td>
+<td style="text-align:right">20.09</td>
+<td style="text-align:right">0.54</td>
+</tr>
+<tr>
+<td>2022-02-18</td>
+<td style="text-align:right">5.22</td>
+<td style="text-align:right">0.52</td>
+</tr>
+<tr>
+<td>2022-07-18</td>
+<td style="text-align:right">0.72</td>
+<td style="text-align:right">0.47</td>
+</tr>
+<tr>
+<td>2022-10-26</td>
+<td style="text-align:right">8.40</td>
+<td style="text-align:right">0.77</td>
+</tr>
+<tr>
+<td>2023-12-10</td>
+<td style="text-align:right">5.87</td>
+<td style="text-align:right">0.48</td>
+</tr>
+<tr>
+<td>2024-06-17</td>
+<td style="text-align:right">3.22</td>
+<td style="text-align:right">0.35</td>
+</tr>
+<tr>
+<td>2024-07-02</td>
+<td style="text-align:right">14.67</td>
+<td style="text-align:right">6.76</td>
+</tr>
+<tr>
+<td>2024-10-10</td>
+<td style="text-align:right">26.77</td>
+<td style="text-align:right">1.29</td>
+</tr>
+<tr>
+<td>2025-04-08</td>
+<td style="text-align:right">26.97</td>
+<td style="text-align:right">3.04</td>
+</tr>
+<tr>
+<td>2025-12-19</td>
+<td style="text-align:right">26.99</td>
+<td style="text-align:right">1.19</td>
+</tr>
+</tbody>
+</table></div>
+<p>The July 2022 minimum represents a 96% fall from the first scene. The bar is about two thirds of the remaining extent. In April 2025 the SCL difference dominates. The original scene diagnosis identified 8,023 unclassified pixels covering 3.2 km².</p>
+<p>Map the water-side and land-side edges and the unusable pixels.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">i_show</span> <span class="o">=</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">10</span><span class="p">]</span>
 <span class="n">r0</span><span class="p">,</span> <span class="n">r1</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">env</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="mi">1</span><span class="p">))[</span><span class="mi">0</span><span class="p">][[</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]</span> <span class="o">+</span> <span class="p">[</span><span class="o">-</span><span class="mi">15</span><span class="p">,</span> <span class="mi">15</span><span class="p">],</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">);</span> <span class="n">c0</span><span class="p">,</span> <span class="n">c1</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">env</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="mi">0</span><span class="p">))[</span><span class="mi">0</span><span class="p">][[</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]]</span> <span class="o">+</span> <span class="p">[</span><span class="o">-</span><span class="mi">15</span><span class="p">,</span> <span class="mi">15</span><span class="p">],</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">700</span><span class="p">)</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.colors</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">mc</span>
@@ -277,18 +491,21 @@ parametric bootstrap p-value (300 refits): 0.003</pre></div>
            <span class="p">[</span><span class="s2">"land"</span><span class="p">,</span> <span class="s2">"water"</span><span class="p">,</span> <span class="s2">"water edge pixel"</span><span class="p">,</span> <span class="s2">"land edge pixel"</span><span class="p">,</span> <span class="s2">"not clear (cloud, shadow)"</span><span class="p">])],</span> <span class="n">loc</span><span class="o">=</span><span class="s2">"outside lower center"</span><span class="p">,</span> <span class="n">ncol</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/15-reservoir-from-space-17-0.png' alt='Chart: %s: %.1f km2'></figure></div>
+<p>The hidden patches in the storm scene cross the basin. Plot the time series with the cloud addition shown separately.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mf">3.9</span><span class="p">))</span>
 <span class="n">t</span> <span class="o">=</span> <span class="n">U</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"datetime64[ns]"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">errorbar</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">,</span> <span class="n">yerr</span><span class="o">=</span><span class="n">U</span><span class="o">.</span><span class="n">err</span><span class="p">,</span> <span class="n">fmt</span><span class="o">=</span><span class="s2">"o"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">capsize</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"NDWI &gt; 0, with computed error"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">U</span><span class="o">.</span><span class="n">area_scl</span><span class="p">,</span> <span class="s2">"x"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">ms</span><span class="o">=</span><span class="mi">6</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">"SCL water class (second opinion)"</span><span class="p">)</span>
 <span class="n">k</span> <span class="o">=</span> <span class="mi">10</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">annotate</span><span class="p">(</span><span class="s2">""</span><span class="p">,</span> <span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="n">k</span><span class="p">],</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">U</span><span class="o">.</span><span class="n">up</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">U</span><span class="o">.</span><span class="n">err</span><span class="p">[</span><span class="n">k</span><span class="p">]),</span> <span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="n">k</span><span class="p">],</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">U</span><span class="o">.</span><span class="n">err</span><span class="p">[</span><span class="n">k</span><span class="p">]),</span> <span class="n">arrowprops</span><span class="o">=</span><span class="nb">dict</span><span class="p">(</span><span class="n">arrowstyle</span><span class="o">=</span><span class="s2">"-&gt;"</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">red</span><span class="p">))</span>
-<span class="n">ax</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">days</span><span class="o">=</span><span class="mi">60</span><span class="p">),</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">U</span><span class="o">.</span><span class="n">err</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="mf">2.5</span><span class="p">,</span> <span class="s2">"cloud: lower bound"</span><span class="p">,</span> <span class="n">ha</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">red</span><span class="p">)</span>
+<span class="n">ax</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">-</span> <span class="n">pd</span><span class="o">.</span><span class="n">Timedelta</span><span class="p">(</span><span class="n">days</span><span class="o">=</span><span class="mi">60</span><span class="p">),</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="n">U</span><span class="o">.</span><span class="n">err</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">+</span> <span class="mf">2.5</span><span class="p">,</span> <span class="s2">"cloud scenario"</span><span class="p">,</span> <span class="n">ha</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">red</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">axvline</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="s2">"2024-06-20"</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">,</span> <span class="n">ls</span><span class="o">=</span><span class="s2">"--"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">text</span><span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Timestamp</span><span class="p">(</span><span class="s2">"2024-06-10"</span><span class="p">),</span> <span class="mi">31</span><span class="p">,</span> <span class="s2">"Storm Alberto, ~20 Jun 2024"</span><span class="p">,</span> <span class="n">ha</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">C</span><span class="o">.</span><span class="n">muted</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_ylim</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">32</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"water area (km2)"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"From 20 km2 to almost nothing and back to 27 km2 in seven years"</span><span class="p">)</span>
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="n">loc</span><span class="o">=</span><span class="s2">"center left"</span><span class="p">,</span> <span class="n">fontsize</span><span class="o">=</span><span class="mi">8</span><span class="p">)</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/15-reservoir-from-space-19-0.png' alt='Chart: From 20 km2 to almost nothing and back to 27 km2 in seven years'></figure></div>
+<p>The July 2024 scene is about 89% clear and shows 14.7 km² of visible classified water. Within the envelope it could hide up to 6.8 km². Applying the visible fraction adds 4.6 km², putting the scenario near 19 km². Counting all of the hidden basin puts it at 21.5 km². These are conditional visibility scenarios. The threshold term alone is 6.71 km² because haze and flooded ground affect classification. Keep the scene because it is the only one just after Storm Alberto, around 20 June.</p>
+<p>Plot area over a grid of cuts to see where a small change near zero matters.</p>
 <div class='cell'><details class='plotcode'><summary>Code for this output</summary><div class='fold'><pre class='code' data-lang='python'><code><span class="n">ts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="o">-</span><span class="mf">0.3</span><span class="p">,</span> <span class="mf">0.3</span><span class="p">,</span> <span class="mi">61</span><span class="p">)</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">(</span><span class="n">figsize</span><span class="o">=</span><span class="p">(</span><span class="mi">7</span><span class="p">,</span> <span class="mf">3.4</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">([</span><span class="mi">0</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">11</span><span class="p">],</span> <span class="p">[</span><span class="n">C</span><span class="o">.</span><span class="n">blue</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">orange</span><span class="p">,</span> <span class="n">C</span><span class="o">.</span><span class="n">green</span><span class="p">]):</span>
@@ -297,14 +514,14 @@ parametric bootstrap p-value (300 refits): 0.003</pre></div>
 <span class="n">ax</span><span class="o">.</span><span class="n">set_xlabel</span><span class="p">(</span><span class="s2">"NDWI threshold"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_ylabel</span><span class="p">(</span><span class="s2">"water area (km2)"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">set_title</span><span class="p">(</span><span class="s2">"Area barely moves for thresholds near zero"</span><span class="p">);</span> <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre></div></details><figure><img loading='lazy' src='img/15-reservoir-from-space-21-0.png' alt='Chart: Area barely moves for thresholds near zero'></figure></div>
+<p>The shaded range is the one used in the estimate. A flat stretch near zero means small changes to the rule barely move the area for that scene.</p>
+<p><strong>Quick check.</strong> Why keep the hidden allowance separate?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Hidden water can only add to the visible classification. Changes to the classification rule can move the visible estimate in either direction.</p>
+</div></details>
 <h2 id='does-it-make-sense-and-why-area-is-not-volume'>Does it make sense, and why area is not volume</h2>
-<p>Three checks against the physics.</p>
-<p><strong>Nesting.</strong> A reservoir fills from the lowest ground up, so the pixels wet when it is small should still be wet when it is larger. Sort the 13 clear dates by area and test each smaller mask inside the next larger one, allowing one pixel. The median share is 0.991 and 11 of 12 pairs are at 0.95 or more. The exception is a real finding: only 68% of the drought-date &quot;water&quot; is wet on 2024-06-17. The 0.72 km2 on 2022-07-18 includes bright wet mud and shallow pools, not clean water. It is the weakest number in the series, and the error bar already said so.</p>
-<p><strong>Deep water looks the same every time.</strong> 1,138 pixels (0.46 km2) are wet on all 13 dates. Their near-infrared reflectance is 0.006 to 0.031 on most dates and the green is 0.09 to 0.13 up to December 2023. Two groups break this. On the drought date and on 2024-06-17 the core is bright (green 0.22 and 0.28, near infrared 0.16 and 0.18): it was shallow and muddy, not deep. From October 2024 the green drops to 0.02 to 0.05, and that coincides with processing baseline 05.11, so I cannot say whether it is a deeper, clearer lake or a processing change. I could not close this check. The area agrees with MNDWI within 0.1 km2 up to June 2024 and within 0.9 after, so it does not depend on it.</p>
-<p><strong>Speed.</strong> Between 2024-06-17 and 2024-07-02 the area grows by at least 11.4 km2, or 0.76 km2 a day. The edge of the water on the second date is about 51 km of shore (2,529 pixels). A rise of that size needs the shoreline to move at least 226 m in 15 days, or 15 m a day, on average. On a gentle bank that is plausible for a big storm and impossible for evaporation or a leak. It is an inflow event, consistent with Alberto.</p>
-<h3>Area is not volume</h3>
-<p>The utility's question was how much water. The satellite measured how much surface. The two are linked by the shape of the basin: <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>V</mi><mo stretchy="false">&#x00028;</mo><mi>h</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><msubsup><mo>&#x0222B;</mo><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow><mrow><mi>h</mi></mrow></msubsup><mi>A</mi><mo stretchy="false">&#x00028;</mo><msup><mi>h</mi><mi>&#x02032;</mi></msup><mo stretchy="false">&#x00029;</mo><mspace width="0.167em" /><mi>&#x00064;</mi><msup><mi>h</mi><mi>&#x02032;</mi></msup></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>A</mi><mo stretchy="false">&#x00028;</mo><mi>h</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> is the surface area at level <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span>. You need that curve from a bathymetric survey or the operator, or levels from a gauge or altimeter paired with the areas, which give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>A</mi><mo stretchy="false">&#x00028;</mo><mi>h</mi><mo stretchy="false">&#x00029;</mo></mrow></math></span> as a by-product. As a toy, suppose volume scales as a power of area, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>V</mi><mo>&#x0221D;</mo><msup><mi>A</mi><mrow><mi>&#x003B1;</mi></mrow></msup></mrow></math></span> (a cone has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span>, a vertical-walled tank has <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span>). The table shows what that does. In July 2022 the reservoir had 2.7% of its latest area and anywhere from 0.1% to 2.7% of its volume, a factor of 27 apart, from an assumption that no image can check. Errors grow too: 10% in area is 15% in volume at <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span>.</p>
-<p>What you may say is extent: 0.7 km2 in July 2022, 27 km2 in December 2025, with these errors. Volume, percent full and days of supply need more.</p>
+<h3>Check shape, brightness and speed</h3>
+<p>At a higher water level, a basin should usually retain the pixels that were wet at a lower level. This is <strong>nesting</strong>. Sort mostly clear masks by area and test overlap with the next larger mask, allowing one pixel of tolerance. Then check how the common wet core looks across processing baselines.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># 1. masks should nest: a pixel under water when the reservoir is small should be wet when it is bigger</span>
 <span class="n">order</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="o">.</span><span class="n">values</span><span class="p">);</span> <span class="n">ok</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">order</span> <span class="k">if</span> <span class="n">scenes</span><span class="o">.</span><span class="n">clear_fraction</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mf">0.99</span><span class="p">])</span>
 <span class="n">wet</span> <span class="o">=</span> <span class="p">[</span><span class="n">valid</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">ND</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">ok</span><span class="p">]</span>
@@ -334,16 +551,60 @@ pixels wet on all 13 clear dates: 1138 (0.46 km2)
 2024-10-10    05.11 0.0229 0.0110
 2025-04-08    05.11 0.0464 0.0136
 2025-12-19    05.11 0.0412 0.0061</pre></div>
+<p>Median overlap is 0.991, with eleven of twelve pairs reaching 0.95. The drought mask overlaps the June 2024 mask by only 68%, consistent with shallow pools and wet mud in the drought classification.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Comparison for the 1,138-pixel core (0.46 km²)</th>
+<th style="text-align:right">Green reflectance</th>
+<th style="text-align:right">NIR reflectance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Typical earlier dates</td>
+<td style="text-align:right">0.09–0.13</td>
+<td style="text-align:right">0.006–0.031</td>
+</tr>
+<tr>
+<td>July 2022</td>
+<td style="text-align:right">0.22</td>
+<td style="text-align:right">0.16</td>
+</tr>
+<tr>
+<td>June 2024</td>
+<td style="text-align:right">0.28</td>
+<td style="text-align:right">0.18</td>
+</tr>
+<tr>
+<td>Baseline 05.11 dates</td>
+<td style="text-align:right">0.02–0.05</td>
+<td style="text-align:right">See printed values</td>
+</tr>
+</tbody>
+</table></div>
+<p>The bright dates are consistent with shallows or mud. The later shift coincides with a processing change, so its cause remains unresolved. The MNDWI and NDWI areas agree within about 0.1 km² through June 2024 and within 0.9 km² on subsequent nearly clear dates. The July 2024 scene needs the separate cloud and threshold assessment.</p>
+<p>As a speed check, approximate the new surface as a strip. Divide its area by a rough shoreline length estimated from water edge pixels.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="c1"># 3. how fast would the shoreline have to move during the refill?</span>
 <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="mi">9</span><span class="p">,</span> <span class="mi">10</span>
 <span class="n">dA</span> <span class="o">=</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="p">[</span><span class="n">i</span><span class="p">];</span> <span class="n">days</span> <span class="o">=</span> <span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="n">dates</span><span class="p">[</span><span class="n">i</span><span class="p">])</span><span class="o">.</span><span class="n">days</span>
 <span class="n">wbj</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">boundary_pixels</span><span class="p">(</span><span class="n">valid</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">ND</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">),</span> <span class="n">valid</span><span class="p">[</span><span class="n">j</span><span class="p">])</span>
 <span class="n">perim_km</span> <span class="o">=</span> <span class="n">wbj</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">*</span> <span class="mf">0.02</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="si">%s</span><span class="s2"> to </span><span class="si">%s</span><span class="s2"> (</span><span class="si">%d</span><span class="s2"> days): +</span><span class="si">%.1f</span><span class="s2"> km2 (a lower bound), </span><span class="si">%.2f</span><span class="s2"> km2/day"</span> <span class="o">%</span> <span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="n">dates</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="n">days</span><span class="p">,</span> <span class="n">dA</span><span class="p">,</span> <span class="n">dA</span> <span class="o">/</span> <span class="n">days</span><span class="p">))</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">"edge pixels on </span><span class="si">%s</span><span class="s2">: </span><span class="si">%d</span><span class="s2">, about </span><span class="si">%.0f</span><span class="s2"> km of shore if one pixel is 20 m: mean advance &gt;= </span><span class="si">%.0f</span><span class="s2"> m (</span><span class="si">%.0f</span><span class="s2"> m/day)"</span> <span class="o">%</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"</span><span class="si">%s</span><span class="s2"> to </span><span class="si">%s</span><span class="s2"> (</span><span class="si">%d</span><span class="s2"> days): +</span><span class="si">%.1f</span><span class="s2"> km2 (mapped change), </span><span class="si">%.2f</span><span class="s2"> km2/day"</span> <span class="o">%</span> <span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="n">dates</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="n">days</span><span class="p">,</span> <span class="n">dA</span><span class="p">,</span> <span class="n">dA</span> <span class="o">/</span> <span class="n">days</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"edge pixels on </span><span class="si">%s</span><span class="s2">: </span><span class="si">%d</span><span class="s2">, about </span><span class="si">%.0f</span><span class="s2"> km of shore if one pixel is 20 m: estimated mean advance about </span><span class="si">%.0f</span><span class="s2"> m (</span><span class="si">%.0f</span><span class="s2"> m/day)"</span> <span class="o">%</span>
       <span class="p">(</span><span class="n">dates</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="o">.</span><span class="n">date</span><span class="p">(),</span> <span class="n">wbj</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="n">perim_km</span><span class="p">,</span> <span class="mi">1000</span> <span class="o">*</span> <span class="n">dA</span> <span class="o">/</span> <span class="n">perim_km</span><span class="p">,</span> <span class="mi">1000</span> <span class="o">*</span> <span class="n">dA</span> <span class="o">/</span> <span class="n">perim_km</span> <span class="o">/</span> <span class="n">days</span><span class="p">))</span>
-</code></pre><pre class='out'>2024-06-17 to 2024-07-02 (15 days): +11.4 km2 (a lower bound), 0.76 km2/day
-edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean advance &gt;= 226 m (15 m/day)</pre></div>
+</code></pre><pre class='out'>2024-06-17 to 2024-07-02 (15 days): +11.4 km2 (mapped change), 0.76 km2/day
+edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: estimated mean advance about 226 m (15 m/day)</pre></div>
+<p>The visible area grew by about 11.4 km² under the visible-area comparison, or 0.76 km²/day.</p>
+<p>The 2,529 edge pixels approximate 51 km of shore.</p>
+<p>This gives an estimated average advance of about 226 m over 15 days, or 15 m/day. Hidden pixels on either date and classification errors can change the estimated increase in either direction. The pixel count only approximates shoreline length. Neither calculation establishes a minimum. Rapid advance on gentle banks is consistent with storm inflow. Evaporation and leakage remove water.</p>
+<h3>From area to storage</h3>
+<p>If area rises linearly from 2 to 4 m² between levels 0 and 1 m, the layer has mean area 3 m² and volume <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>3</mn><mo>&#x000D7;</mo><mn>1</mn><mo>&#x0003D;</mo><mn>3</mn></mrow></math></span> m³. In general,</p>
+<div class="math block">
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>V</mi><mo stretchy="false">&#x00028;</mo><mi>h</mi><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><msubsup><mo>&#x0222B;</mo><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow><mrow><mi>h</mi></mrow></msubsup><mi>A</mi><mo stretchy="false">&#x00028;</mo><msup><mi>h</mi><mi>&#x02032;</mi></msup><mo stretchy="false">&#x00029;</mo><mspace width="0.167em" /><mi>&#x00064;</mi><msup><mi>h</mi><mi>&#x02032;</mi></msup><mo>&#x0002E;</mo></mrow></math>
+</div>
+<p>Here <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><msub><mi>h</mi><mn>0</mn></msub></mrow></math></span> is the reference level, <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>h</mi></mrow></math></span> the target level, and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>A</mi><mo stretchy="false">&#x00028;</mo><msup><mi>h</mi><mi>&#x02032;</mi></msup><mo stretchy="false">&#x00029;</mo></mrow></math></span> the area at each intermediate level. Get the curve from the operator, a <strong>bathymetric</strong> survey of underwater terrain, or images paired with levels from a gauge or altimeter. Days of supply also require inflows and withdrawals.</p>
+<p>Try the assumed relation <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>V</mi><mo>&#x0002F;</mo><msub><mi>V</mi><mrow><mrow><mi mathvariant="normal">l</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi></mrow></mrow></msub><mo>&#x0003D;</mo><mo stretchy="false">&#x00028;</mo><mi>A</mi><mo>&#x0002F;</mo><msub><mi>A</mi><mrow><mrow><mi mathvariant="normal">l</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">t</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi></mrow></mrow></msub><msup><mo stretchy="false">&#x00029;</mo><mi>&#x003B1;</mi></msup></mrow></math></span>. Vertical walls give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1</mn></mrow></math></span> and a cone gives <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>&#x003B1;</mi><mo>&#x0003D;</mo><mn>1.5</mn></mrow></math></span>. The code adds a third shape and labels the reference <code>Vfull</code>, meaning the latest date in this comparison.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">rel</span> <span class="o">=</span> <span class="p">(</span><span class="n">U</span><span class="o">.</span><span class="n">area</span> <span class="o">/</span> <span class="n">U</span><span class="o">.</span><span class="n">area</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span><span class="o">.</span><span class="n">values</span>
 <span class="n">tab</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"date"</span><span class="p">:</span> <span class="n">U</span><span class="o">.</span><span class="n">date</span><span class="p">,</span> <span class="s2">"area / latest"</span><span class="p">:</span> <span class="n">rel</span><span class="p">})</span>
 <span class="k">for</span> <span class="n">alpha</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.5</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">):</span>
@@ -356,8 +617,14 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
 2024-06-17          0.119           0.119           0.041           0.014
 2024-10-10          0.992           0.992           0.988           0.984
 2025-12-19          1.000           1.000           1.000           1.000</pre></div>
+<p>The July 2022 area was 2.7% of the latest area. The scenarios give about 0.1% to 2.7% of the latest volume, a factor of 27 using the rounded endpoints. At exponent 1.5, a 10% area error implies about 15% local relative volume error even with the shape specified.</p>
+<p><strong>Quick check.</strong> What would one gauge reading and its matching mask give you?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>One point on the level–area curve. You need multiple paired levels or a survey to learn the curve.</p>
+</div></details>
 <h2 id='getting-another-site'>Getting another site</h2>
-<p>The cube was built from a public catalogue, the STAC API of Earth Search, with free access to Sentinel-2 L2A. For another reservoir, a lake or a flood plain, you search by bounding box, dates and cloud cover, and then read only a window of each image. The code below was <strong>not run</strong> here: it needs the network, and the build must be reproducible offline. The same endpoint built the cube. Check <code>processing_baseline</code> and <code>earthsearch:boa_offset_applied</code>. From baseline 04.00 the data carry an offset of 1000 that some items have already removed and some have not, and an unremoved offset moves every NDWI. The builder here checks that on all 14 dates.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The cube came from Earth Search, a public <strong>STAC</strong> catalogue, which lists geospatial assets and metadata. The example searches by bounding box, dates and cloud cover and inspects an asset's coordinate reference system (CRS). For a local crop, transform the box to that CRS and read only the relevant window. This example was not run because it requires the network.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">json</span><span class="o">,</span><span class="w"> </span><span class="nn">urllib.request</span>
 <span class="n">STAC</span> <span class="o">=</span> <span class="s2">"https://earth-search.aws.element84.com/v1"</span>
 <span class="n">body</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"collections"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"sentinel-2-l2a"</span><span class="p">],</span>
@@ -376,9 +643,35 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
     <span class="k">with</span> <span class="n">rasterio</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">items</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="s2">"assets"</span><span class="p">][</span><span class="s2">"green"</span><span class="p">][</span><span class="s2">"href"</span><span class="p">])</span> <span class="k">as</span> <span class="n">ds</span><span class="p">:</span>
         <span class="nb">print</span><span class="p">(</span><span class="n">ds</span><span class="o">.</span><span class="n">crs</span><span class="p">,</span> <span class="n">ds</span><span class="o">.</span><span class="n">res</span><span class="p">,</span> <span class="n">ds</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>                   <span class="c1"># 10 m, tile CRS; reproject the bbox to ds.crs before windowing</span>
 </code></pre></div>
+<p>Inspect <code>processing_baseline</code> and <code>earthsearch:boa_offset_applied</code> before interpreting pixel values. From baseline 04.00, the stored values may carry an offset of 1000 that some items already remove. An unremoved offset changes NDWI. The cube builder checks the convention on all 14 dates.</p>
+</div></details>
+<h3>Before you practise</h3>
+<p>Count classified water pixels using an explicit clear mask. Compare cuts and report the main source of area sensitivity for each date. Report hidden water separately. Pair area with water levels before estimating storage.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Water is scarce</td>
+<td>A physically motivated cut and a map check</td>
+</tr>
+<tr>
+<td>Many disputed shore pixels</td>
+<td>A boundary sensitivity estimate</td>
+</tr>
+<tr>
+<td>Cloud over the basin</td>
+<td>A visibility scenario and the clear fraction</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='exercises'>Exercises</h2>
-<p>Five exercises. Use the names given, so they do not replace the chapter's own functions.</p>
-<p><strong>15.1</strong> NDWI that survives bad pixels.</p>
+<p>Use the supplied function names. Run each check after implementing its stub, then compare the solution with your approach.</p>
+<p><strong>15.1</strong> Compute NDWI for arrays. Build a mask for finite, nonzero sums before dividing. Check that undefined pixels keep their original positions.</p>
 <div class='cell'><div class='exercise' id='ex-15.1'><p class='exn'>Exercise 15.1</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">ndwi_index</span><span class="p">(</span><span class="n">green</span><span class="p">,</span> <span class="n">nir</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""NDWI = (green - nir) / (green + nir) for arrays of reflectance, as float.</span>
 <span class="sd">    Where green + nir is 0, or either input is NaN, return NaN (no warnings)."""</span>
@@ -400,7 +693,7 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
     <span class="n">out</span><span class="p">[</span><span class="n">ok</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">green</span><span class="p">[</span><span class="n">ok</span><span class="p">]</span> <span class="o">-</span> <span class="n">nir</span><span class="p">[</span><span class="n">ok</span><span class="p">])</span> <span class="o">/</span> <span class="n">s</span><span class="p">[</span><span class="n">ok</span><span class="p">]</span>
     <span class="k">return</span> <span class="n">out</span>
 </code></pre></div></details></div>
-<p><strong>15.2</strong> Otsu by hand, on a sample with two obvious classes.</p>
+<p><strong>15.2</strong> Return the histogram edge that maximises the Otsu score. Check where the cut goes when one class becomes rare.</p>
 <div class='cell'><div class='exercise' id='ex-15.2'><p class='exn'>Exercise 15.2</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">otsu_cut</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">bins</span><span class="o">=</span><span class="mi">256</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Otsu threshold for a 1-D sample with values in [-1, 1]: the cut that maximises the between-class variance</span>
 <span class="sd">    of the histogram with `bins` equal bins. Return a float."""</span>
@@ -422,7 +715,7 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
         <span class="n">between</span> <span class="o">=</span> <span class="p">(</span><span class="n">m</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">w0</span> <span class="o">-</span> <span class="n">m</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">/</span> <span class="p">(</span><span class="n">w0</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">w0</span><span class="p">))</span>
     <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">e</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">nanargmax</span><span class="p">(</span><span class="n">between</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">])</span>
 </code></pre></div></details></div>
-<p><strong>15.3</strong> Area and the number of edge pixels of a mask.</p>
+<p><strong>15.3</strong> Count area and water-side edge pixels. Check only the four sides. A pixel can touch several land neighbours and still counts once.</p>
 <div class='cell'><div class='exercise' id='ex-15.3'><p class='exn'>Exercise 15.3</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">mask_area_edges</span><span class="p">(</span><span class="n">water</span><span class="p">,</span> <span class="n">pixel_m</span><span class="o">=</span><span class="mi">20</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""water: 2-D boolean array. Return (area_km2, n_edge): the water area, and the number of water pixels that have</span>
 <span class="sd">    at least one non-water neighbour up, down, left or right. The border of the array does not count as land."""</span>
@@ -444,7 +737,7 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
     <span class="n">inner</span> <span class="o">=</span> <span class="n">pad</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&amp;</span> <span class="n">pad</span><span class="p">[:</span><span class="o">-</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&amp;</span> <span class="n">pad</span><span class="p">[</span><span class="mi">2</span><span class="p">:,</span> <span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&amp;</span> <span class="n">pad</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">2</span><span class="p">]</span> <span class="o">&amp;</span> <span class="n">pad</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">:]</span>
     <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">water</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">*</span> <span class="p">(</span><span class="n">pixel_m</span> <span class="o">/</span> <span class="mi">1000</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">),</span> <span class="nb">int</span><span class="p">((</span><span class="n">water</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">inner</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
 </code></pre></div></details></div>
-<p><strong>15.4</strong> The threshold error.</p>
+<p><strong>15.4</strong> Return areas at the central, stricter and looser cuts. Predict their order before running the check.</p>
 <div class='cell'><div class='exercise' id='ex-15.4'><p class='exn'>Exercise 15.4</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">area_range</span><span class="p">(</span><span class="n">nd</span><span class="p">,</span> <span class="n">valid</span><span class="p">,</span> <span class="n">t0</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">dt</span><span class="o">=</span><span class="mf">0.1</span><span class="p">,</span> <span class="n">pixel_m</span><span class="o">=</span><span class="mi">20</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""nd: NDWI array, valid: boolean array of usable pixels. Return (a, lo, hi) in km2: the area of valid pixels with</span>
 <span class="sd">    nd &gt; t0, with nd &gt; t0 + dt (lo) and with nd &gt; t0 - dt (hi)."""</span>
@@ -465,7 +758,7 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
     <span class="n">count</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="nb">float</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">valid</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">nd</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">t</span><span class="p">))</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">*</span> <span class="n">px</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">count</span><span class="p">(</span><span class="n">t0</span><span class="p">),</span> <span class="n">count</span><span class="p">(</span><span class="n">t0</span> <span class="o">+</span> <span class="n">dt</span><span class="p">),</span> <span class="n">count</span><span class="p">(</span><span class="n">t0</span> <span class="o">-</span> <span class="n">dt</span><span class="p">)</span>
 </code></pre></div></details></div>
-<p><strong>15.5</strong> From area to volume, which is the missing piece.</p>
+<p><strong>15.5</strong> Integrate a piecewise linear level–area curve to the requested level. For the last partial interval interpolate the area and use the average of its two endpoints.</p>
 <div class='cell'><div class='exercise' id='ex-15.5'><p class='exn'>Exercise 15.5</p><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">volume_from_curve</span><span class="p">(</span><span class="n">levels</span><span class="p">,</span> <span class="n">areas</span><span class="p">,</span> <span class="n">h</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""levels: increasing water levels, areas: surface area at each level (linear in between).</span>
 <span class="sd">    Return the volume between levels[0] and h as the integral of area over level, in area x level units."""</span>
@@ -489,20 +782,21 @@ edge pixels on 2024-07-02: 2529, about 51 km of shore if one pixel is 20 m: mean
 <p><strong>A parametric insurer</strong> wants a trigger such as &quot;area below X km2 on the first clear image of the month&quot;. A good answer: replay the trigger over the 14 dates, including false triggers from clouds and the 66% error at small area, and propose a rule on clear dates with a fixed method. The contract names the baseline, threshold and box.</p>
 <p><strong>An energy firm</strong> with hydro or cooling water asks &quot;how much generation can we count on next summer&quot;. A good answer: the series shows how fast the reservoir fell and recovered, and what one storm did. It says nothing about head or volume, so ask for the operator's levels first.</p>
 <h2 id='interview'>Interview</h2>
-<p><strong>Why not simply threshold NDWI at the value Otsu gives?</strong></p>
+<p><strong>When would you distrust an Otsu threshold for water?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>Otsu assumes two classes of comparable size. With 0.5% water, as in July 2022, it splits vegetation from bare soil and reports 93 km2. Zero has a physical meaning and does not depend on how much water there is.</p>
+<p>Otsu rewards separation weighted by group size. With 0.5% water, as in July 2022, it splits vegetation from bare soil and reports 93 km2. Zero has a physical meaning and does not depend on how much water there is.</p>
 </div></details>
 <p><strong>The mixture is rejected by a bootstrap with p below 0.01. Why do you still use the area?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
-<p>The test says there is a misfit, not that it matters. The gap is 3 points of CDF, in the mixed pixels, and it changes the area by 3%, inside the error already carried. I thinned the sample and refitted in every bootstrap run, otherwise the p-value would be too large.</p>
+<p>The test says there is a misfit, not that it matters. The largest CDF gap occurs among mixed pixels. On the first date, the area difference is 20.094 − 19.492 = 0.602 km².</p>
+<p>That exceeds the 0.54 km² sensitivity estimate. If a payment hinges on that difference, inspect the disputed shoreline before choosing a method. Thinning reduces spatial dependence and refitting reproduces the original procedure. Remaining spatial dependence limits the p-value interpretation.</p>
 </div></details>
 <p><strong>Your series says the area was 0.7 km2 in 2022. Was the reservoir 3% full?</strong></p>
 <details><summary>Answer</summary><div class='fold'>
 <p>No. That is surface, not volume. Volume depends on the basin shape, which I do not have: under a toy power law it could be 0.1% to 3% of the latest. I would need the level-area curve, and I would quote the 66% error too.</p>
 </div></details>
 <h2 id='take-it-further'>Take it further</h2>
-<p>Build a level proxy from the images alone: count on how many clear dates each pixel was wet (often wet is low ground), sort pixels by that count and plot cumulative area against it. It is an uncalibrated hypsometric curve, and one gauge reading would calibrate it.</p>
+<p>Build a level proxy from the images alone: count on how many clear dates each pixel was wet (often wet is low ground), sort pixels by that count and plot cumulative area against it. This ranks pixels by a rough proxy for elevation. Pair several mask areas with measured levels to calibrate the proxy in metres.</p>
 <p>References:</p>
 <ul>
 <li>S. K. McFeeters, &quot;The use of the Normalized Difference Water Index (NDWI) in the delineation of open water features&quot;, International Journal of Remote Sensing 17 (1996).</li>

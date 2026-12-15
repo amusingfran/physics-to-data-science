@@ -18,13 +18,46 @@
 <p>Thanks, Marisol</p>
 </div></details>
 <h2 id='what-you-have'>What you have</h2>
-<p>Three exports. The sales are real: they are the line items of a UK online gift-ware shop from December 2009 to 9 December 2011 (the UCI &quot;Online Retail II&quot; data set, see the course data page). The company, the owner and the three messy files are invented around it. We split the real table into the three exports below, each with its own habits, the way three programs would. Amounts are in pounds.</p>
+<p>Marisol needs a monthly sales figure her accountant can trace back to an invoice. By the end you can:</p>
 <ul>
-<li><strong>Sheet A, 2009-2010:</strong> English column names, dates as real dates, customer number as a decimal.</li>
-<li><strong>Sheet B, 2010-2011:</strong> Spanish column names, dates as text <code>dd/mm/yyyy hh:mm</code>, customer number as text ending in <code>.0</code>.</li>
-<li><strong>Web report:</strong> one row per invoice with its total, only for registered customers and only for invoices that were not cancelled.</li>
+<li>Put exports with different dates and customer identifiers into one table.</li>
+<li>Measure the overlap and distinguish it from repeated lines inside a sheet.</li>
+<li>Reproduce the web report and explain how its total relates to net goods sales.</li>
+<li>Deliver a monthly table, a chart and a data dictionary.</li>
 </ul>
-<p>Budget: 12 to 16 hours. Deadline: two weeks. Marisol will read one page, and her accountant will read the table.</p>
+<p><strong>Grain</strong> means what one row represents. A <strong>mask</strong> is a true-or-false test for each row that lets you select the rows you need. <strong>Overlap</strong> is the shared export period where the same lines may appear in both files. <strong>Signed adjustments</strong> are additions or deductions recorded with their positive or negative sign. The <strong>web report rules</strong> specify which invoices count and how their lines are added. For more practice, see <a href="01-python-for-julia-users.html">labelled tables and masks</a>, <a href="08-sql-1-chinook.html">row grain and joins</a> and <a href="09-sql-2-messy-retail.html">retail cleaning</a>.</p>
+<p>The line items are real UK online gift-ware sales from December 2009 to 9 December 2011, from UCI's Online Retail II data set. See the <a href="data.html">course data page</a> for the source. The shop, owner and exports are fictional. All amounts are in pounds sterling (GBP).</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Export</th>
+<th>One row</th>
+<th>What differs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sheet A, 2009–2010</td>
+<td>One product or charge on an invoice</td>
+<td>English names, date values, customer number stored as a decimal</td>
+</tr>
+<tr>
+<td>Sheet B, 2010–2011</td>
+<td>One product or charge on an invoice</td>
+<td>Spanish names, day-first date text, customer number stored as text ending in <code>.0</code></td>
+</tr>
+<tr>
+<td>Web report</td>
+<td>One invoice</td>
+<td>Registered buyers only, with cancelled invoices excluded</td>
+</tr>
+</tbody>
+</table></div>
+<p>The budget allows 12 to 16 hours and the deadline is two weeks. The owner wants a page she can read and a table her accountant can check.</p>
+<p>The setup prepares the three exports. Read <code>.shape</code> as rows followed by columns. In the preview, look for two rows with the same invoice number. The two totals at the end reproduce the disagreement before any cleaning.</p>
+<details><summary>Going deeper</summary><div class='fold'>
+<p>The export constructor splits where the source dates jump backwards. The second export starts before the first one ends, so the shared days can contain the same transactions. It changes column names and storage types to mimic two exports. The web report keeps the later sheet's copy within the overlap, filters to its eligible invoices and sums their line values by invoice.</p>
+</div></details>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="o">,</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">coursekit</span><span class="w"> </span><span class="kn">import</span> <span class="n">load</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">sql</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">style</span>
 <span class="n">plt</span> <span class="o">=</span> <span class="n">style</span><span class="p">()</span>
@@ -58,44 +91,70 @@
 525462  536365   71053                 WHITE METAL LANTERN         6  01/12/2010 08:26         3.39  17850.0  United Kingdom
 web report, 2010: 8406185
 sheet A + sheet B, 2010: 9488595</pre></div>
+<p>The preview shows that invoice 536365 includes a holder and a lantern. Comparing an invoice count from the web report with a line count from sheet B would give different answers even if their pound totals agreed.</p>
 <h2 id='before-you-start'>Before you start</h2>
-<p>Ask these before you open a spreadsheet. Marisol will not know most of the answers, and that is useful to know.</p>
-<details><summary>What does &quot;sold&quot; mean to Marisol and to the bank?</summary><div class='fold'>
-<p>Gross sales, sales minus returns, or money collected? Does the shop charge postage, and is it income? The files hold goods, postage lines, bank charges, a marketplace fee and a bad-debt adjustment in the same column. You cannot add them and call it &quot;sales&quot;. Decide a definition, write it down, and show the other versions in a bridge table.</p>
+<details><summary>Which money figure will the bank use?</summary><div class='fold'>
+<p>Ask whether the accountant needs merchandise sales, sales after returns or cash received. The files record invoices and adjustments. Cash received, refunds paid and the treatment of postage or fees need confirmation outside the file.</p>
 </div></details>
-<details><summary>Do the sheets cover different periods?</summary><div class='fold'>
-<p>Check the first and last date of each sheet before you add anything. If the years overlap, the overlap is counted twice. Check it with the rows themselves, not only with the dates.</p>
+<details><summary>Where do the exports overlap?</summary><div class='fold'>
+<p>Check their date ranges, then look for the same invoice lines in each sheet. Decide how to count repeated copies of one line before removing anything.</p>
 </div></details>
-<details><summary>Are the dates day-first or month-first?</summary><div class='fold'>
-<p>Sheet B stores dates as text. <code>01/12/2010</code> is 1 December. Parsed month-first, it becomes 12 January and nothing complains. Always pass the format, and check the month counts afterwards.</p>
+<details><summary>How should you read the dates and customer numbers?</summary><div class='fold'>
+<p>Read 01/12/2010 as 1 December. Parse the full day-first format and inspect month counts. Keep a missing customer number as missing so all guest buyers stay eligible for sales totals without becoming one registered account.</p>
 </div></details>
-<details><summary>Which rows are the same sale twice, and which only look like it?</summary><div class='fold'>
-<p>Two identical lines on the same invoice may be a double paste or two units scanned separately. You cannot know from the file. Remove what you can prove (the same row in both sheets) and show the size of what you cannot prove, so the owner can check three invoices on paper.</p>
+<details><summary>What does a repeat prove?</summary><div class='fold'>
+<p>A copy across exports can be removed when the source and repeated row counts support it. Inside one sheet, identical records may be data-entry repeats or separately scanned items. Quantify the assumption and ask the owner to check a few original invoices.</p>
 </div></details>
-<details><summary>Which month does a cancellation belong to?</summary><div class='fold'>
-<p>To the month it was booked, or to the month of the sale it cancels? The file only knows the first. Say so, and look at the two largest orders in the file.</p>
+<details><summary>When should a return count?</summary><div class='fold'>
+<p>Use the month when the cancellation was booked. Moving it to the original sale month would require a reliable link between the invoices. Inspect large sales and cancellations before signing off.</p>
 </div></details>
-<details><summary>Who is missing from the web report?</summary><div class='fold'>
-<p>It has no cancellations and no sales to customers without a number. If you reconcile it to the sheets, the difference should be explained by exactly those two things. If a residual is left, you have not understood it.</p>
+<details><summary>Which sales can appear in the web report?</summary><div class='fold'>
+<p>Match its rules for dates, cancelled invoices and customer numbers. Keep its original line types and within-sheet repeats for this comparison. A residual, the amount still unexplained after matching the rules, needs investigation.</p>
 </div></details>
+<p>Match row grain before comparing exports. Keep the web report reconciliation separate from the bank's goods calculation. State the repeat policy and mark the partial month.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>If you see this</th>
+<th>Use this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Overlapping dates</td>
+<td>Match line keys and compare their counts in both sheets</td>
+</tr>
+<tr>
+<td>Different totals for the same month</td>
+<td>Match inclusion rules, then build a bridge table of signed adjustments</td>
+</tr>
+<tr>
+<td>Missing days at the end of the file</td>
+<td>Flag the month as incomplete</td>
+</tr>
+</tbody>
+</table></div>
 <h2 id='deliverable'>Deliverable</h2>
-<p>Three files and one chart, delivered as a short e-mail:</p>
+<p>Draft a short e-mail with three files and one chart:</p>
 <ol>
-<li><code>monthly_table.csv</code>: one row per month, with the columns defined below, a flag for the incomplete month, and no row that depends on a hidden choice.</li>
-<li><code>note.pdf</code> or <code>note.md</code>: one page in plain Spanish or English (the client writes Spanish), starting with what to do, with a bridge from the naive total to your total.</li>
-<li><code>data_dictionary.csv</code>: one row per column of the table, with meaning, unit and the rule used.</li>
-<li>One chart that Marisol can put in a bank folder.</li>
+<li><code>monthly_table.csv</code> with one row per month and an explicit completeness flag.</li>
+<li><code>note.pdf</code> or <code>note.md</code> with an action first, a bridge from the raw total and the remaining questions. Use plain Spanish or English.</li>
+<li><code>data_dictionary.csv</code> with each column's meaning, unit and calculation rule.</li>
+<li>One chart with readable units and a label on any partial month.</li>
 </ol>
 <p>Scoring (10 points):</p>
 <ul>
-<li><strong>2</strong> The overlap between the sheets is found with rows, quantified in rows and pounds, and removed once.</li>
-<li><strong>2</strong> Every difference between sheets and web report is explained and the reconciliation closes to the penny.</li>
-<li><strong>2</strong> Revenue is defined, with returns, postage and fees separated, and the choice is stated.</li>
-<li><strong>2</strong> The note starts with the action, has no jargon, and says what is not known.</li>
-<li><strong>2</strong> The dictionary and the table let a stranger rebuild the numbers, and the half month is flagged.</li>
+<li><strong>2</strong> Find the overlap by matching rows, measure it in rows and pounds, and remove one copy.</li>
+<li><strong>2</strong> Reproduce the web report to the penny under its rules and explain why the bank table differs.</li>
+<li><strong>2</strong> Define goods sales and show returns, postage and fees separately.</li>
+<li><strong>2</strong> Lead the note with the action and state what Marisol or her accountant must confirm.</li>
+<li><strong>2</strong> Supply enough detail for another person to rebuild the table and identify the incomplete month.</li>
 </ul>
 <h2 id='reference-solution'>Reference solution</h2><details class='solution'><summary>Show the reference solution after you have tried</summary><div class='fold'>
-<p>First put both sheets in one shape, parse the dates with an explicit format, and add them up the way Marisol did.</p>
+<h3>Put the exports on the same footing</h3>
+<p>What would one invoice contribute to a monthly sales total? Use the preview for invoice 536365. The two displayed lines contribute <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>6</mn><mo>&#x000D7;</mo><mn>2.55</mn><mo>&#x0003D;</mo><mn>15.30</mn></mrow></math></span> and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>6</mn><mo>&#x000D7;</mo><mn>3.39</mn><mo>&#x0003D;</mo><mn>20.34</mn></mrow></math></span> pounds. Together these lines contribute £35.64. Another export containing the same two lines would add the same £35.64 again. Suppose that second export also has a £10 guest invoice outside the overlap, and the two displayed lines are the only lines in the registered invoice in this example. Adding the exports gives £81.28. Match the two registered lines on invoice number, product and the other key fields, keep one copy of each, and subtract £35.64 to get £45.64. The web rules then exclude the £10 guest invoice, leaving £35.64 in the web report. The two lines on invoice 536365 count as one invoice.</p>
+<p>In general a line contributes <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi><mi>p</mi></mrow></math></span>, where <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>q</mi></mrow></math></span> is the signed quantity and <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mi>p</mi></mrow></math></span> is the unit price in pounds. The invoice total sums these contributions across its lines. The web report performs that sum only for invoices eligible under its rules.</p>
+<p>Run the setup first and then follow the solution cells in order. The two <code>tidy_</code> functions produce DataFrames, or labelled tables, with the same column names and types. Read the date format as day, month, four-digit year, hour and minute. Pandas <code>Int64</code> stores whole identifiers and allows missing values. <code>concat</code> stacks the tables. The new <code>source</code> column and the fresh row index let you trace a record back to its sheet.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="k">def</span><span class="w"> </span><span class="nf">tidy_a</span><span class="p">(</span><span class="n">e</span><span class="p">):</span>
     <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span><span class="s2">"invoice"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">Invoice</span><span class="p">,</span> <span class="s2">"stock_code"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">StockCode</span><span class="p">,</span> <span class="s2">"description"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">Description</span><span class="p">,</span> <span class="s2">"quantity"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">Quantity</span><span class="p">,</span>
                          <span class="s2">"date"</span><span class="p">:</span> <span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="n">e</span><span class="o">.</span><span class="n">InvoiceDate</span><span class="p">),</span> <span class="s2">"price"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">Price</span><span class="p">,</span> <span class="s2">"customer"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">CustomerID</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="s2">"Int64"</span><span class="p">),</span> <span class="s2">"country"</span><span class="p">:</span> <span class="n">e</span><span class="o">.</span><span class="n">Country</span><span class="p">})</span>
@@ -113,20 +172,68 @@ sheet A + sheet B, 2010: 9488595</pre></div>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"naive total of both sheets:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">raw</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
 </code></pre><pre class='out'>sheet A ends 2010-12-09 20:01:00 | sheet B starts 2010-12-01 08:26:00
 naive total of both sheets: 19287251</pre></div>
-<p>The sheets overlap by nine days. Prove it with the rows.</p>
+<p>Sheet B starts on 1 December 2010 and sheet A runs through 9 December. This identifies where to look for the overlap. The raw total of £19,287,251 spans the whole file.</p>
+<h3>Count lines as well as distinct keys</h3>
+<p>Would a match on distinct keys establish how many copies to remove? A key is the group of fields you use to identify a line. If A contains keys X, X, Y and B contains X, Y, both distinct keys match, but X occurs twice in A and once in B. The supplementary check counts rows for each full line key, including description and country, in both sheets over the shared timestamps. It keeps missing fields in the count and checks that both the keys and their counts match.</p>
+<p><code>as_key</code> makes a key-only table and uses zero as a temporary stand-in for a missing customer during the match. That assumes zero is not a real customer number. <code>merge</code> keeps the common keys here. Once the row counts match, <code>drop</code> removes the earlier sheet's overlap by row index. <code>duplicated</code> marks later occurrences of matching rows inside each remaining sheet.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">key</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"invoice"</span><span class="p">,</span> <span class="s2">"stock_code"</span><span class="p">,</span> <span class="s2">"quantity"</span><span class="p">,</span> <span class="s2">"date"</span><span class="p">,</span> <span class="s2">"price"</span><span class="p">,</span> <span class="s2">"customer"</span><span class="p">]</span>
 <span class="n">overlap</span> <span class="o">=</span> <span class="n">first</span><span class="p">[</span><span class="n">first</span><span class="o">.</span><span class="n">date</span> <span class="o">&gt;=</span> <span class="n">second</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">min</span><span class="p">()]</span>
 <span class="n">as_key</span> <span class="o">=</span> <span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="p">[</span><span class="n">key</span><span class="p">]</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">customer</span><span class="o">=</span><span class="n">x</span><span class="o">.</span><span class="n">customer</span><span class="o">.</span><span class="n">fillna</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span><span class="o">.</span><span class="n">drop_duplicates</span><span class="p">()</span>
 <span class="n">found</span> <span class="o">=</span> <span class="n">as_key</span><span class="p">(</span><span class="n">overlap</span><span class="p">)</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">as_key</span><span class="p">(</span><span class="n">second</span><span class="p">),</span> <span class="n">on</span><span class="o">=</span><span class="n">key</span><span class="p">)</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">overlap</span><span class="p">)</span><span class="si">}</span><span class="s2"> rows of sheet A fall in the days that sheet B also covers; </span><span class="si">{</span><span class="n">found</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">as_key</span><span class="p">(</span><span class="n">overlap</span><span class="p">))</span><span class="si">}</span><span class="s2"> distinct ones are in B"</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"value counted twice:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">overlap</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
+<span class="n">full_key</span> <span class="o">=</span> <span class="n">key</span> <span class="o">+</span> <span class="p">[</span><span class="s2">"description"</span><span class="p">,</span> <span class="s2">"country"</span><span class="p">]</span>
+<span class="n">overlap_b</span> <span class="o">=</span> <span class="n">second</span><span class="p">[</span><span class="n">second</span><span class="o">.</span><span class="n">date</span> <span class="o">&lt;=</span> <span class="n">first</span><span class="o">.</span><span class="n">date</span><span class="o">.</span><span class="n">max</span><span class="p">()]</span>
+<span class="n">counts_a</span> <span class="o">=</span> <span class="n">overlap</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">full_key</span><span class="p">,</span> <span class="n">dropna</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">size</span><span class="p">()</span><span class="o">.</span><span class="n">sort_index</span><span class="p">()</span>
+<span class="n">counts_b</span> <span class="o">=</span> <span class="n">overlap_b</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="n">full_key</span><span class="p">,</span> <span class="n">dropna</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">size</span><span class="p">()</span><span class="o">.</span><span class="n">sort_index</span><span class="p">()</span>
+<span class="n">pd</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_series_equal</span><span class="p">(</span><span class="n">counts_a</span><span class="p">,</span> <span class="n">counts_b</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"full line keys and their row counts match across the overlap"</span><span class="p">)</span>
 <span class="n">rest</span> <span class="o">=</span> <span class="n">raw</span><span class="o">.</span><span class="n">drop</span><span class="p">(</span><span class="n">overlap</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
 <span class="n">dup</span> <span class="o">=</span> <span class="n">rest</span><span class="o">.</span><span class="n">duplicated</span><span class="p">(</span><span class="n">key</span> <span class="o">+</span> <span class="p">[</span><span class="s2">"description"</span><span class="p">,</span> <span class="s2">"country"</span><span class="p">,</span> <span class="s2">"source"</span><span class="p">])</span>
 <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">dup</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">}</span><span class="s2"> more rows repeat an earlier row of the same sheet, worth </span><span class="si">{</span><span class="nb">round</span><span class="p">(</span><span class="n">rest</span><span class="p">[</span><span class="n">dup</span><span class="p">]</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span><span class="si">}</span><span class="s2">, on </span><span class="si">{</span><span class="n">rest</span><span class="p">[</span><span class="n">dup</span><span class="p">]</span><span class="o">.</span><span class="n">invoice</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span><span class="si">}</span><span class="s2"> invoices"</span><span class="p">)</span>
 </code></pre><pre class='out'>22523 rows of sheet A fall in the days that sheet B also covers; 22202 of 22202 distinct ones are in B
 value counted twice: 377488
+full line keys and their row counts match across the overlap
 11812 more rows repeat an earlier row of the same sheet, worth 54228, on 4387 invoices</pre></div>
-<p>Now classify every line. Goods are what Marisol sells. Postage and fees are not goods, and a few lines are bank charges, a marketplace fee, a bad-debt adjustment and test items.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Evidence</th>
+<th style="text-align:right">Count or value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sheet A rows in the overlap</td>
+<td style="text-align:right">22,523</td>
+</tr>
+<tr>
+<td>Distinct overlap keys found in B</td>
+<td style="text-align:right">22,202 of 22,202</td>
+</tr>
+<tr>
+<td>Signed amount removed from A</td>
+<td style="text-align:right">£377,488</td>
+</tr>
+<tr>
+<td>Remaining in-sheet repeats</td>
+<td style="text-align:right">11,812 rows on 4,387 invoices</td>
+</tr>
+<tr>
+<td>Signed amount of those repeats</td>
+<td style="text-align:right">£54,228</td>
+</tr>
+</tbody>
+</table></div>
+<p>Sheet B supplies the overlap copy. The full-key check confirms the same number of occurrences of each line in both sheets. Treat removing in-sheet repeats as a reporting assumption and retain a list for the owner to check.</p>
+<p><strong>Quick check.</strong> If the counts for X differ across sheets, what would you investigate before dropping the overlap?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>Check which export is authoritative and inspect the original invoice or line IDs. Knowing X occurs in both exports leaves the extra occurrence unresolved.</p>
+</div></details>
+<h3>Decide what goes into net goods sales</h3>
+<p>Start with what the shop actually sells. Keep postage and the other adjustments in separate categories. A cancellation has an invoice number that starts with C. Its signed line amount usually reduces net goods sales.</p>
+<p>For a hand calculation, take £90 of sales, a return of −£15 and £4 of postage. Net goods sales are <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>90</mn><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>15</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>75</mn></mrow></math></span> pounds. Adding the already negative return reduces the total once. The £4 goes into shipping.</p>
+<p>The next cell uses <code>.map(kind)</code> to apply the same classification to each product code. The named sets in the code are the stock-code inventory for postage, fees and adjustments. Inspect the largest absolute line values after classification.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">SHIP</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"POST"</span><span class="p">,</span> <span class="s2">"DOT"</span><span class="p">,</span> <span class="s2">"C2"</span><span class="p">}</span>
 <span class="n">OTHER</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"M"</span><span class="p">,</span> <span class="s2">"m"</span><span class="p">,</span> <span class="s2">"D"</span><span class="p">,</span> <span class="s2">"S"</span><span class="p">,</span> <span class="s2">"BANK CHARGES"</span><span class="p">,</span> <span class="s2">"ADJUST"</span><span class="p">,</span> <span class="s2">"ADJUST2"</span><span class="p">,</span> <span class="s2">"AMAZONFEE"</span><span class="p">,</span> <span class="s2">"B"</span><span class="p">,</span> <span class="s2">"CRUK"</span><span class="p">,</span> <span class="s2">"TEST001"</span><span class="p">,</span> <span class="s2">"TEST002"</span><span class="p">}</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">kind</span><span class="p">(</span><span class="n">code</span><span class="p">):</span>
@@ -151,7 +258,36 @@ cancelled-invoice lines are 1.7 % of goods lines
 1065883  C581484 2011-12-09 09:27:00    -80995   2.08 -168469.6
 587080    541431 2011-01-18 10:01:00     74215   1.04   77183.6
 587085   C541433 2011-01-18 10:17:00    -74215   1.04  -77183.6</pre></div>
-<p>Build the monthly table. Cancellations go in the month they were booked.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Kind</th>
+<th style="text-align:right">Lines</th>
+<th style="text-align:right">Signed total (GBP, rounded)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Goods</td>
+<td style="text-align:right">1,027,237</td>
+<td style="text-align:right">18,927,399</td>
+</tr>
+<tr>
+<td>Shipping</td>
+<td style="text-align:right">3,788</td>
+<td style="text-align:right">433,411</td>
+</tr>
+<tr>
+<td>Other</td>
+<td style="text-align:right">2,011</td>
+<td style="text-align:right">−505,276</td>
+</tr>
+</tbody>
+</table></div>
+<p>Cancellations account for 1.7% of goods lines. The two largest positive goods lines have matching opposite amounts nearby in time. Those pairs explain why large invoices can make gross sales look very different from net goods sales. A matching amount alone cannot confirm that cash was refunded.</p>
+<h3>Build the bank table</h3>
+<p><code>groupby(&quot;month&quot;)</code> partitions rows by calendar month. Each group gets a separate sum or count. <code>nunique</code> counts distinct invoice or customer numbers and skips missing values. <code>guest_share</code> divides non-cancelled goods sales without a customer number by all non-cancelled goods sales for that month.</p>
+<p>The resulting Series, or labelled vectors, line up by month in the DataFrame. The cell fills absent group totals with zero for this table. If a future month has zero total sales, review the share explicitly because its denominator is zero.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">sales_g</span> <span class="o">=</span> <span class="n">g</span><span class="p">[</span><span class="o">~</span><span class="n">g</span><span class="o">.</span><span class="n">cancel</span><span class="p">]</span>
 <span class="n">monthly</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span>
     <span class="s2">"sales"</span><span class="p">:</span> <span class="n">sales_g</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"month"</span><span class="p">)</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span>
@@ -175,9 +311,14 @@ month
 2011-11  1452116.0  -24991.0   47561.0 -18539.0  1427125.0      3001        0.217      True
 2011-12   614491.0 -174091.0   22815.0 -30496.0   440400.0       866        0.166     False
 months: 25 | net goods, all months: 18927399</pre></div>
-<p>Close the books. The web report must equal our own numbers once we ask the same question of our table, and the naive total must bridge to the clean one.</p>
+<p>Read December 2010 across the sales, returns and net columns. The displayed pounds give <span class="math inline"><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline"><mrow><mn>775</mn><mrow><mo>&#x0002C;</mo></mrow><mn>638</mn><mo>&#x0002B;</mo><mo stretchy="false">&#x00028;</mo><mo>&#x02212;</mo><mn>17</mn><mrow><mo>&#x0002C;</mo></mrow><mn>548</mn><mo stretchy="false">&#x00029;</mo><mo>&#x0003D;</mo><mn>758</mn><mrow><mo>&#x0002C;</mo></mrow><mn>090</mn></mrow></math></span>. The output shows £758,091 because it adds the underlying amounts before rounding. Keep the underlying precision for the reconciliation.</p>
+<p>The table covers 25 calendar months, with December 2011 flagged incomplete. Cancellations stay in the month recorded on their invoice, including when the original sale belongs to a different month.</p>
+<h3>Close two reconciliations</h3>
+<p>First ask what the web report would show if built from the sheets. Apply its filter to <code>rest</code>, which has one copy of the overlap and still contains within-sheet repeats. Keep all line types, exclude cancellations and require a customer number. Group the report by the invoice date stored there. Check that both series contain the same months before relying on their difference.</p>
+<p>Then ask how to get from the raw sheets to net goods sales. A <strong>bridge table</strong> reconciles totals through signed adjustments. In the small £75 example, an all-lines total of £79 drops to £75 when you take out shipping. If an excluded category had a negative signed total, its removal would instead raise net goods sales.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">ours</span> <span class="o">=</span> <span class="n">rest</span><span class="p">[</span><span class="o">~</span><span class="n">rest</span><span class="o">.</span><span class="n">cancel</span> <span class="o">&amp;</span> <span class="n">rest</span><span class="o">.</span><span class="n">customer</span><span class="o">.</span><span class="n">notna</span><span class="p">()]</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"month"</span><span class="p">)</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="n">web</span> <span class="o">=</span> <span class="n">e3</span><span class="o">.</span><span class="n">assign</span><span class="p">(</span><span class="n">month</span><span class="o">=</span><span class="n">pd</span><span class="o">.</span><span class="n">to_datetime</span><span class="p">(</span><span class="n">e3</span><span class="o">.</span><span class="n">fecha</span><span class="p">)</span><span class="o">.</span><span class="n">dt</span><span class="o">.</span><span class="n">to_period</span><span class="p">(</span><span class="s2">"M"</span><span class="p">))</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"month"</span><span class="p">)</span><span class="o">.</span><span class="n">total</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+<span class="n">pd</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_index_equal</span><span class="p">(</span><span class="n">ours</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">web</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"largest monthly gap between web report and our table, same question:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">((</span><span class="n">ours</span> <span class="o">-</span> <span class="n">web</span><span class="p">)</span><span class="o">.</span><span class="n">abs</span><span class="p">()</span><span class="o">.</span><span class="n">max</span><span class="p">(),</span> <span class="mi">6</span><span class="p">))</span>
 <span class="nb">print</span><span class="p">(</span><span class="s2">"web report total"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">web</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span> <span class="s2">"| goods sales without customer number:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">sales_g</span><span class="p">[</span><span class="n">sales_g</span><span class="o">.</span><span class="n">customer</span><span class="o">.</span><span class="n">isna</span><span class="p">()]</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()),</span>
       <span class="s2">"| in-sheet duplicates of registered customers:"</span><span class="p">,</span> <span class="nb">round</span><span class="p">(</span><span class="n">rest</span><span class="p">[</span><span class="n">dup</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">rest</span><span class="o">.</span><span class="n">cancel</span> <span class="o">&amp;</span> <span class="n">rest</span><span class="o">.</span><span class="n">customer</span><span class="o">.</span><span class="n">notna</span><span class="p">()]</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()))</span>
@@ -208,6 +349,54 @@ check, should be 0: 0.0
 guests are 13.1% of goods sales; repeated rows are 0.29% of net goods
 calendar 2010: naive 9488595 | web 8406185 | net goods 9135828
 December 2010: naive 1126445 | same lines, no overlap or repeats 746724</pre></div>
+<p>Both web series have the same month index. The monthly web report gap and the bridge remainder both print as zero to six decimal places. The web report matches at penny precision under the same inclusion rules. The bank table answers a different question.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Whole-file bridge</th>
+<th style="text-align:right">GBP, rounded</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Both sheets added</td>
+<td style="text-align:right">19,287,251</td>
+</tr>
+<tr>
+<td>Remove the overlap</td>
+<td style="text-align:right">−377,488</td>
+</tr>
+<tr>
+<td>Remove in-sheet repeats</td>
+<td style="text-align:right">−54,228</td>
+</tr>
+<tr>
+<td>Remove shipping</td>
+<td style="text-align:right">−433,411</td>
+</tr>
+<tr>
+<td>Remove other adjustments</td>
+<td style="text-align:right">+505,276</td>
+</tr>
+<tr>
+<td>Rounding residual from displaying whole pounds</td>
+<td style="text-align:right">−1</td>
+</tr>
+<tr>
+<td>Net goods sales</td>
+<td style="text-align:right">18,927,399</td>
+</tr>
+</tbody>
+</table></div>
+<p>The rounding residual applies only to the displayed bridge. The code reconciles using the underlying amounts.</p>
+<p>The web report totals £17,431,551. It retains £56,747 of repeated non-cancelled lines on registered invoices. The signed £54,228 removed in the bank bridge covers all within-sheet repeats and has a different scope.</p>
+<p>Guest sales contribute £2,575,279, or 13.1% of non-cancelled goods sales. The removed in-sheet repeats amount to 0.29% of net goods sales.</p>
+<p><strong>Quick check.</strong> Which figure keeps sales from guests?</p>
+<details><summary>Answer</summary><div class='fold'>
+<p>The monthly goods table includes guest sales. Only the registered customer count excludes their missing IDs. The web report excludes those invoices altogether.</p>
+</div></details>
+<h3>Pick a chart and write the dictionary</h3>
+<p>The first chart compares the raw and cleaned totals for all line types. <code>to_timestamp()</code> places each month at its start on the time axis. Dividing by a thousand gives the axis units. The second chart compares net goods sales by month of year. Find the incomplete December point before interpreting the latest change.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">naive</span> <span class="o">=</span> <span class="n">raw</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"month"</span><span class="p">)</span><span class="o">.</span><span class="n">amount</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">plt</span><span class="o">.</span><span class="n">subplots</span><span class="p">()</span>
 <span class="n">x</span> <span class="o">=</span> <span class="n">naive</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">to_timestamp</span><span class="p">()</span>
@@ -232,7 +421,8 @@ December 2010: naive 1126445 | same lines, no overlap or repeats 746724</pre></d
 <span class="n">ax</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
 <span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
 </code></pre><figure><img loading='lazy' src='img/B01-disagreeing-spreadsheets-13-0.png' alt='Chart: Adding the sheets inflates December 2010 by half; Both years peak in November'></figure><figure><img loading='lazy' src='img/B01-disagreeing-spreadsheets-13-1.png' alt='Chart: Adding the sheets inflates December 2010 by half; Both years peak in November'></figure></div>
-<p>The data dictionary is part of the deliverable, so write it as a table.</p>
+<p>December 2010 goes from £1,126,445 to £746,724 on the first chart. The £758,091 figure is December's net goods sales after also taking out shipping and other adjustments. The second chart shows a November peak in both years, with December 2011 represented by only nine days.</p>
+<p>A <strong>data dictionary</strong> records each field's meaning, unit and calculation. Read each tuple below as one dictionary row. Check that its rules tell the accountant how to reconstruct the sales, returns and guest share. When exporting, keep the month index in the monthly CSV and use the named columns of <code>dictionary</code> in the dictionary CSV.</p>
 <div class='cell'><pre class='code' data-lang='python'><code><span class="n">dictionary</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">([</span>
     <span class="p">(</span><span class="s2">"month"</span><span class="p">,</span> <span class="s2">"calendar month of the invoice date"</span><span class="p">,</span> <span class="s2">"yyyy-mm"</span><span class="p">,</span> <span class="s2">"day-first dates parsed with an explicit format"</span><span class="p">),</span>
     <span class="p">(</span><span class="s2">"sales"</span><span class="p">,</span> <span class="s2">"goods on invoices that were not cancelled"</span><span class="p">,</span> <span class="s2">"GBP"</span><span class="p">,</span> <span class="s2">"stock codes of real products only"</span><span class="p">),</span>
@@ -257,26 +447,114 @@ December 2010: naive 1126445 | same lines, no overlap or repeats 746724</pre></d
   customers                                 distinct registered customers with goods   count        buyers without a number are not counted
 guest_share                                   share of sales with no customer number  0 to 1          these are missing from the web report
    complete                              False if the month is not fully in the file    flag                 December 2011 stops on the 9th</pre></div>
+<p>The <code>complete</code> flag is specific to this file's cutoff. If you refresh the table, establish the new end of coverage before changing the flag. Use the accountant's definitions for any reporting treatment of tax, fees or shipping.</p>
 <details><summary>Memo to the client (in Spanish)</summary><div class='fold'>
-<p><strong>Qué hacer.</strong> Usa la nueva tabla mensual para el banco y para tu contadora. No sumes las dos hojas anuales ni uses el reporte de la tienda como total de ventas. Pídele a tu contadora que confirme si el envío y la comisión del marketplace cuentan como ingreso en sus libros.</p>
-<p><strong>Qué pasó.</strong> Tus archivos no están mal, responden preguntas distintas. Las dos hojas se traslapan: ambas traen del 1 al 9 de diciembre de 2010, así que esos días se contaron dos veces (22,523 líneas, unas 377 mil libras). Por eso diciembre de 2010 parecía el doble: sin el traslape son unas 758 mil libras de ventas netas de mercancía, contra 1.13 millones al sumar las hojas. El reporte de la tienda no incluye cancelaciones ni compradores sin número de cliente (13.1% de las ventas, unos 2.6 millones). Además, 11,812 líneas repiten otra de la misma hoja (unas 54 mil libras); las quitamos, pero revisa dos o tres facturas en papel.</p>
-<p><strong>Cifras de 2010, en libras.</strong> Sumando las hojas: 9.49 millones; reporte de la tienda: 8.41; ventas netas de mercancía: 9.14. En los 24 meses y 9 días: 18.93 millones.</p>
-<p><strong>Lo que no sabemos.</strong> Si los precios incluyen IVA, ni si las cancelaciones se reembolsaron. Diciembre de 2011 solo trae nueve días.</p>
+<p><strong>Qué hacer.</strong> Usa la tabla mensual de ventas netas de mercancía para el banco. Pídele a tu contadora que confirme cómo registrar el envío y las comisiones. Diciembre de 2011 solo tiene datos hasta el día 9.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Cifras de 2010</th>
+<th style="text-align:right">Libras</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Suma de las hojas</td>
+<td style="text-align:right">9.488.595</td>
+</tr>
+<tr>
+<td>Reporte de la tienda</td>
+<td style="text-align:right">8.406.185</td>
+</tr>
+<tr>
+<td>Ventas netas de mercancía</td>
+<td style="text-align:right">9.135.828</td>
+</tr>
+</tbody>
+</table></div>
+<p>Las hojas incluyen del 1 al 9 de diciembre de 2010 dos veces. Quitamos una copia de esos días, con un valor de unas 377 mil libras. También quitamos 11.812 líneas repetidas dentro de una misma hoja. Revisa dos o tres facturas originales para confirmar ese criterio.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>Diciembre de 2010</th>
+<th style="text-align:right">Libras</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Suma de las hojas</td>
+<td style="text-align:right">1.126.445</td>
+</tr>
+<tr>
+<td>Todas las partidas, tras quitar copias y repeticiones</td>
+<td style="text-align:right">746.724</td>
+</tr>
+<tr>
+<td>Ventas netas de mercancía</td>
+<td style="text-align:right">758.091</td>
+</tr>
+</tbody>
+</table></div>
+<p>El reporte de la tienda excluye las cancelaciones y las compras sin número de cliente. Esas compras representan el 13,1% de las ventas de mercancía antes de cancelaciones. Las ventas netas de mercancía de todo el archivo suman 18,93 millones de libras.</p>
+<p>Queda por confirmar si los precios incluyen IVA y si se pagaron los reembolsos.</p>
 </div></details>
 <details><summary>English version</summary><div class='fold'>
-<p><strong>What to do.</strong> Use the new monthly table for the bank and your accountant. Do not add the two yearly sheets, and do not use the web report as your sales total. Ask your accountant to confirm whether postage and the marketplace fee count as income in her books.</p>
-<p><strong>What happened.</strong> Your files are not wrong, they answer different questions. The two sheets overlap: both contain 1 to 9 December 2010, so those days were counted twice (22,523 lines, about 377 thousand pounds). That is why December 2010 looked double: without the overlap it is about 758 thousand pounds of net goods sales, against 1.13 million when the sheets are added. The web report leaves out cancellations and buyers without a customer number (13.1% of sales, about 2.6 million). Also, 11,812 lines repeat another line on the same sheet (about 54 thousand pounds); we removed them, but check two or three invoices on paper.</p>
-<p><strong>2010 figures, in pounds.</strong> Adding the sheets: 9.49 million; web report: 8.41; net goods sales: 9.14. Over the 24 months and 9 days: 18.93 million.</p>
-<p><strong>What we do not know.</strong> Whether prices include VAT, or whether cancellations were refunded. December 2011 has only nine days.</p>
+<p><strong>What to do.</strong> Use the monthly net goods sales table for the bank. Ask your accountant how to handle postage and fees. December 2011 has data through the ninth.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>2010 figures</th>
+<th style="text-align:right">Pounds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Both sheets added</td>
+<td style="text-align:right">9,488,595</td>
+</tr>
+<tr>
+<td>Web shop report</td>
+<td style="text-align:right">8,406,185</td>
+</tr>
+<tr>
+<td>Net goods sales</td>
+<td style="text-align:right">9,135,828</td>
+</tr>
+</tbody>
+</table></div>
+<p>Both sheets contain 1 to 9 December 2010. We removed one copy of those days, worth about £377,000. We also removed 11,812 repeated lines within the sheets. Check two or three original invoices to confirm that treatment.</p>
+<div class='scroll'><table>
+<thead>
+<tr>
+<th>December 2010</th>
+<th style="text-align:right">Pounds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Both sheets added</td>
+<td style="text-align:right">1,126,445</td>
+</tr>
+<tr>
+<td>All lines after removing copies and repeats</td>
+<td style="text-align:right">746,724</td>
+</tr>
+<tr>
+<td>Net goods sales</td>
+<td style="text-align:right">758,091</td>
+</tr>
+</tbody>
+</table></div>
+<p>The web report skips cancellations and buyers without a customer number. Those buyers account for 13.1% of goods sales before returns. Net goods sales across the file total £18.93 million.</p>
+<p>Confirm whether prices include VAT and whether cancelled orders were refunded.</p>
 </div></details>
 </div></details><h2 id='what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</h2>
-<p>These figures are assumptions to adapt to your country and experience, not market facts. A first project for a small client could be quoted as 12 to 16 hours, about USD 600 to 1,000 (an assumption: hours x your rate), fixed price, with the dictionary and one round of changes included. Check your hours against the cost: the overlap and the classification are two hours each, the memo and the chart four.</p>
-<p>Say no to:</p>
+<p>A fixed quote of USD 600 to 1,000 for 12 to 16 hours is a planning assumption. Include the dictionary and one revision. For the hours estimate, allow two hours each for overlap and classification, then four for the memo and chart.</p>
 <ul>
-<li><strong>Deciding what counts as income.</strong> That belongs to her accountant. You show the bridge and the choices.</li>
-<li><strong>&quot;Fixing&quot; the files in place.</strong> You deliver a new table and a method. You do not edit the shop's database.</li>
-<li><strong>A monthly update for free.</strong> Offer a fixed fee per month, or a script she can run herself.</li>
-<li><strong>A forecast for the bank.</strong> It is a different job with a different question. Put it in a second quote.</li>
+<li>Leave the definition of accounting income to the accountant. Give her the bridge so she can apply her rules.</li>
+<li>Deliver a new table and the method. Keep the shop's source files available for checking.</li>
+<li>Quote monthly updates separately or hand over a script Marisol can run.</li>
+<li>Treat a forecast for the bank as a separate project.</li>
 </ul>
 <div class='ends'><span></span><a href='B02-best-customers.html'>Next: Who are our best customers, and why did sales fall?</a></div></main><nav class='toc' aria-label='On this page'><a href='#the-message'>The message</a><a href='#what-you-have'>What you have</a><a href='#before-you-start'>Before you start</a><a href='#deliverable'>Deliverable</a><a href='#reference-solution'>Reference solution</a><a href='#what-to-charge-and-what-to-say-no-to'>What to charge and what to say no to</a></nav></div>
 <footer class="foot">Real public data; sources and licences are on the <a href="data.html">data page</a>.</footer>
