@@ -74,6 +74,18 @@ If you use the closing price at 10 to compute a signal, the return from 9 to 10 
 
 ## Deliverable
 
+Use this reconstruction when the original program is unavailable. Hold one unit of exposure if the fast trailing mean exceeds the slow mean, otherwise stay in cash.
+
+| Setting | Values |
+|---|---|
+| Fast hours | 6, 12, 24, 48, 72, 96 |
+| Slow hours | 120, 168, 240, 336, 480, 720 |
+| Selection window | August 2021 through July 2022 |
+| Benchmarks | Hold throughout, or reset to half exposure each hour without fees |
+| Uncertainty | Compound to days, resample shared 14-day blocks and take the standard deviation across replayed estimates |
+
+Compare crediting the current bar with holding only from the next bar. Choose the original winner on the current-bar version and hold it fixed through the corrections. Charge on entry and exit.
+
 Send one email with a one-page memo whose first two lines give the verdict. Attach a table that traces the claim through timing and fee corrections, a figure showing the search, a figure comparing later performance, and the code. Include a standard error for every later-period estimate you report. A **standard error** is the spread of an estimate over repeated samples. The reference code provides it for Sharpe ratios and their paired difference, so use the guidance below to extend the uncertainty calculations in your submission.
 
 | If the question is about | Use |
@@ -98,7 +110,7 @@ Scoring (10 points, two per row)
 
 ### Which bar can earn the signal?
 
-Take three consecutive closes of $100, $90 and $110. At the second close the fast average of length one is $90 and the slow average of length two is $(100+90)/2=95$. The signal is cash. At the third close the fast average is $110 and the slow average is $(90+110)/2=100$. The signal now says buy. Crediting the new position with $110/90-1=22.2\%$ uses **look-ahead**, information that arrives after the decision. The position during that rise was cash.
+Take three consecutive closes of 100, 90 and 110 USDT. At the second close the fast average of length one is 90 and the slow average of length two is $(100+90)/2=95$. The signal is cash. At the third close the fast average is 110 and the slow average is $(90+110)/2=100$. The signal now says buy. Crediting the new position with $110/90-1=22.2\%$ uses **look-ahead**, information that arrives after the decision. The position during that rise was cash.
 
 The return on bar $t$ is $r_t=P_t/P_{t-1}-1$, where $P_t$ is that bar's closing price. Let $s_t$ be one when the fast average is above the slow average and zero otherwise. The position $h_t$ during bar $t$ is $s_{t-1}$. The model approximates a fill at the preceding close once its signal has been calculated.
 

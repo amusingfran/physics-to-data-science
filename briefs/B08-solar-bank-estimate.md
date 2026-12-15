@@ -72,6 +72,8 @@ An annual P90 is an output level the model says a single year should meet or exc
 
 ## Deliverable
 
+Report two P90 horizons separately. One is for a single year. The other is for average annual output over ten years.
+
 Give Daniela a one-page note in Word or PDF plus a rerunnable notebook. Put the MWh per year in a small table. Label the plant rating and each time horizon. List the loss and uncertainty assumptions with their owners, and name three changes with the potential to matter most.
 
 Score two points each for clearly labelled P50 and both P90 horizons, assumptions and who can confirm them, weather spread with its sampling uncertainty, a sensitivity table that changes one assumption at a time, and a clear description of the simulation and what site measurements could test.

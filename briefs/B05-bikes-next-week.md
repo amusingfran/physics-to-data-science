@@ -74,6 +74,8 @@ The bound is a planning number you expect actual rentals to exceed in a small sh
 
 ## Deliverable
 
+Assume the desk opens at 06:00 and closes at 22:00. Include the hour starting at 21:00. Rentals measure demand served. Without station stocks and trips you cannot infer a unique number of physical bikes.
+
 Before opening the solution, put fit dates, error dates and test dates on one timeline. Decide what the two spreadsheet rules know on Sunday. Write down how you will turn the bound into whole people and how you will charge for shortages.
 
 1. Give Mia an hourly plan and a daily table with the point-forecast peak, its upper bound, and the maximum bikes and staff needed during opening hours.

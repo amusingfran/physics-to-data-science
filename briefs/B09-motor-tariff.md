@@ -95,9 +95,11 @@ Try one paid claim per ten policy-years at an average cost of 500 currency units
 
 ## Deliverable
 
+For the dispersion check, divide each squared count error by its fitted mean, sum and divide by residual degrees of freedom. Simulate Poisson counts from the fitted means to obtain a conditional comparison. For severity, cap individual costs and record the excess separately. Estimate an allowance for that excess from training claims.
+
 For each policy, reconcile its count and time at risk. Model how often it claims, then how much a claim costs. Use a holdout for the ranking test. Keep the assumptions needed to turn expected claim cost into a customer price visible.
 
-1. Produce reference-level multipliers and confidence intervals for each fitted rating factor. Label the frequency and severity tables separately. The displayed reference code selects several factors. Reuse its `table` helper with `res` and `m_sev` for the other applicable factors, using each model's actual reference level. Include a reference row at 1.
+1. Produce reference-level multipliers and confidence intervals for each fitted rating factor. Label the frequency and severity tables separately. For a log-link model, exponentiate each coefficient and both endpoints of its confidence interval. Use each model's actual reference level. Include a reference row at 1.
 2. Write a one-page memo with an action, evidence and limits.
 3. Plot actual and predicted cost per year by held-out tariff group and report the top-to-bottom cost ratio with an interval.
 4. Include code rerunnable from both raw tables.

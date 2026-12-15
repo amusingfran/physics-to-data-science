@@ -86,6 +86,8 @@ A flagged fraud worth 100 euros yields 40 euros in expected recovery under an as
 
 ## Deliverable
 
+Assume the analyst ranks a full day of transactions as a batch after the day closes. This measures retrospective review value. A live blocking rule would need an arrival-time simulation and a way to ration the daily budget.
+
 1. Supply a scoring function and a ranked list of the 200 later-day alerts. Include row identifiers, scores and amounts so the results can be traced.
 2. Write a one-page memo with the action first. Report counts and euros with intervals and state the savings assumptions.
 3. Compare ranking rules at the same capacity and chart gross euros against capacity.

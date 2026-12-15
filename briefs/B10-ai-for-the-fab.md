@@ -85,6 +85,8 @@ AUC asks how often a randomly chosen failure outranks a randomly chosen pass, gi
 
 ## Deliverable
 
+Group consecutive units into ten time blocks of roughly equal size. Hold whole blocks out together. Learn the sensor list on the training portion each time. Do not assume a time block corresponds to a known manufacturing batch.
+
 Prepare the following before opening the reference solution.
 
 1. `memo.md` gives a one-page yes, no or not yet, with an action for this month.

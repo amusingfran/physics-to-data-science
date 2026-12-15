@@ -74,6 +74,8 @@ Draw the alarm state after each cycle. With a two-cycle persistence rule, low, l
 
 ## Deliverable
 
+Count a false activation when the warning switches from off to on while the pump is healthy. Consecutive lit cycles form one episode until the warning resets. Also report the number of lit healthy cycles so readers can distinguish the two rates.
+
 Use early cycles to choose the rule, count healthy and leaking cycles separately, and reserve the last block for the fixed rule. Report alarm cycles and leak-run delays in their own units.
 
 1. Write `alarm_rule.md` with the sensor, threshold, persistence requirement and reset procedure.

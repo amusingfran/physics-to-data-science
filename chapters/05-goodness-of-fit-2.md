@@ -141,7 +141,13 @@ def cvm_stat(u):
 Each squared departure contributes to the CvM score even if the largest gap stays the same.
 
 ::: details Going deeper
-Integrating the AD weight gives $A^2=-n-\sum_{i=1}^n(2i-1)[\ln(u_i)+\ln(1-u_{n+1-i})]/n$. The index $n+1-i$ counts in reverse and `u[..., ::-1]` reverses the last axis. `np.log1p(z)` computes $\ln(1+z)$ accurately near zero. CDF values can round to exactly 0 or 1, so clipping keeps the logarithms finite.
+Integrating the AD weight gives the following statistic.
+
+$$
+A^2=-n-\sum_{i=1}^n(2i-1)[\ln(u_i)+\ln(1-u_{n+1-i})]/n
+$$
+
+The index $n+1-i$ counts in reverse and `u[..., ::-1]` reverses the last axis. `np.log1p(z)` computes $\ln(1+z)$ accurately near zero. CDF values can round to exactly 0 or 1, so clipping keeps the logarithms finite.
 :::
 
 Evaluate the AD expression for each sample. SciPy's `anderson` covers specific fitted cases. Here you need a score for a fully specified CDF.
