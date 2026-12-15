@@ -536,7 +536,7 @@ Full means rebuild the teaching sequence throughout the guidance and solution. P
 
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
-| briefs/B01-disagreeing-spreadsheets.md | “Prove it with the rows.” Distinct keys hide repeat counts. The memo also risks confusing cleaned December totals with net goods. | full | Planned |
+| briefs/B01-disagreeing-spreadsheets.md | “Prove it with the rows.” Distinct keys hide repeat counts. The memo also risks confusing cleaned December totals with net goods. | full | Edited · pending final QA |
 | briefs/B02-best-customers.md | “It is not an exodus.” The long memo blends selection effects, guest sales and unobserved histories into a categorical verdict. | full | Planned |
 | briefs/B03-who-gets-the-email.md | “If the groups differ before the e-mail” introduces an absolute veto even though random allocation allows imbalance. | full | Planned |
 | briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Planned |
