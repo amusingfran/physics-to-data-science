@@ -782,7 +782,7 @@ To accept an ID as absent, SQL would have to establish that it differs from ever
 
 ## Take it further
 
-Find customers who bought tracks in exactly one genre. Begin with a customer and genre pair for every purchase line, then count distinct genres per customer. Reproduce the result using pandas grouping and `.nunique()`, which counts distinct filled values. Compare the returned IDs and check that both methods started from the same purchase lines. Continue with the [SQL practice chapter](90-sql-gym.html).
+Find customers who bought tracks in exactly one genre. Begin with a customer and genre pair for every purchase line, then count distinct genres per customer. Reproduce the result using pandas grouping and `.nunique()`, which counts distinct filled values. Compare the returned IDs and check that both methods started from the same purchase lines. Continue with the [SQL practice chapter](sql-gym.html).
 
 - Anthony Molinaro, *SQL Cookbook* (O'Reilly), recipes for joins, NULLs and dates.
 - Markus Winand, *SQL Performance Explained*, and its free web version at use-the-index-luke.com.

@@ -153,7 +153,9 @@ $$-\log L=\sum_i(\mu_i-n_i\log\mu_i),$$
 
 where $n_i$ is the observed count. Even when $n_i=0$, the term $\mu_i$ penalises a large prediction. Least squares with observed $\sqrt{n_i}$ error bars gives zero estimated variance in an empty bin and can bias sparse-count fits.
 
-Define the negative log-likelihood and the numerical minimiser. The curvature helper estimates the Hessian, the matrix of second derivatives, and inverts it to approximate parameter covariance as in [Chapter 3](03-least-squares-nist.html). The last helper computes the Poisson deviance, the fit discrepancy used in the next section.
+Define the negative log-likelihood and the numerical minimiser. The curvature helper estimates the Hessian, the matrix of second derivatives, and inverts it to approximate parameter covariance as in [Chapter 3](03-least-squares-nist.html). A returned parameter vector can still come from a failed optimisation. Inspect the result’s `success` and `message`, retry with different starting points and compare objective values. Before reporting curvature errors, check that the Hessian has positive eigenvalues and that the errors remain stable when you vary the step size. Treat the errors below as local approximations.
+
+The last helper computes the Poisson deviance, the fit discrepancy used in the next section.
 
 ```python
 

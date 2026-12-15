@@ -949,7 +949,7 @@ def pearson_merged(obs, exp, n_fitted=0, min_exp=5.0):
     return stat, dof, float(stats.chi2.sf(stat, dof))
 ```
 
-**4.5** Write `dispersion_test(x)`: the statistic $D$ and the upper-tail p-value.
+**4.5** Assume at least two nonnegative counts with a strictly positive sample mean. An all-zero sample would leave the dispersion ratio undefined. Write `dispersion_test(x)`: the statistic $D$ and the upper-tail p-value.
 
 ```python exercise=4.5
 def dispersion_test(x):

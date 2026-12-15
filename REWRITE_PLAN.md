@@ -720,3 +720,16 @@ First chapter identifies the initial teaching location for the indicated meaning
 |21|Factor exposure|Slope measuring how the fitted return changes with a given factor, holding the other regressors fixed.|
 |22|Walk-forward evaluation|Choose a rule with past data and evaluate it on the following period, then move the cutoff forward.|
 |23|Antithetic pair|Two simulated payoffs made with opposite shocks. Treat the pair mean as one sampling unit.|
+
+## Editorial glossary updates for briefs and guides
+
+|Material|Term|Use|
+|---|---|---|
+|B01|Reconciliation|Account for each change from a source total to the reported total under stated inclusion rules.|
+|B03|Incremental profit|Difference in expected profit between two decisions on comparable customers, including contact costs.|
+|B05|Forecast horizon|Time between issuing a forecast and the period it covers.|
+|B07|Silent pilot|Record alarms and outcomes without changing the operator’s actions.|
+|B08|Annual P90|Yield met or exceeded with 90% model probability in one year. State the horizon before comparing cutoffs.|
+|B09|Exposure|Time at risk expressed in policy-years.|
+|B11|Review capacity|Number of transactions a team can investigate in a specified period.|
+|Guide|Progress export|Browser checkmarks and card history saved separately from notebook work.|

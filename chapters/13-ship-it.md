@@ -281,6 +281,8 @@ A date is a calendar label. On 11 June in Madrid, midnight occurs at 22:00 UTC o
 No. The local day starts on the previous UTC date. That can leave the first local hours absent from the cached forecast, so indexing by the day's full set of hours can fail. A month-based cache needs forecast boundaries that include the entire local month, plus fitting boundaries consistent with those issue times.
 :::
 
+For a production variant, compute each local month boundary separately. Convert local midnight on its first day and on the first day of the next month to UTC using `day_window_utc`. Use the first element of each returned pair for the two bounds. Pass the exact critical quantile to the forecast function, rounding only for display. With costs of 1 and 1,000, rounding the fraction $1/1001$ to two decimals would give zero. A quantile regressor requires a value strictly between zero and one. The replay below preserves the original implementation for comparison.
+
 The model refits before the selected UTC month and uses the retrospective features from Chapter 12. The warning about observed weather is part of the display. The listing's lag docstring describes an intended availability property. Audit the actual calls to `shift`, `rolling` and interpolation against the issue time. The code also rounds the buying quantile to two decimal places for the forecast call. With sufficiently unequal positive costs that can produce 0 or 1. A production interface needs an explicit policy for those endpoints and a trace of the quantile actually used.
 
 ::: details Going deeper

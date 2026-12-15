@@ -524,11 +524,13 @@ q_star = c_under / (c_under + c_over)
 def cost(f, y=y):
     return float((np.maximum(y - f, 0) * c_under + np.maximum(f - y, 0) * c_over).sum()) / 1e6
 shift = (d.loc["2015-01-01":"2017-12-31", "y"] - d.loc["2015-01-01":"2017-12-31", "op"]).quantile(q_star)
-options = {"our median": qpred[0.5], f"our quantile {q_star:.2f}": qpred[0.75], "operator as published": test["op"],
+if q_star not in qpred:
+    raise ValueError("Fit the requested quantile before comparing costs")
+options = {"our median": qpred[0.5], f"our quantile {q_star:.2f}": qpred[q_star], "operator as published": test["op"],
            f"operator + its past {q_star:.2f} error quantile ({shift:.0f} MW)": test["op"] + shift}
 bill = pd.Series({k: cost(v) for k, v in options.items()}).round(1)
 print("cost in million EUR over 2018-01 to 2020-09 for the whole Spanish load"); print(bill)
-print("critical quantile:", q_star, "| share of hours the actual exceeded our 0.75 forecast:", round(float((y > qpred[0.75]).mean()), 3))
+print("critical quantile:", q_star, "| share of hours the actual exceeded the selected forecast:", round(float((y > qpred[q_star]).mean()), 3))
 ```
 
 | Quantity bought | Cost over January 2018–September 2020 (million EUR) |

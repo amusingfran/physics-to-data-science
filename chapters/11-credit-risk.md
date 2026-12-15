@@ -133,15 +133,17 @@ cell = (d.limit_bal.astype(int).astype(str) + "_" + d.age.astype(str))
 tr_cell, va_cell, y_tr, y_va = cell[idx_tr], cell[idx_va], d.default[idx_tr], d.default[idx_va]
 naive = tr_cell.map(y_tr.groupby(tr_cell).mean())
 oof = pd.Series(np.nan, index=idx_tr)
+fold_safe = oof.copy()
 for a_, b_ in KFold(5, shuffle=True, random_state=0).split(idx_tr):
     m = y_tr.iloc[a_].groupby(tr_cell.iloc[a_]).mean()
     oof.iloc[b_] = tr_cell.iloc[b_].map(m).to_numpy()
+    fold_safe.iloc[b_] = tr_cell.iloc[b_].map(m).fillna(y_tr.iloc[a_].mean()).to_numpy()
 oof = oof.fillna(y_tr.mean())
 from sklearn.metrics import roc_auc_score
 va_enc = va_cell.map(y_tr.groupby(tr_cell).mean()).fillna(y_tr.mean())
 print("distinct (limit, age) cells: %d of %d training rows" % (tr_cell.nunique(), len(tr_cell)))
 print("naive encoding : AUC on its own training rows %.3f, on validation %.3f" % (roc_auc_score(y_tr, naive), roc_auc_score(y_va, va_enc)))
-print("out-of-fold encoding: AUC on its own training rows %.3f (honest), on validation %.3f" % (roc_auc_score(y_tr, oof), roc_auc_score(y_va, va_enc)))
+print("out-of-fold encoding: AUC on its own training rows %.3f (shared fallback), on validation %.3f" % (roc_auc_score(y_tr, oof), roc_auc_score(y_va, va_enc)))
 ```
 
 | Split | Share | Clients |
@@ -157,7 +159,13 @@ There are 1,854 distinct pairs in training. Splitting the data first keeps valid
 | Include each training row in its own category mean | 0.733 | 0.578 |
 | Hold its fold out of the category mean | 0.574 | 0.578 |
 
-The apparent advantage of the first method disappears on unseen clients. Watch the fallback in `.fillna(y_tr.mean())`. For an unseen pair in a held-out training fold, that fallback still includes the held-out labels. To make the demonstration fully out of fold, calculate the fallback from the same other folds as the category means. For validation, the full training mean is appropriate.
+How much did the fallback matter? The second series fills an unseen category using only the other folds.
+
+```python
+print("training AUC with a fold-specific fallback:", roc_auc_score(y_tr, fold_safe))
+```
+
+Compare this with the shared-fallback score. The apparent advantage of the first method disappears on unseen clients. Watch the fallback in `.fillna(y_tr.mean())`. For an unseen pair in a held-out training fold, that fallback still includes the held-out labels. To make the demonstration fully out of fold, calculate the fallback from the same other folds as the category means. For validation, the full training mean is appropriate.
 
 **Quick check.** A pair occurs once in all of training. What can you use for that row's out-of-fold encoding?
 

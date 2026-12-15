@@ -143,7 +143,7 @@ Features with very different scales can make one learning rate awkward. **Standa
 sc = StandardScaler().fit(X_tr)                          # scaling learned on the training rows only
 ```
 
-Compare the loss at early and late steps. Then compare the fitted weights with those from scikit-learn on the same standardised training data. `alpha=0` removes the penalty on large weights so both fits target the same loss.
+Compare the loss at early and late steps. Then compare the fitted weights with those from scikit-learn on the same standardised training data. `alpha=0` in the course’s pinned scikit-learn version removes the penalty on large weights so both fits target the same loss.
 
 ```python
 b0, w, hist = gd_logistic(sc.transform(X_tr), y_tr)
@@ -432,7 +432,7 @@ The exact duplicates give the model effectively repeated inputs. Use the origina
 dd = d.copy(); dd["row"] = np.arange(len(dd)); dd["dup"] = dd.drop(columns=["row", "is_gamma"]).duplicated(keep=False)
 print("duplicated rows: %d of %d; in the test set %d, of which %d have a twin in training" % (
     dd.dup.sum(), len(dd), dd.loc[X_te.index, "dup"].sum(),
-    dd.loc[X_te.index].merge(dd.loc[X_tr.index].drop(columns=["row"]), on=list(X.columns)).shape[0]))
+    dd.loc[X_te.index].merge(dd.loc[X_tr.index].drop(columns=["row"]), on=list(X.columns))["row"].nunique()))
 ```
 
 Of the 40 duplicated test rows, 27 have a training twin. Those matches can make the test score optimistic, though this count alone cannot measure the direction or size of the effect on AUC. For a fresh evaluation, remove unintended duplicates before splitting, or keep known repeated measurements of the same event together.
