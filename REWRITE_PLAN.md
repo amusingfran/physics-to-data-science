@@ -126,7 +126,7 @@ Keep fixed sections, first imports, execution order, seeds, data, results and al
 | Filename | Short exact quote and issue | Scope | Status |
 |---|---|---|---|
 | 06-cern-find-a-particle.md | “The block below defines everything once.” Nine helpers bury the contribution of one bin. | full | Planned |
-| 07-magic-signal-background.md | “Its gradient is” appears after the entire training loop. | full | Planned |
+| 07-magic-signal-background.md | “Its gradient is” appears after the entire training loop. | full | Edited · pending final QA |
 | 08-sql-1-chinook.md | “The invoice header says one total, the invoice lines say another” implies disagreement before the join introduces it. | partial | Planned |
 | 09-sql-2-messy-retail.md | “First, flag every line with a window function” assumes syntax taught later. | full | Planned |
 | 10-experiments.md | “because the e-mail works for everyone” infers individual benefit from subgroup averages. | full | Planned |
@@ -694,3 +694,13 @@ First chapter identifies the initial teaching location for the indicated meaning
 | B12 | A bar summarizes trading during a fixed interval. A trailing average uses only the current and preceding observations. Drawdown measures decline from a previous wealth peak. A circular shift rotates a series with wraparound. |
 | Career | Scope lists work included, exclusions and deliverables. A fixed price covers that agreed scope. |
 | Interviews | A vintage groups loans by origination period. A take-home is a task completed outside the interview. A credible interval contains a specified share of posterior probability given the model, prior and observations. |
+
+## Editorial glossary updates after 01–05 and 07–13
+
+|First lesson|Term|Use across lessons|
+|---|---|---|
+|02|Monte Carlo error|Variation from running a finite number of simulated trials. Distinguish this from variation across samples of physical observations.|
+|04|Refit|Estimate the unknown parameters again on each simulated sample, using the original fitting procedure.|
+|07|Class prevalence|Fraction of the population belonging to the positive class. Specify whether it describes the sample or deployment.|
+|09|Eligible cohort|Group whose follow-up window falls inside the observation period. State whether the last month is complete.|
+|12|Forecast origin|Time at which you issue the prediction. Inputs must already be available at that instant.|
