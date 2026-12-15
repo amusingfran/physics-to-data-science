@@ -10,13 +10,22 @@ summary: Forecast value at risk and expected shortfall strictly out of sample, a
 
 ## The problem
 
-The risk committee of a trading desk wants a one-day 99% value at risk every morning: a loss that should be exceeded on one day in a hundred. Five methods are on the table. The regulator will look at the last 250 days, count the exceedances and, if the count is high, raise the capital the desk must hold. The head of the desk asks two questions. Which method? And if the model passes a 250-day exam, is it right?
+A trading desk needs a loss threshold each morning. Its risk committee wants a threshold that losses exceed on about one trading day in a hundred. It also wants to know how bad those losses could be. The head of the desk asks which of five methods you would put into use and how much confidence to place in a review of the last 250 trading days. Too many breaches can mean a higher capital buffer, money set aside to absorb losses.
 
-The second question is the interesting one. A test with few expected events has little power, and the textbook null distributions are asymptotic. You will check both by simulation before you trust a verdict.
+By the end you can
+
+- forecast value at risk and expected shortfall using only information available before each forecast day,
+- check how often losses exceed the forecast and whether the breaches arrive together,
+- measure how often a test raises a false alarm or detects a particular failure,
+- recommend a method and explain what the review supports.
+
+You will use [binomial probabilities and likelihood](02-probability-by-simulation.html), [simulated reference distributions](04-goodness-of-fit-1.html), [time-ordered evaluation](12-forecasting-load.html) and [returns and volatility filtering](19-returns.html).
 
 ## The data
 
-The series of the previous chapter: the daily log return of the US market from 1963-07-01 to 2026-10-30, 15,940 days, from the Fama-French file. A loss is minus the return. It is an index, not a trading book, so there are no positions, costs or option risks. The first 1,000 days only train the models; every later forecast uses past data only.
+Each row is a trading day in the Fama–French US market series from [Chapter 19](19-returns.html). Add the market excess return, `mkt_rf`, to the bill return, `rf`, to recover the market return. `np.log1p` takes the log of one plus that return. Change its sign to get a loss: a log return of $-0.02$ gives a log loss of $0.02$.
+
+Run the setup and check the dates and the sign of the worst loss. `loss.argmax()` gives the position of the largest loss. The mean of `loss > 0` counts the fraction of days with positive losses because Python treats true as one and false as zero.
 
 ```python
 import numpy as np, pandas as pd
@@ -35,19 +44,52 @@ print("worst day:", ff.date[loss.argmax()].date(), f"{100 * loss.max():.1f}% los
 print("share of days with a loss:", round((loss > 0).mean(), 3))
 ```
 
-The worst day is 19 October 1987, a 19.1% loss. Losses occur on 45.2% of days.
+| Check | Result |
+|---|---|
+| Trading days | 15,940 |
+| Date range | 1963-07-01 to 2026-10-30 |
+| Worst day | 1987-10-19, 19.1% log loss |
+| Share of days with a loss | 45.2% |
+
+The code stores losses as decimals and multiplies by 100 for display. These percentages are in log-return units. The series represents the broad market. A trading book would also need positions, costs and risks such as option exposure.
 
 ## Five ways to forecast a quantile
 
-Value at risk at confidence $c$ is the loss exceeded with probability $1-c$. Expected shortfall (ES) is the average loss on the days it is exceeded. Five forecasts, each for day $t$ from information up to $t-1$:
+### Where does the tail begin, and how bad is it?
 
-- **Historical:** the empirical quantile of the last 1,000 returns.
-- **Normal:** mean and standard deviation of the last 1,000 returns.
-- **Student t:** the same window, location, scale and $\nu$ by maximum likelihood, refitted every 21 days.
-- **EWMA normal:** $\sigma_t$ from the EWMA filter ($\lambda=0.94$) times the normal quantile.
-- **EWMA filtered historical:** divide past returns by their own $\sigma$, take the empirical quantile of the last 1,000 standardised returns, multiply by today's $\sigma_t$.
+Consider five equally likely losses in percent: $-1,1,4,6,10$. To mark off the worst two outcomes, put the cutoff at 4%. That is the 60% **value at risk** (VaR) for this example. The **expected shortfall** (ES) is the mean loss in the worst 40%, $(6+10)/2=8\%$.
 
-Row $i$ of `past` holds exactly the 1,000 returns before day $i+1000$, and the EWMA volatility for $t$ uses returns to $t-1$. The mean 99% VaR is 2.63% (historical), 2.27% (normal), 2.13% (EWMA normal) and 2.55% (filtered). The EWMA-based forecasts move a lot: up to 12.4% and 19.8% after the March 2020 crash.
+Write $L$ for the loss and $c$ for the confidence level. In a continuous loss model, $\mathrm{VaR}_c$ is the $c$-quantile, so $P(L>\mathrm{VaR}_c)=1-c$. Then $\mathrm{ES}_c$ is the mean loss conditional on $L>\mathrm{VaR}_c$. For a discrete distribution, define the cutoff as the smallest loss at which cumulative probability reaches $c$. If the cutoff has ties, include as much of its probability mass as needed to fill the worst $1-c$ when defining ES.
+
+::: details Going deeper
+The hand example uses the quantile of a discrete distribution. The historical forecast below uses NumPy's default sample quantile, which can interpolate between observed returns. Its ES implementation averages all returns at or below that sample cutoff. It approximates the tail mean and can include extra mass when returns tie at the cutoff.
+:::
+
+**Quick check.** If the last loss in the hand example rises from 10% to 14%, which forecast changes?
+
+::: details Answer
+The cutoff stays at 4%. ES rises to $(6+14)/2=10\%$ because it uses the sizes of the tail losses.
+:::
+
+### Which observations can today's forecast use?
+
+With three training returns and five days, label the observations with Python indices `0, 1, 2, 3, 4`. Forecast day `3` from `r[0:3]` and day `4` from `r[1:4]`. A slice includes its start and stops before its end. Using day `3` to forecast day `3` would be **look-ahead**, using information unavailable when the forecast was issued.
+
+For the market series, index `999` is the last row of the first training window and `1000` is the first forecast row. `swv(r, W)` makes a two-dimensional view with one window per row. Trim off the last window with `[:-1]` because there is no next observation to score it against. Row `i` of `past` then predicts day `i+W`. This is **out-of-sample** evaluation: each day's observed return is held out of its own forecast.
+
+All five methods look for unusually low returns and flip the sign to report losses. A standard deviation measures the spread of returns around their mean. An **EWMA**, or exponentially weighted moving average, updates the variance using the latest available squared return and the previous variance, giving progressively less weight to older shocks.
+
+| Method | How it gets tomorrow's loss threshold |
+|---|---|
+| Historical | Use the sample quantile of the most recent window of returns. |
+| Normal | Fit the window's mean and standard deviation, then use the fitted normal quantile. |
+| Student t | Fit a center, scale and degrees of freedom on the same size window. Refit every 21 trading days and carry the fit forward between refits. |
+| EWMA normal | Use the current EWMA standard deviation with a zero-mean normal distribution. |
+| EWMA filtered historical | Divide each historical return by its own forecast standard deviation, find a quantile of those scaled returns, then multiply by today's forecast standard deviation. |
+
+For the EWMA methods, $h_t=\lambda h_{t-1}+(1-\lambda)r_{t-1}^2$, where $h_t$ is the forecast variance for day $t$, $r_{t-1}$ is the previous return and $\lambda=0.94$. If yesterday's variance was $1$ in squared percentage points and yesterday's return was $-3\%$, today's variance is $0.94(1)+0.06(9)=1.48$ in the same units. The forecast standard deviation $\sigma_t=\sqrt{h_t}$ puts the spread back into return units.
+
+Run the next cell for the first four printed summaries. `axis=1` computes a quantile within each row. `stats.norm.ppf(u)` gives the standard normal quantile at cumulative probability `u`. The filter implements the variance update using the return through yesterday. Its initial variance uses the first 30 days, all inside the first training window.
 
 ```python
 W, c = 1000, 0.99                       # estimation window (days), confidence level
@@ -83,6 +125,24 @@ for name, f in [("historical", var_hist), ("normal", var_normal), ("EWMA normal"
     v = f(c)
     print(f"{name:20s} mean 99% VaR {100 * v.mean():.2f}%  min {100 * v.min():.2f}%  max {100 * v.max():.2f}%")
 ```
+
+The first of 14,940 forecasts is dated 1967-06-20. Compare the ranges to see what volatility updating changes.
+
+| 99% VaR method | Mean | Minimum | Maximum |
+|---|---:|---:|---:|
+| Historical | 2.63% | 1.51% | 5.28% |
+| Normal | 2.27% | 1.16% | 4.22% |
+| EWMA normal | 2.13% | 0.73% | 12.41% |
+| EWMA filtered historical | 2.55% | 0.89% | 19.81% |
+
+The EWMA forecasts can rise sharply after large returns, as after the March 2020 crash. A larger range shows the model reacts to changing volatility. You still need to check whether the reaction comes soon enough.
+
+Student t allows a **heavier tail**, with more probability far from its center than a normal distribution. Its degrees of freedom $\nu$ control the tail, and smaller values make it heavier. The location $\mu$ sets the center and $s$ sets the scale. The scale of a t distribution differs from its standard deviation.
+
+The next cell adds the t forecasts and all five ES functions. Read `models` as a lookup table: each method name points to a pair of functions, VaR first and ES second. For historical ES, `np.where` keeps tail returns and fills the rest with `np.nan`, a missing-value marker that `np.nanmean` skips. The normal and t functions use formulas for the mean of their fitted tails.
+
+::: details Going deeper
+Run this cell before continuing. `past[refit]` selects the training windows at refit dates. The fitter searches a grid of $\nu$ values, then refines the choice by fitting a parabola in log $\nu$. For each candidate it iterates between updating observation weights and updating location and scale to increase likelihood, the probability density assigned to the training data. `hold` maps intervening forecast days back to the last available fit.
 
 ```python
 def fit_t(X, nus=np.geomspace(2.3, 40, 14), iters=30):
@@ -141,13 +201,68 @@ models = {"historical": (var_hist, es_hist), "normal": (var_normal, es_normal), 
 print(f"Student t refits: nu from {nu_r.min():.1f} to {nu_r.max():.1f}, median {np.median(nu_r):.1f}")
 ```
 
-The refitted t has $\nu$ between 2.3 and 12.0, median 4.4.
+The t fits give $\nu$ from 2.3 to 12.0. The median is 4.4.
+:::
+
+### What happens at a tied cutoff?
+
+For losses of 1, 2, 2 and 6, the worst quarter consists of the 6 alone. For a tail containing one and a half observations, give the next loss half weight. The mean is $(6 + 0.5 \times 2)/1.5$. Which tied observation supplies that half makes no difference.
+
+Sort from largest loss to smallest. Each rank gets the remaining tail mass clipped to the interval from zero to one. Compare this exact empirical convention with the earlier threshold approximation.
+
+```python
+def fractional_es(losses, confidence):
+    ranked = np.sort(losses, axis=1)[:, ::-1]
+    mass = (1 - confidence) * ranked.shape[1]
+    weights = np.clip(mass - np.arange(ranked.shape[1]), 0, 1)
+    return ranked @ weights / mass
+
+print("hand example:", fractional_es(np.array([[1, 2, 2, 6]]), 0.625))
+print("largest historical ES difference at 99%:",
+      np.max(np.abs(fractional_es(-past, .99) - es_hist(.99))))
+```
+
+The first line checks the arithmetic. The largest difference in this sample is about 0.00316 log units. The second shows how much the convention matters on these windows in log loss units. The original model comparison below uses the threshold implementation throughout.
+
+**Quick check.** Could changing only the final realised return change the VaR forecast for that day?
+
+::: details Answer
+The forecast uses the window ending the day before. The final return can change whether the forecast was exceeded.
+:::
 
 ## What the exam tests
 
-Define the hit $I_t = 1\{\text{loss}_t > \text{VaR}_t\}$. A correct 99% VaR means the $I_t$ are independent Bernoulli(0.01), which is two claims. Kupiec tests the rate: with $x$ hits in $n$ days and $\hat p = x/n$, $LR_{uc} = -2\ln\frac{(1-p)^{n-x}p^x}{(1-\hat p)^{n-x}\hat p^x}$, asymptotically $\chi^2_1$. Christoffersen tests independence against a first-order Markov chain with $\pi_{01}=P(\text{hit}\mid\text{no hit yesterday})$ and $\pi_{11}$, giving $LR_{ind}$ with a $\chi^2_1$ null; $LR_{cc}=LR_{uc}+LR_{ind}$ has a $\chi^2_2$ null. This is the goodness-of-fit recipe again. The trap is that the $\chi^2$ nulls were derived for many events, and here events are rare.
+### Is the count right?
 
-The code is vectorised and treats $0\ln 0=0$. Seven hits in 250 days at 1% gives $LR=5.50$, $p=0.019$, equal to a direct computation. The Kupiec null is discrete and can be written down exactly, so simulate it and compare with the exact rejection probability.
+A **hit** is a day when the observed loss is strictly greater than forecast VaR. Write $I_t=1$ for a hit and $I_t=0$ otherwise. If each day's conditional hit probability given the past is $p=1-c$, the hits are independent Bernoulli trials. A Bernoulli trial has outcomes zero and one. The total $X$ in $n$ independent trials with probability $p$ has a binomial distribution and mean $np$.
+
+The **Kupiec test** asks whether the observed hit rate differs from the target. Suppose the hits are $0,1,0,1,0$. With $n=5$, $x=2$ hits and a claimed $p=0.2$, the fitted rate is $\hat p=x/n=0.4$. The probability of that ordered sequence is $0.8^3(0.2)^2$ under the claim and $0.6^3(0.4)^2$ under the fitted rate.
+
+The **likelihood ratio statistic** compares those probabilities on a log scale.
+
+$$LR_{uc}=-2\ln\frac{(1-p)^{n-x}p^x}{(1-\hat p)^{n-x}\hat p^x}.$$
+
+Read $uc$ as unconditional coverage, the overall rate of hits. In the five-day example the fitted sequence probability is $0.03456$ and the target gives $0.02048$, so the score is $2\ln(0.03456/0.02048)\approx1.05$. If the fitted and target rates coincide, the score is zero.
+
+### Does yesterday's hit help predict today's?
+
+The **Christoffersen independence test** compares one common hit probability with separate probabilities after a hit and after a non-hit. That alternative is a **first-order Markov chain**, a sequence whose next outcome depends on its current state.
+
+Practise the count you will use in exercise 20.2. The sequence $0,0,1,1,0,1$ gives pairs $00,01,11,10,01$. It has five pairs from six days. Write $n_{ij}$ for the number of transitions from $i$ to $j$.
+
+| Yesterday | Next-day outcomes | Fitted probability of a hit |
+|---|---|---|
+| No hit | $n_{00}=1,\ n_{01}=2$ | $2/(1+2)=2/3$ |
+| Hit | $n_{10}=1,\ n_{11}=1$ | $1/(1+1)=1/2$ |
+| Both pooled | Three hits in five pairs | $3/5$ |
+
+In general $\hat\pi_{01}=n_{01}/(n_{00}+n_{01})$ and $\hat\pi_{11}=n_{11}/(n_{10}+n_{11})$. Under the common-rate model use $\hat\pi=(n_{01}+n_{11})/(n-1)$. To get the likelihood of the pairs, multiply one fitted probability per transition. For the common-rate model above that gives $(2/5)^2(3/5)^3$. For the separate-rate model it gives $(1/3)(2/3)^2(1/2)^2$. If $\ell_0$ and $\ell_1$ are the logs of those likelihoods, $LR_{ind}=2(\ell_1-\ell_0)$.
+
+The **conditional coverage test** combines the rate and timing scores as $LR_{cc}=LR_{uc}+LR_{ind}$. A large combined score tells you to inspect both parts. The independence statistic looks only at adjacent days, so it can miss longer patterns.
+
+Compare the scores with a **null distribution**, the scores you would get by repeating the test if its claim held. The p-value is the upper-tail probability under that reference. In large samples the usual references are $\chi^2_1$ for each separate score and $\chi^2_2$ for the sum. With few hits, those approximations can be poor.
+
+Run the cell and read its comparison for seven hits. `h[:, :-1]` and `h[:, 1:]` align yesterday and today for every row. Use `stats.chi2.sf` for the upper tail.
 
 ```python
 from scipy.special import xlogy, xlog1py
@@ -183,6 +298,18 @@ direct = 2 * (stats.binom.logpmf(7, 250, 7 / 250) - stats.binom.logpmf(7, 250, 0
 print(f"Kupiec, 7 exceedances in 250 at 1%: LR = {lr7:.3f} (direct {direct:.3f}), p = {p7:.4f}")
 ```
 
+The two ways of computing the rate statistic agree at 5.497. The approximate p-value is 0.0190.
+
+::: details Going deeper
+In a log likelihood a zero-count term contributes zero, even when its fitted probability is zero. `xlogy` and `xlog1py` apply this convention without computing an undefined product by hand. An empty transition row contributes zero as well. Guarding its denominator keeps the calculation finite and supplies no information about that transition probability.
+:::
+
+### How often does the exam flag a correct model?
+
+The **size** of a test is its actual false-alarm probability under the null. A nominal 5% rule promises a threshold for the reported p-value. Its actual size depends on whether the reference distribution fits this sample size.
+
+The next cell draws binomial counts from correct models. The mean of `pv < 0.05` is the simulated size. For the exact size, `grid` lists every possible count, and the code adds the binomial probability of each count that crosses the chi-square cutoff.
+
 ```python
 rng = np.random.default_rng(20)
 B = 20000
@@ -197,11 +324,27 @@ for n_, p_ in [(250, 0.01), (250, 0.05), (1000, 0.01), (1000, 0.05), (4000, 0.01
 print(pd.DataFrame(rows, columns=["n", "p", "expected hits", "simulated size", "exact size"]).round(3).to_string(index=False))
 ```
 
-At 1,000 days and 1% the nominal 5% test rejects 5.4% of correct models (exact 5.5%), at 4,000 days 5.7%. At 250 days and 1% it rejects **9.5%**; simulation and exact agree. Zero hits has probability $0.99^{250}=0.081$ and gives $LR=5.02>3.84$: the test rejects a VaR that is never exceeded. A VaR that is too safe is a failure too, but you should know that most of the 9.5% comes from here.
+| Days | Target hit rate | Simulated size | Exact size |
+|---:|---:|---:|---:|
+| 250 | 1% | 9.5% | 9.5% |
+| 250 | 5% | 5.6% | 5.9% |
+| 1,000 | 1% | 5.4% | 5.5% |
+| 1,000 | 5% | 5.2% | 5.1% |
+| 4,000 | 1% | 5.7% | 5.6% |
+
+Contrast seven hits with zero hits. At 250 days and a 1% target, the expected count is $250(0.01)=2.5$. Zero has probability $0.99^{250}\approx0.081$ and gives $-2(250)\ln(0.99)\approx5.02$. That score exceeds the 5% chi-square cutoff of 3.84, so zero hits account for most of the false alarms.
+
+**Quick check.** Can a VaR with zero hits fail the rate test and get an independence statistic of zero?
+
+::: details Answer
+Yes. Zero hits can be evidence that the threshold is too high. Every adjacent pair is $00$, so allowing separate probabilities gives no improvement in likelihood.
+:::
 
 ## Out-of-sample exceedances
 
-The exam on the real data: 14,940 forecast days, hits counted, both tests applied. The last column compares the average loss on exceedance days with the model's own ES.
+Use the same forecast days for every method. The next cell builds `V` for VaR, `E` for ES and `H` for hits. The nested lookups select a method first and a confidence level second. An array comparison makes one true/false value per day, and `astype(int)` turns those values into zeros and ones.
+
+Read the columns in sequence: count, then timing, then severity. For severity, `l[h == 1]` selects realised losses on hit days. The code divides each loss by that day's ES and then averages those ratios. A mean above one says realised losses were larger relative to forecast ES on the selected days. Because the days are selected by the model's own VaR, this is a diagnostic and supplies neither a formal ES test nor a comparison on identical tail days.
 
 ```python
 L = loss[idx]; yr = pd.DatetimeIndex(dates[idx]).year.values
@@ -223,9 +366,19 @@ for c_ in (0.99, 0.95):
     print(tab.to_string(float_format=lambda v: f"{v:.3g}"))
 ```
 
-At 99% (149 exceedances expected) the five models give 218 (historical, 1.46%), 327 (normal, 2.19%), 237 (t, 1.59%), 278 (EWMA normal, 1.86%) and 163 (filtered historical, 1.09%). Only the last passes Kupiec ($p = 0.27$). The normal's ES is also too low: losses on exceedance days average 1.30 times its forecast, against 1.03 for the filtered model. The t, refitted monthly on four years of data, does not beat the plain historical quantile: a window with few crashes cannot estimate a tail index well.
+| Method | 99% hits (rate) | Rate p-value | Timing p-value | Mean loss / ES on hits | 95% hits |
+|---|---:|---:|---:|---:|---:|
+| Historical | 218 (1.46%) | $1.30\times10^{-7}$ | $1.11\times10^{-13}$ | 1.06 | 807 |
+| Normal | 327 (2.19%) | $1.66\times10^{-36}$ | $1.91\times10^{-16}$ | 1.30 | 777 |
+| Student t | 237 (1.59%) | $3.22\times10^{-11}$ | $5.16\times10^{-13}$ | 1.05 | 958 |
+| EWMA normal | 278 (1.86%) | $3.58\times10^{-21}$ | 0.000976 | 1.20 | 826 |
+| EWMA filtered historical | 163 (1.09%) | 0.27 | 0.00249 | 1.03 | 765 |
 
-At 95% (747 expected) the counts are 807, 777, 958, 826 and 765. The t is the loser here, 6.41%: with $\nu\approx4$ it puts too much probability far out and too little in the shoulder. The independence $p$-values are below $10^{-8}$ for every model at 95% and between $10^{-16}$ and 0.0025 at 99%. No model, not even the filtered one, produces independent hits.
+The expected counts round to 149 at 99% and 747 at 95%. At 99%, only filtered historical clears the rate test at the 5% threshold. The timing test flags every method at both confidence levels. At 95%, all timing p-values are below $10^{-8}$ using the chi-square reference.
+
+The t produced more breaches than plain historical at both levels. At 95% its rate was 6.41%. A heavy-tailed fit can put more probability far out in the tail and still give too low a cutoff at a less extreme quantile. A window with few crashes also gives limited information about the shape of the far tail.
+
+Plot the running sum of hits minus expected hits. On a breach, the line jumps by $1-0.01$ and otherwise falls by $0.01$. A steep rise makes a spell of excess hits visible.
 
 ```python hide
 fig, ax = plt.subplots(figsize=(9, 3.8))
@@ -238,7 +391,9 @@ ax.legend(loc="upper left", ncols=2)
 plt.show()
 ```
 
-The figure shows exceedances minus expectation, cumulatively. The unfiltered models gain a step in every crisis and never recover; the filtered model stays within about 15 days of zero over 60 years.
+Look for jumps in the unfiltered forecasts during crises. The filtered historical curve stays within about 15 hits of zero over roughly six decades, even though its timing test still flags it. A running total can hide local clusters.
+
+Now deliberately leak future information by using one quantile from the entire evaluation period. This is **in-sample** evaluation because the same observations set the cutoff and score it.
 
 ```python
 # The in-sample version of the same model: one 99% quantile of the whole evaluation period. It looks perfect by construction.
@@ -248,11 +403,11 @@ print(f"in-sample constant 99% VaR = {100 * v_in:.2f}%: {h_in.sum()} exceedances
       f"its independence p = {cc_test(h_in, .01)[4]:.1e}")
 ```
 
-An in-sample 99% VaR, one fixed quantile of the whole evaluation period, has 150 exceedances against 149 expected, Kupiec $p=0.96$. It passes by construction, and its independence $p$-value is $3.5\times10^{-9}$ because hits cluster in crises. In-sample backtests prove nothing.
+The fitted cutoff is 2.93%. It gives 150 hits by construction, close to the 149 expected. The Kupiec p-value is 0.96, yet the independence p-value is $3.5\times10^{-9}$. The near-perfect rate gives no evidence of forecasting skill.
 
-## The null distributions, checked
+### The null distributions, checked
 
-Under iid hits, simulate the independence and conditional-coverage statistics and compare their rejection rates at 5% with the nominal value.
+For each pair of window length and target rate, simulate independent hits with that probability. Each row of `h` is a full simulated history. Compare the fraction crossing each chi-square cutoff with the stated 5% threshold.
 
 ```python
 # Independence test under the null: iid hits
@@ -266,7 +421,16 @@ for n_, p_ in [(250, 0.01), (250, 0.05), (1000, 0.01), (1000, 0.05)]:
 print(pd.DataFrame(rows, columns=["n", "p", "size, independence", "size, cond. coverage", "simulated 95% point (indep.)", "chi2(1) 95% point"]).round(3).to_string(index=False))
 ```
 
-The $\chi^2$ nulls are poor here. At 250 days and 1% the independence test rejects 1.4% and conditional coverage 0.8% of correct models; the simulated 95% point of $LR_{ind}$ is 0.30, not 3.84. At 1,000 days and 5% the independence test rejects 8.3%. The cause is the handful of events in the transition counts. Since the null is simulable, use it: simulate hit sequences of the same length and probability, compute the statistics, take the tail.
+| Days | Target | Independence size | Conditional coverage size | Simulated independence 95th percentile |
+|---:|---:|---:|---:|---:|
+| 250 | 1% | 1.4% | 0.8% | 0.296 |
+| 250 | 5% | 1.8% | 4.1% | 2.808 |
+| 1,000 | 1% | 1.7% | 2.5% | 2.290 |
+| 1,000 | 5% | 8.3% | 5.7% | 4.643 |
+
+The usual independence cutoff is 3.841. When hits are very rare, most histories have few or no adjacent hits, and the simulated cutoff can be much lower. In other settings the approximation can err in the opposite direction.
+
+A **Monte Carlo p-value** uses repeated simulated histories as the reference. For each score, count the simulated scores at least as large as the observed one. If that count is $k$ out of $B$ histories, the cell reports $(1+k)/(1+B)$. The added one keeps the smallest reported value positive. Match the observed window length and target hit probability before comparing scores.
 
 ```python
 # Monte Carlo p-value: the null is simulable, so use it. Simulate hit sequences of the same length and p, take the LR tail.
@@ -284,9 +448,11 @@ print("  chi2 p-values (Kupiec, indep., cond. cov.):", np.round(cc_test(h0, .01)
 print("  Monte Carlo p-values                      :", np.round(mc_pvalues(h0, .01), 4))
 ```
 
-For 2008 the historical model has 26 exceedances in 253 days, and Kupiec and conditional coverage reject either way. The independence $p$-value moves from 0.83 ($\chi^2$) to 0.46 (Monte Carlo). The verdict is the same (no clustering inside the year: the VaR was simply too low all the time) but the numbers differ.
+Historical 99% VaR had 26 hits in 253 trading days in 2008. Both references flag the rate and the combined score. For timing, the chi-square p-value is 0.8314 and Monte Carlo gives 0.4622. Neither reference flags adjacent-day dependence in this slice, and neither establishes independence. Displayed values rounded to zero stand for very small p-values.
 
-## Regimes and years
+### Regimes and years
+
+A **regime** here means a period with different market conditions. Compare crisis years with a calm year to see what a full-period rate can hide. The next cell uses a date mask, an array of true/false values that keeps the desired year. Compare the count to expectation, then compare the two conditional coverage columns.
 
 ```python
 def block_table(mask_dict, c_=0.99):
@@ -303,17 +469,41 @@ rt["MC cond. cov. p"] = [mc_pvalues(H[k][0.99][regimes[nm]], .01, B=5000)[2] for
 print(rt.to_string(float_format=lambda v: f"{v:.3g}"))
 ```
 
-In 2008 the unfiltered models have 26 to 37 exceedances in 253 days instead of 2.5; EWMA normal has 7 ($p=0.020$) and filtered historical 4 ($p=0.39$). In 2020 the unfiltered ones have 14 to 19, EWMA normal 12, filtered 4. In calm 2017 the historical and t models have no exceedance and Kupiec rejects them for being too safe ($p=0.025$). A long window is too conservative in calm years and too bold in crises. A Monte Carlo $p$-value of 0.0002 means that none of the simulated samples was as extreme.
+| Method | Hits in 2008 | Hits in 2020 | Hits in calm 2017 |
+|---|---:|---:|---:|
+| Historical | 26 | 14 | 0 |
+| Normal | 37 | 19 | 1 |
+| Student t | 32 | 18 | 0 |
+| EWMA normal | 7 | 12 | 4 |
+| EWMA filtered historical | 4 | 4 | 3 |
+
+The expectation was about 2.5 per year. In 2008 the EWMA normal and filtered historical rate p-values were 0.0203 and 0.392 respectively. In calm 2017, zero hits gave historical and t a rate p-value of about 0.025. The long window can keep thresholds high through calm periods and adjust slowly in a crisis.
+
+In 2008, EWMA normal's combined p-value moves from 0.0554 with chi-square to 0.0178 with simulation, crossing the 5% threshold. A Monte Carlo p-value of 0.0002 in this table means none of the 5,000 simulations reached the observed score.
+
+If hits cluster, the independence assumption behind the coverage reference fails. Use the nominal p-values as descriptive diagnostics in that case. A fixed hit count across calendar years also compares unequal exposures, including partial years. It cannot substitute for a standard fixed-window review.
+
+Now count how often a separate yearly review would raise a flag. `yy` has one p-value per year and method. `yy < .05` marks each rate rejection. The final printed count includes years with exactly five hits, the start of the yellow zone in the 250-day traffic-light example below.
 
 ```python
 years = np.unique(yr)
 yy = pd.DataFrame({k: [kupiec(H[k][0.99][yr == y].sum(), (yr == y).sum(), .01)[1] for y in years] for k in models}, index=years)
 print("years in which the Kupiec test rejects at 5% (99% VaR), out of", len(years))
 print(pd.DataFrame({"rejected": (yy < .05).sum(), "years with zero exceedances": [int(sum(H[k][0.99][yr == y].sum() == 0 for y in years)) for k in models]}).T.to_string())
-print("years with exceedances above 5 (Basel 'yellow' or worse):", {k: int(sum(H[k][0.99][yr == y].sum() >= 5 for y in years)) for k in models})
+print("calendar years with at least five exceedances (including partial years):", {k: int(sum(H[k][0.99][yr == y].sum() >= 5 for y in years)) for k in models})
 ```
 
-Tested year by year over 60 calendar years, Kupiec at 5% rejects the historical model in 32 years, the normal in 33, the t in 30, EWMA normal in 14 and the filtered historical in 7. A correct model would be rejected in roughly 3 to 6 years by chance (nominal 5%, but 9.5% at this length). Years with at least 5 exceedances (Basel yellow zone or worse): 17, 27, 17, 29 and 7.
+| Method | Rate rejections | Years with zero hits | Years with at least five hits |
+|---|---:|---:|---:|
+| Historical | 32 | 20 | 17 |
+| Normal | 33 | 13 | 27 |
+| Student t | 30 | 20 | 17 |
+| EWMA normal | 14 | 1 | 29 |
+| EWMA filtered historical | 7 | 7 | 7 |
+
+Across 60 calendar years, even a correct model could draw roughly three to six rate flags if you use the nominal and actual test sizes as benchmarks. The exact expectation depends on the number of forecasts in each year. A count of yearly flags also hides whether the same model runs too high in calm years and too low in crises.
+
+In the next plot, each circle marks a daily loss above its method's VaR. Compare how quickly the two thresholds move once large losses begin.
 
 ```python hide
 m08 = yr == 2008
@@ -323,18 +513,24 @@ for k, col in [("historical", C.blue), ("EWMA filtered hist.", C.orange)]:
     ax.plot(dates[idx][m08], 100 * V[k][0.99][m08], color=col, lw=2, label=f"99% VaR, {k}")
     hh = H[k][0.99][m08] == 1
     ax.plot(dates[idx][m08][hh], 100 * L[m08][hh], "o", color=col, ms=5, mfc="none", mew=1.5)
-ax.set(xlabel="date (2008)", ylabel="loss or VaR (% of portfolio value)",
+ax.set(xlabel="date (2008)", ylabel="log loss or VaR (100 × log units)",
        title="2008: filtered VaR rises with the crisis, historical VaR lags (circles: exceedances)")
 ax.legend(loc="upper left")
 plt.show()
 print("exceedances in 2008:", {k: int(H[k][0.99][m08].sum()) for k in ["historical", "EWMA filtered hist."]})
 ```
 
-In 2008 the historical VaR is a flat line that follows the crisis a step behind; the filtered VaR rises before the large losses (26 exceedances against 4).
+The historical threshold moves slowly, while filtered VaR rises as large returns feed the volatility estimate. In 2008 the two methods record 26 and 4 hits respectively.
 
 ## Power: what 250 days can tell you
 
-If the true exceedance rate is $q$ and the model claims 1%, the Kupiec power is the probability that $x$ lands in the rejection region. It can be computed exactly from the binomial and checked by simulation (first column).
+### Can the test catch the wrong rate?
+
+**Power** is the probability of rejection under a specific alternative. Keep the claimed probability at $p=0.01$ and let $q$ be the true probability. In the binomial experiment, hits still arrive independently. First find the counts the test rejects under $p$. Then add up the probabilities of those same counts under $q$.
+
+For example, take four independent days and suppose a toy rule flags exactly three or four hits. With $q=1/2$, each ordered sequence has probability $1/16$. Four sequences have exactly three hits and one has four, so the power is $5/16$.
+
+In the next cell, `rej` marks rejected counts. `grid[None, :]` gives a row of counts and `np.atleast_1d(q)[:, None]` gives a column of true rates. NumPy applies the binomial function to every row–column combination. Read across the 2% row to see how a longer review changes your chance of detecting the problem.
 
 ```python
 rng = np.random.default_rng(5)
@@ -356,7 +552,15 @@ need = next(n_ for n_ in range(100, 5000, 10) if kupiec_power_exact(0.02, n_)[0]
 print(f"days needed for 80% power against a true rate of 2% (VaR understated by roughly a quarter): about {need}")
 ```
 
-At 250 days a VaR that is wrong by a factor two (true rate 2%) is detected 24% of the time; a true rate of 1.5% is detected 11% of the time, hardly more than the 9.5% false-alarm rate of a correct model. The power against 2% is 54% at 500 days, 78% at 1,000 and 98% at 2,500; about 1,070 days give 80%. Simulation and exact calculation agree (24.2% against 24.3%).
+| True rate | 250 days | 500 days | 1,000 days | 2,500 days |
+|---|---:|---:|---:|---:|
+| 1% (size) | 9.5% | 7.1% | 5.5% | 4.4% |
+| 1.5% | 10.8% | 22.7% | 33.6% | 62.0% |
+| 2% | 24.3% | 54.4% | 78.2% | 98.5% |
+
+At a true rate of 2%, the 250-day simulation gives 24.2%, close to the exact 24.3%. The search in steps of ten days reaches 80% power at about 1,070 days. At a true rate of 1.5%, the short exam rejects only slightly more often than it does under a correct model.
+
+Plot the same calculation over a range of true rates. Read the curve at the claimed rate to get size, and away from it to get power.
 
 ```python hide
 fig, ax = plt.subplots(figsize=(7.2, 3.8))
@@ -370,7 +574,23 @@ ax.legend(title="forecast days")
 plt.show()
 ```
 
-The minimum of each curve sits near 1% and equals the size of the test. Independence needs separate treatment. The next simulation keeps the marginal hit rate at 1% and makes hits cluster, with probability $\pi_{11}$ of a hit after a hit.
+At the vertical line, the heights differ across sample sizes because the allowed counts are discrete. On the low-rate side the rule can also flag a threshold that is too conservative.
+
+**Quick check.** If the true hit probability doubles, should you multiply VaR by two?
+
+::: details Answer
+The change needed in the loss threshold depends on the shape of the loss distribution near its tail. A probability ratio does not specify a loss ratio.
+:::
+
+### Can the test catch clustered hits?
+
+Keep the overall hit probability at 1%, but raise the chance of a hit immediately after a hit. To compensate, lower the chance after a day with no hit. This experiment isolates a timing problem while preserving the average rate.
+
+::: details Going deeper
+In a stationary sequence the probability of a hit stays $p$ at every day. It satisfies $p=(1-p)p_{01}+pp_{11}$, where $p_{01}$ is the probability of a hit after a quiet day and $p_{11}$ after a hit. Solving gives $p_{01}=p(1-p_{11})/(1-p)$. The first simulated day already draws a hit with probability $p$. Each later column uses the previous column to select its probability with `np.where`.
+:::
+
+Run the simulation and compare the row where `P(hit | hit)` is 0.30 with the first row. The first row has identical probabilities after either state, so it measures size.
 
 ```python
 def markov_hits(p, p11, n, B, g):
@@ -394,7 +614,21 @@ print("Rejection rate at 5% for clustered exceedances (marginal rate stays 1%); 
 print(pd.DataFrame(rows, columns=["P(hit | hit)"] + list(cols)).set_index("P(hit | hit)").round(3).to_string())
 ```
 
-At 250 days a strong clustering ($\pi_{11}=0.30$, thirty times the base rate) is found by the independence test 38% of the time and by conditional coverage 26%. At 1,000 days the figures are 85% and 82%. Kupiec alone sees it only 16% of the time at 1,000 days, because the marginal rate is right. At 250 days the null row shows the conservative size again (1.3% and 0.8%).
+| Days | Statistic | Rejection with independent hits | Rejection with $p_{11}=0.30$ |
+|---:|---|---:|---:|
+| 250 | Independence | 1.3% | 38.5% |
+| 250 | Conditional coverage | 0.8% | 26.3% |
+| 1,000 | Independence | 2.0% | 84.7% |
+| 1,000 | Conditional coverage | 3.0% | 82.1% |
+| 1,000 | Kupiec | 5.6% | 15.6% |
+
+Kupiec sees only the total count. Clustering changes the variability of that count even when the marginal rate is right, so some clustered histories get flagged. Retain the timing test to see evidence about sequence order.
+
+### What does green mean?
+
+The Basel **traffic light** used here converts the 250-day count into a category: green for zero to four hits, yellow for five to nine, and red for ten or more. In the exercise you derive the boundaries using the cumulative distribution function, or CDF, $P(X\le x)$ under the target binomial model.
+
+Use `stats.binom.cdf` to add the probabilities through the given count. Subtract the CDF at four from the CDF at nine to get the yellow probability. Run the code for three true rates.
 
 ```python
 # What the regulator's traffic light says: 250 days at 99%
@@ -404,11 +638,23 @@ for q in [0.01, 0.02, 0.03]:
 print("cumulative probability at 4 and 9 exceedances under the null:", np.round(stats.binom.cdf([4, 9], 250, .01), 4))
 ```
 
-The Basel traffic light turns this into zones. With a true rate of 1% a correct model is green 89% of the time and yellow 11%. At 2% it is green 44%, yellow 53%, red 3%. At 3% it is still green 13% of the time. The zones are built to avoid punishing correct models, so they miss many bad ones.
+| True rate | Green | Yellow | Red |
+|---:|---:|---:|---:|
+| 1% | 89% | 11% | 0% (rounded) |
+| 2% | 44% | 53% | 3% |
+| 3% | 13% | 65% | 22% |
 
-## When the model is refitted: estimation error
+The rule limits how often it flags correct models, so moderate errors can stay green. With twice the target hit rate you still get green 44% of the time. Use the category alongside the plots and statistical tests.
 
-The tests assume the VaR is known. It is estimated, and estimation noise raises the exceedance rate even when the model family is exactly right. Simulate iid normal returns, estimate VaR on a rolling window and run the 250-day exam.
+### When the model is refitted: estimation error
+
+What happens when you choose the correct distribution family but still have to estimate its parameters? Draw fresh independent normal returns, refit on each rolling window and score the next observation. The forecasts vary because the training samples vary. Overlapping windows can also make their errors related.
+
+The next cell compares normal and historical forecasts on those generated returns. Read the mean hit rate and test rejection rate against the ideal line at the end.
+
+::: details Going deeper
+Each row of `X` is one simulated return history containing training and forecast days. A difference of two cumulative sums gives the sum over the preceding window. Apply the same operation to the squared returns to obtain the rolling variance. The historical function instead creates a window axis and takes the quantile over that axis. Both align each forecast with the next observation.
+:::
 
 ```python
 # Truth: iid normal returns. Model: normal VaR with mean and sd estimated on the last W days, then 250 forecasts. B series each.
@@ -434,17 +680,64 @@ print(pd.DataFrame(rows, columns=["VaR estimated on", "mean exceedance rate %", 
 print(f"(truth is exactly the model's family. Ideal: rate 1.00 %, rejection {kupiec_power_exact(0.01, 250)[0]:.3f} (the exact size at n = 250), zero hits {0.99 ** 250:.3f})")
 ```
 
-Even with the right family, a normal VaR fitted on 250 days has an exceedance rate of 1.06% and a historical VaR on 250 days has 1.30% (a quantile from 250 points is noisy). Both are far below the real-data excess: 1.46% (historical) and 2.19% (normal). Estimation error does not explain the failures.
+| Forecast | Window | Mean hit rate | Rate-test rejection |
+|---|---:|---:|---:|
+| Fixed ideal threshold | — | 1.000% | 9.5% |
+| Estimated normal | 250 | 1.064% | 7.9% |
+| Estimated normal | 500 | 1.059% | 7.6% |
+| Estimated normal | 1,000 | 1.027% | 9.0% |
+| Estimated historical | 250 | 1.298% | 4.2% |
+| Estimated historical | 500 | 1.264% | 9.5% |
+
+Estimation can move the hit rate and the size of the exam in different directions. With the same 1,000-day window as the market normal forecast, the simulation gives 1.027% hits versus 2.19% on market data. That simulation produces a much smaller gap under ideal normal returns. It does not measure how much of the market historical model's gap comes from estimation, since this cell uses shorter historical windows.
 
 ## Expected shortfall, coherence and what you sign
 
-A risk measure is coherent if it is monotone, translation invariant, positively homogeneous and subadditive. VaR is not subadditive, so diversification can raise it; ES is coherent. ES is harder to backtest: there is no exceedance count, only the ratio of realised tail losses to the forecast, the last column of the table.
+### Does splitting a position change the risk you report?
 
-A risk manager who signs a VaR model should be able to state: the window and method; the out-of-sample exceedances with Kupiec and Christoffersen p-values from the simulated null; the Basel zone; the ES ratio; the results in the two worst regimes; and the power of the exam ("250 days cannot tell 1% from 1.5%"). Here only the filtered historical model passes the rate test, and it still fails independence.
+A **coherent risk measure** turns a loss distribution into a reported loss and obeys four rules. Use amounts in dollars so you can check the units.
+
+| Rule | What you can check |
+|---|---|
+| Monotonicity | If one position loses at least as much in every scenario, its reported risk is at least as large. |
+| Translation invariance | Add a certain \$2 loss in every scenario and reported risk rises by \$2. |
+| Positive homogeneity | Double a position and its losses, and reported risk doubles. |
+| Subadditivity | Combine two positions and the reported risk can be no greater than the sum of their separate risks. |
+
+Consider five equally likely scenarios. Position A loses \$10 only in the first and position B loses \$10 only in the second. Each position's 80% VaR is \$0 because four of its five outcomes are zero. Together only three outcomes are zero, so combined VaR is \$10. VaR fails subadditivity in this example. For ES, average the worst fifth. Each position has ES of \$10 and the combination also has ES of \$10, which is below the sum of \$20. ES satisfies all four rules when tail means exist.
+
+ES answers a severity question and depends on observations far out in the tail. In the market comparison you measured severity with the mean loss-to-ES ratio on hit days. That ratio is worth reporting alongside the frequency test. An ES backtest needs a reference for the joint behavior of realised tail losses and forecasts.
+
+**Quick check.** Two methods have the same hit count. What would you inspect before treating them as equally useful?
+
+::: details Answer
+Check the dates and the sizes of the losses. One method may miss in runs during crises or forecast too little severity when it misses.
+:::
+
+### What would you sign?
+
+Choose filtered historical as the strongest candidate on these data. Its full-period 99% hit rate is closest to target, and its losses on hit days were closest to its own ES in the severity comparison. Its independence result still calls for further review. Record the lookback and forecast cutoff, the rate and timing p-values with their references, the traffic-light category for the standard window, the ES diagnostic and the crisis results. Explain that a short review has little ability to distinguish a true hit rate of 1.5% from 1%.
+
+| If you see this | Use this |
+|---|---|
+| Too many or too few hits | Kupiec rate score with a reference suited to the sample size |
+| Runs of hits | Christoffersen timing score and a timeline |
+| A possible problem with rate or timing | Conditional coverage and its two component scores |
+| Large losses on hit days | Loss-to-ES ratios and a separate ES assessment |
+| A short window with a green result | Power at the departures that matter to the decision |
+
+- VaR marks where the tail starts. ES measures the losses in the tail.
+- Forecast each day with data that would have been available before it.
+- Count hits, check their order and examine their size.
+- Use size and power to qualify what a pass or a failure tells you.
 
 ## Exercises
 
-**Exercise 20.1.** Write the Kupiec proportion-of-failures statistic: $LR_{uc} = -2\ln\frac{(1-p)^{n-x}p^x}{(1-\hat p)^{n-x}\hat p^x}$ with $\hat p = x/n$, and its p-value from $\chi^2_1$. It must work for $x=0$.
+**Exercise 20.1.** Write `kupiec_lr` for $x$ hits in $n$ days at target rate $p$. Return the likelihood-ratio score comparing $p$ with the fitted $x/n$, and its $\chi^2_1$ p-value. Check the boundary case $x=0$.
+
+::: details Hint
+Compute the two log likelihoods separately. At a fitted rate of zero, only the no-hit term contributes. With every day a hit, only the hit term contributes.
+:::
 
 ```python exercise=20.1
 def kupiec_lr(x, n, p):
@@ -472,7 +765,11 @@ def kupiec_lr(x, n, p):
     return lr, stats.chi2.sf(lr, 1)
 ```
 
-**Exercise 20.2.** Write the Christoffersen independence statistic for one 0/1 hit sequence. Count transitions $n_{ij}$ (from state $i$ yesterday to $j$ today), estimate $\hat\pi_{01}=n_{01}/(n_{00}+n_{01})$, $\hat\pi_{11}=n_{11}/(n_{10}+n_{11})$ and $\hat\pi=(n_{01}+n_{11})/(n-1)$, and return $-2(\ell_0-\ell_1)$. Define $0\ln 0=0$.
+**Exercise 20.2.** Write `christoffersen_ind` for one sequence of zeros and ones. Use adjacent pairs to fit the pooled next-day hit probability and the two probabilities conditional on yesterday. Return twice the increase in log likelihood from using the two separate rates.
+
+::: details Hint
+Align the two slices `h[:-1]` and `h[1:]`. Check the sum of the four counts before you compute any probabilities. It should be one less than the number of days. Use zero for any log-likelihood term with zero count.
+:::
 
 ```python exercise=20.2
 def christoffersen_ind(h):
@@ -514,7 +811,11 @@ def christoffersen_ind(h):
     return max(-2 * (l0 - l1), 0.0)
 ```
 
-**Exercise 20.3.** Write a historical-simulation VaR forecaster that cannot look ahead: the forecast for day $t$ is minus the empirical $(1-c)$ quantile (`np.quantile`, default method) of the `window` returns before day $t$. Return one forecast for each day from index `window` to the end.
+**Exercise 20.3.** Write `rolling_hist_var` to return one forecast for every day from index `window` onward. For day $t$, take the negative of the $(1-c)$ sample quantile of the preceding `window` returns. Use the default `np.quantile` method.
+
+::: details Hint
+Start by writing the slice for the first forecast. Then slide both slice endpoints by one. The final forecast's training slice ends before the last return.
+:::
 
 ```python exercise=20.3
 def rolling_hist_var(r, window, c):
@@ -540,7 +841,11 @@ def rolling_hist_var(r, window, c):
     return np.array([-np.quantile(r[i:i + window], 1 - c) for i in range(len(r) - window)])
 ```
 
-**Exercise 20.4.** The Basel traffic light for $n$ forecasts at confidence $c$: with $X \sim \text{Binomial}(n, 1-c)$, the zone is green if $P(X \le x) < 0.95$, yellow if it is below 0.9999, and red otherwise. Return the string.
+**Exercise 20.4.** Write `basel_zone` to classify $x$ hits from $n$ forecasts at confidence $c$. Let $X$ have the binomial distribution with $n$ trials and hit probability $1-c$. Return `"green"` if $P(X\le x)<0.95$, `"yellow"` if it is below 0.9999, and `"red"` otherwise.
+
+::: details Hint
+Evaluate the CDF once at the observed count. Compare the cumulative probability with the thresholds in increasing order.
+:::
 
 ```python exercise=20.4
 def basel_zone(x, n=250, c=0.99):
@@ -565,7 +870,13 @@ def basel_zone(x, n=250, c=0.99):
     return "green" if cum < 0.95 else ("yellow" if cum < 0.9999 else "red")
 ```
 
-**Exercise 20.5.** For a loss $-(\mu + sT)$ with $T \sim t_\nu$ ($\nu>1$), the expected shortfall at level $c$ is $-\mu + s\,\frac{f_\nu(q)}{1-c}\,\frac{\nu+q^2}{\nu-1}$ with $q$ the $c$-quantile of $t_\nu$ and $f_\nu$ its density. Write it.
+**Exercise 20.5.** Write `es_student_t` for a loss $-(\mu+sT)$, where $T$ is a standard Student t variable with $\nu>1$, $\mu$ is the return location and $s$ the scale. By symmetry, large losses use the upper tail of a standard t after the location shift and scaling. If $q$ is the $c$-quantile and $f_\nu$ is the density, compute
+
+$$\mathrm{ES}_c=-\mu+s\,\frac{f_\nu(q)}{1-c}\,\frac{\nu+q^2}{\nu-1}.$$
+
+::: details Hint
+Use `stats.t.ppf` for the quantile and `stats.t.pdf` for the density there. For the check that ES exceeds VaR, compare both quantities on the loss scale.
+:::
 
 ```python exercise=20.5
 def es_student_t(c, nu, mu=0.0, s=1.0):
@@ -590,35 +901,35 @@ def es_student_t(c, nu, mu=0.0, s=1.0):
 
 ## What a company would ask
 
-**1. "Back-test our VaR for the last two years and tell us if the regulator will be happy."** Deliver the exceedance count with the traffic-light zone, Kupiec and Christoffersen with Monte Carlo p-values, a plot of VaR and losses with the exceedances marked, and one sentence on power: with 500 days the exam finds a doubling of the true rate about half the time.
+**1. "Back-test our VaR for the last two years and tell us if the regulator will be happy."** Deliver the hit count, the traffic-light result for the applicable window, rate and timing tests with Monte Carlo p-values, and a chart of daily losses with hits marked. Under independent hits, a 500-day rate test catches a doubling of the hit probability about half the time.
 
-**2. "Our model passed. Can we cut the capital buffer?"** No, without more evidence. Show the power curve, the regime table (calm years are not the test) and the clustering of hits.
+**2. "Our model passed. Can we cut the capital buffer?"** Keep the buffer decision open while you inspect the power curve, the crisis results and the dates of the hits. Explain which failures the test could miss.
 
-**3. "Choose between historical simulation and a GARCH or EWMA model."** Compare out of sample on the same days with the same tests; here volatility filtering cut 99% exceedances from 218 to 163 (expected 149) and the 2008 count from 26 to 4. State that it needs a volatility model to maintain.
+**3. "Choose between historical simulation and a GARCH or EWMA model."** Evaluate all candidates on the same forecast days. Here filtering reduced the overall hit count from 218 to 163 and the 2008 count from 26 to 4. Report the remaining timing problem and the work of monitoring the volatility model.
 
 ## Interview
 
 **A bank's 99% VaR had 7 exceedances in 250 days. Reject it?**
 
 ::: details Answer
-Kupiec gives $LR=5.50$, $p=0.019$, so at 5% yes, but with 2.5 expected the $\chi^2$ approximation is poor and the test's true size at this length is 9.5%. Exact binomial: $P(X\ge 7)$ is about 1.4%. The Basel zone is yellow. Look at the dates: seven hits in one month point to a missing volatility filter, seven spread over a year to a level problem.
+The chi-square Kupiec p-value is 0.019, so that 5% rule rejects. Its actual size here is 9.5%. The one-sided exact binomial probability $P(X\ge7)$ is about 1.4% and answers how surprising seven or more hits would be. The traffic light is yellow. Inspect the dates to see if the problem concentrates in a short period or persists across the year.
 :::
 
 **Why is a backtest with 250 days weak?**
 
 ::: details Answer
-With 2.5 expected events the count is nearly Poisson. Against a true rate of 2% the Kupiec test has 24% power, against 1.5% about 11%, and the statistic rejects a model with zero exceedances. About 1,070 days are needed for 80% power against a doubling.
+You expect only 2.5 hits. Under independent hits, the 5% Kupiec rule has about 24% power against a true rate of 2% and 11% against 1.5%. About 1,070 days give 80% power against a doubling in this calculation.
 :::
 
 **Why is ES preferred to VaR in the Basel framework, and what is the cost?**
 
 ::: details Answer
-VaR ignores the size of losses beyond the quantile and is not subadditive; ES averages the tail and is coherent. The cost is estimation: ES depends on the far tail, where data are scarce, and its backtests are less direct. Here the normal model's realised tail losses were 1.30 times its ES.
+ES measures the size of losses in the tail and respects subadditivity, so combining positions cannot raise ES above the sum of their individual ES values. Estimates rely on scarce tail data, and backtesting requires information about severity as well as frequency. Among hits at 99%, the normal model's mean loss-to-ES ratio was 1.30.
 :::
 
 ## Take it further
 
-Fit the GARCH(1,1)-t of the previous chapter in a rolling window (refit every 21 days) and add it as a sixth model. Does it match the filtered historical model? Then test the ES forecasts with the ratio test of McNeil and Frey, using a bootstrap null.
+Fit the [GARCH(1,1)-t model from Chapter 19](19-returns.html) in a rolling window. Refit it every 21 days and compare it with filtered historical on matching dates. Then try the McNeil–Frey ES test, which compares realised tail losses with forecast severity using a bootstrap reference distribution obtained by resampling.
 
 References:
 
