@@ -539,7 +539,7 @@ Full means rebuild the teaching sequence throughout the guidance and solution. P
 | briefs/B01-disagreeing-spreadsheets.md | “Prove it with the rows.” Distinct keys hide repeat counts. The memo also risks confusing cleaned December totals with net goods. | full | Edited · pending final QA |
 | briefs/B02-best-customers.md | “It is not an exodus.” The long memo blends selection effects, guest sales and unobserved histories into a categorical verdict. | full | Edited · pending final QA |
 | briefs/B03-who-gets-the-email.md | “If the groups differ before the e-mail” introduces an absolute veto even though random allocation allows imbalance. | full | Edited · pending final QA |
-| briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Planned |
+| briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Edited · pending final QA |
 | briefs/B05-bikes-next-week.md | “Intervals.” Several fit dates and error windows follow without a timeline or a distinction between demand and staffing failures. | full | Planned |
 | briefs/B06-steel-power-bill.md | “when nothing is made” infers production from a fitted low-use group without output records. | full | Planned |
 | briefs/B07-alarm-nobody-trusts.md | “three weeks of silent running” sounds conclusive despite dependent windows and reuse of development cycles. | full | Edited · pending final QA |

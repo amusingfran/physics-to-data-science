@@ -33,11 +33,18 @@ Thanks, Rodrigo
 
 ## What you have
 
-One table of 30,000 credit-card accounts, one row each: credit limit, six months of repayment status (-2 to 8, where positive numbers are months late), six monthly statement balances, six monthly payments, and whether the client missed the payment the following month. Demographic columns (sex, education, marital status, age) are there too.
+You have one row per credit-card account from a Taiwanese bank (UCI “Default of credit card clients”). The lender and manager in the message are fictional. The April to September 2005 history includes credit limits, statements, payments and repayment status. Positive status codes count months late. The label, the outcome you want to predict, is whether the account missed the following month's payment.
 
-The data is real: it comes from a bank in Taiwan, April to September 2005 (UCI "Default of credit card clients"). The company and the manager are invented. Amounts are in New Taiwan dollars (NT\$). Keep them in NT\$ and do not convert them. The file has no dates per client and no recovery data, so you cannot know what a call brings in, only what was left unpaid.
+Amounts are in New Taiwan dollars (NT\$). Keep that currency throughout. The file gives a portfolio snapshot with no dates by account and no record of what a call changed. Budget 14 to 18 hours and deliver by Monday morning, five working days away.
 
-Budget: 14 to 18 hours. Deadline: Monday morning, so five working days.
+By the end you can
+
+- estimate a probability for each account using a model that held that account out,
+- check whether similar predicted probabilities match observed frequencies,
+- compare four call lists under the same capacity limit,
+- estimate net recovery under a stated assumption and design a way to test it.
+
+Review [classification](07-magic-signal-background.html), [random assignment](10-experiments.html) and [credit risk](11-credit-risk.html). Run the cells in order. Start by checking whether an ID repeats, how often clients missed a payment and whether balances can be negative. In pandas, a mean of zero-or-one outcomes gives their share. `value_counts()` gives a separate count for each code.
 
 ```python
 import numpy as np, pandas as pd
@@ -57,46 +64,56 @@ print("repayment status last month:", d.pay_1.value_counts().sort_index().to_dic
 print("negative statement balances:", int((d.bill_amt1 < 0).sum()), "| mean balance:", round(d.bill_amt1.mean()))
 ```
 
+**Terms for the call list.** Capacity means at most 500 distinct accounts in a month. A missed-payment probability is an estimated chance between zero and one. A held-out prediction comes from a model fitted on other accounts. The balance at stake is the latest statement balance floored at zero, since a negative balance represents a credit. Expected unpaid balance is that amount times the probability. Net recovery is any extra cash caused by calling after subtracting the cost of the calls.
+
+There are 30,000 accounts and no duplicated IDs. The missed-payment rate is 22.1%. Look at the 590 negative balances before deciding what amount to put at risk. Treat the undocumented education codes as unknown categories when interpreting the data. Keep the raw codes for the demographic comparison and omit the entire education field, along with sex, marital status and age, from the proposed policy.
+
 ## Before you start
 
-::: details What does "the money at stake" mean here?
-A call is worth something when the client would otherwise not pay and the amount is large. The amount that can be lost is roughly what the client owes at the last statement. Probability times balance is an expected unpaid amount. The probability alone ignores whether the client owes 500 or 500,000.
+::: details What information will be available when the team calls?
+Use features, the inputs available at decision time, such as the latest statement balance and previous payments. Reserve next month's missed-payment flag for fitting and evaluating on historical rows. Using the flag as an input is leakage, the use of information that arrives after the decision.
 :::
 
-::: details How do you test a ranking when you only have one month?
-Predict every account with a model that has not seen it (cross-validation: each account is predicted by a model trained on the other folds). Then, because the file says who really missed the payment, add up the unpaid balances among the 500 you would have called. That is the number the director will want, and it comes from outcomes, not from the model's opinion.
+::: details What should you do with demographic columns?
+Compare the same model with and without sex, education, marital status and age. Consider the questionable codes and whether the lender can justify their use. Leaving those fields out still leaves room for bias through other inputs.
 :::
 
-::: details Are there columns that should stay out?
-Sex, marital status and age are in the file. A collections order built on them is hard to defend, and the codes are doubtful (education has values the documentation does not mention). Compare the model with and without them. If the gain is nothing, leave them out and say so.
+::: details What money can the file support?
+A missed payment tells you which accounts missed their payment. The latest positive statement balance gives you a proxy, an indirect measure of the amount at stake. Actual loss, cash already collected and extra cash caused by calling each require more evidence.
 :::
 
-::: details What is missing for a real roll-out?
-There are no dates per client, so the model cannot be tested forward in time. There is no data on whether a call changed anything. Both limits belong in the memo, and the second one decides how you word the money.
-:::
-
-::: details Why not just buy a bigger model?
-Check what a simple model gives first. Then check whether a better model moves the answer more than the choice of ranking does. In collections, the ranking rule usually matters more than the model.
+::: details How do you rehearse the decision?
+Use cross-validation, which rotates held-out groups called folds. Predict each account while its fold is held out. Build each 500-account list from those scores, then use the outcomes to compare lists. A later month would be needed to test how the chosen rule travels through time.
 :::
 
 ## Deliverable
 
-1. **The list**: a CSV with the 500 accounts, in order, with the probability of missing the payment, the balance, the expected unpaid amount and one plain reason per row.
-2. **A one-page memo** in plain language, starting with what to do on Monday, then the expected money with its assumptions and its range, then what is not known.
-3. **A comparison** of at least three rules for choosing 500 accounts (by probability, by balance, by expected unpaid amount, and at random), judged on unpaid money among the accounts chosen.
-4. **The code**, rerunnable from the raw file.
+Before opening the solution, sketch the path from past statements to scores, from scores to a list, and from the list to the money comparison. Keep the estimated balance at stake and the assumed recovery in separate columns.
+
+1. Prepare a CSV with 500 rows in call order. Include ID, rank, missed-payment probability, balance, expected unpaid amount and a plain reason.
+2. Write a one-page memo that opens with Monday's action and gives a recovery range with its assumptions and evidence limits.
+3. Compare probability, balance, expected unpaid and a random list using the same capacity and the same outcome measure.
+4. Supply code that a reviewer can rerun on the source data.
 
 Scoring (10 points):
 
-- **2** Predictions come from models that did not see the account, and the ranking is judged by unpaid money, not only by AUC.
-- **2** The ranking by expected unpaid amount is compared with probability, balance and random, with an uncertainty range.
-- **2** Sensitive columns are handled on purpose and the choice is explained.
-- **2** Money is stated with its assumptions (share recovered by a call, cost per call) and a range.
-- **2** The memo is in plain language, starts with the action, and says what is not known (no dates, no call outcomes).
+- **2** Use held-out predictions and evaluate the money captured by each list.
+- **2** Compare expected unpaid with the other rules and quantify the uncertainty.
+- **2** Explain how and why you handled the demographic fields.
+- **2** Work through the recovery share and call cost under several assumptions.
+- **2** State the action, the single-snapshot limit and the absence of call outcomes.
 
 ## Reference solution
 
-First the model. Features are what the team could see on the day: limit, repayment status, balances and payments. The demographic columns are tested and then dropped. Every prediction comes from a model trained on the other four folds.
+### Can you trust the probability enough to multiply by money?
+
+Suppose two accounts have predicted probabilities of 20% and both pay, while two with 80% both miss. The second pair ranks above the first. Their observed rates are 0% and 100%, which differ from the assigned probabilities. With so few accounts those gaps could be chance, but the example distinguishes the two questions.
+
+Recall [ROC AUC and calibration](07-magic-signal-background.html). AUC is the chance that a missed-payment account outranks a paying account, with a tie counting half. Calibration is agreement between predicted probabilities and observed event rates among accounts with similar scores.
+
+Read the cell in three passes. First, the lists build column names for the six months. `util` is the fraction of the credit limit used, and `pay_ratio` scales a payment by the prior balance, flooring the divisor at one. Next, `cross_val_predict` trains on the other folds and puts held-out predictions back in original row order. `[:, 1]` takes the missed-payment probability from the two class columns.
+
+Finally, `pd.qcut` makes ten groups of roughly equal account count, from low scores to high. `groupby` runs the two averages within each group. Compare the two columns row by row.
 
 ```python
 pay = [f"pay_{i}" for i in range(1, 7)]; bill = [f"bill_amt{i}" for i in range(1, 7)]; paid = [f"pay_amt{i}" for i in range(1, 7)]
@@ -118,7 +135,25 @@ cal = d.groupby("bucket").agg(predicted=("pd", "mean"), missed=("default", "mean
 print(cal.iloc[[0, 4, 7, 8, 9]].round(2).to_string())
 ```
 
-Now the money. The balance at the last statement is the amount that can go unpaid (negative balances are credit, counted as zero). Expected unpaid is probability times balance. Compare four ways to pick 500.
+| Model | ROC AUC |
+|---|---:|
+| Logistic regression | 0.720 |
+| Gradient boosting | 0.783 |
+| Gradient boosting with demographic fields | 0.784 |
+
+Keep the boosted model with account history only. The AUC gain from the added fields is small. In the highest score group, the predicted rate is 0.69 and the observed rate is 0.71. These groups check broad calibration on this snapshot. The selected list may have a different mix of balances and probabilities, so check its totals as well.
+
+::: details Going deeper
+Logistic regression models log odds as a linear combination of inputs. The pipeline learns the input scaling inside each training fold. Gradient boosting adds small decision trees in sequence to improve the fit. The stratified split keeps roughly the same missed-payment share in each fold. These comparisons share the same folds used to choose the model, so they serve as exploratory checks rather than a fresh validation of the selected policy.
+:::
+
+### Which account gets the last call?
+
+In a hand example, account A has an 80% chance of missing on NT\$500. Account B has a 40% chance on NT\$3,000. The expected unpaid proxy is NT\$400 for A and NT\$1,200 for B. Give B the slot if your aim is to cover the larger expected balance at stake.
+
+Write the score as $pB$, where $p$ is the missed-payment probability and $B$ is the positive statement balance, set to zero for a credit. After the outcome is known, use $yB$, where $y$ is one for a missed payment and zero otherwise. The second quantity counts the whole positive balance when a payment is missed. It is an unpaid balance proxy, so the amount of the missed instalment or the eventual loss could differ.
+
+In the cell, `clip(lower=0)` makes the positive balance. `nlargest` selects the highest rows for a named column. The random draw gives a reference list. Read the amount and the count side by side.
 
 ```python
 d["exposure"] = d.bill_amt1.clip(lower=0)
@@ -138,7 +173,65 @@ print(f"top 500 by expected unpaid: model expected {top.pd.sum():.0f} defaults a
 print("accounts chosen by both rankings:", len(set(picks["by probability"].index) & set(top.index)))
 ```
 
-How sure are we that the new ranking is better? Resample the clients, re-pick 500 each time, and look at the difference in unpaid money.
+| Selection rule | Missed payments | Unpaid balance proxy (NT\$ million) | Share of portfolio proxy | Mean balance (NT\$ thousand) |
+|---|---:|---:|---:|---:|
+| Probability | 401 | 15.09 | 5% | 39.04 |
+| Balance | 125 | 49.28 | 15% | 387.93 |
+| Expected unpaid | 313 | 72.26 | 22% | 244.10 |
+| Random draw | 106 | 5.86 | 2% | 52.68 |
+
+This pooled out-of-fold comparison is an internal replay. Each account was scored by a model fitted on other accounts, but pooled outcomes informed the choice of model and ranking. Only 40 accounts appear on both the probability and expected-unpaid lists. The portfolio proxy totals NT\$322 million against NT\$320 million predicted. For the selected list, read the narrower check below.
+
+| Top 500 by expected unpaid | Predicted | Observed from labels and balances |
+|---|---:|---:|
+| Missed payments | 309 | 313 |
+| Unpaid balance proxy (NT\$ million) | 69.9 | 72.3 |
+
+**Quick check.** Can a list find more missed payments and capture less money?
+
+::: details Answer
+Yes. Many small balances can add up to less than a smaller set of large balances. That is what happens when you compare the probability and expected-unpaid lists.
+:::
+
+### Does the selection procedure hold up on unseen accounts?
+
+Set aside one fifth of the accounts at a time in an outer holdout. Within the remaining accounts, use inner held-out scores to choose between the two account-history models by AUC and then choose the ranking by its unpaid balance proxy. Use the same call fraction as the original list, $500/30{,}000$. This gives 400 slots in each inner comparison and 100 distinct accounts per outer test fold. Refit the chosen model on all inner accounts before scoring the outer holdout. Each call decision within an outer test fold uses a model and ranking selected without that fold's outcomes.
+
+```python
+call_fraction = 500 / len(d)
+selected = []
+for train_idx, hold_idx in cv.split(d, y):
+    inner, held = d.iloc[train_idx], d.iloc[hold_idx].copy()
+    models = {"logistic regression": make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
+              "gradient boosting": hgb()}
+    scores = {
+        name: cross_val_predict(model, inner[base], inner.default, cv=cv, method="predict_proba")[:, 1]
+        for name, model in models.items()
+    }
+    name = max(scores, key=lambda key: roc_auc_score(inner.default, scores[key]))
+    inner = inner.assign(pd=scores[name], expected=scores[name] * inner.exposure)
+    columns = ("pd", "exposure", "expected")
+    rule = max(columns, key=lambda col: inner.nlargest(round(len(inner) * call_fraction), col).unpaid.sum())
+
+    p = models[name].fit(inner[base], inner.default).predict_proba(held[base])[:, 1]
+    held = held.assign(pd=p, expected=p * held.exposure)
+    slots = round(len(held) * call_fraction)
+    chosen = held.nlargest(slots, rule)
+    assert chosen.id.nunique() == slots
+    selected.append({"model": name, "ranking column": rule, "calls": slots,
+                     "chosen rule": chosen.unpaid.sum() / 1e6,
+                     "probability": held.nlargest(slots, "pd").unpaid.sum() / 1e6,
+                     "balance": held.nlargest(slots, "exposure").unpaid.sum() / 1e6})
+outer = pd.DataFrame(selected)
+print(outer.round(2).to_string(index=False))
+print("Total unpaid proxy (NT$ millions):", outer[["chosen rule", "probability", "balance"]].sum().round(2).to_dict())
+```
+
+All five inner comparisons selected gradient boosting and the expected-unpaid ranking. Across the five outer test lists, the selected policy captured NT\$72.28 million in unpaid balance proxy, compared with NT\$14.14 million for probability and NT\$48.67 million for balance. This evaluates the selection procedure within one portfolio at the same call fraction. It uses five 100-account lists. For a future month, freeze the policy in advance and test a single 500-account list on a later portfolio.
+
+### How stable is the comparison?
+
+Use a [bootstrap](02-probability-by-simulation.html), which resamples accounts with replacement. In each resample, rebuild both lists and subtract their proxy totals. Using the same resample for both lists lets you compare them under the same change in account mix.
 
 ```python
 diff = []
@@ -146,7 +239,7 @@ for _ in range(300):
     s = d.iloc[rng.integers(0, len(d), len(d))]
     diff.append(s.nlargest(500, "expected").unpaid.sum() - s.nlargest(500, "pd").unpaid.sum())
 lo, mid, hi = np.percentile(diff, [2.5, 50, 97.5]) / 1e6
-print(f"expected-unpaid ranking minus probability ranking: NT$ {mid:.1f} million (95% interval {lo:.1f} to {hi:.1f})")
+print(f"expected-unpaid ranking minus probability ranking: NT$ {mid:.1f} million (central 95% of row resamples {lo:.1f} to {hi:.1f})")
 
 fig, ax = plt.subplots()
 samp = d.sample(6000, random_state=3)
@@ -159,7 +252,19 @@ ax.legend(markerscale=2, loc="upper left", ncol=3, fontsize=8)
 plt.show()
 ```
 
-What the calls could bring in depends on something the file does not contain: the share of the unpaid money a call recovers. Show a range, not one number.
+The original pooled lists differ by NT\$57.17 million. The median difference across resamples is NT\$56.5 million. The central 95% of resampled differences runs from NT\$50.4 to 64.0 million. In the scatter plot, compare the vertical placement of the two sets of selected accounts. The logarithmic balance axis gives equal spacing to equal ratios.
+
+::: details Going deeper
+`rng.integers` draws row positions, so `iloc` can select the same account more than once. `np.percentile` finds the lower, middle and upper cutoffs of the resulting differences. A repeated ID can take multiple slots in a resampled top 500. This is conditional row-resampling sensitivity with the original scores fixed. The outer check above uses unique IDs and refits models. Future portfolio performance needs a later snapshot, and the extra cash caused by calling needs a pilot.
+:::
+
+### What would have to happen for calls to pay off?
+
+Incremental recovery is the extra cash collected because a call was made. Suppose the historical proxy is NT\$6,000 for two calls. At an assumed extra recovery share of 20% and NT\$100 per call, the net scenario is $0.20\times6{,}000-2\times100=1{,}000$ NT\$.
+
+For one account with a 20% chance of missing and NT\$10,000 at stake, the expected unpaid proxy is NT\$2,000. If calling adds cash equal to an assumed 10% of that proxy, the scenario gives NT\$200 before cost and NT\$100 net at NT\$100 per call. The data estimate the missed-payment probability. The 10% recovery share is a scenario assumption.
+
+Use $rU-nc$, where $r$ is the assumed extra recovery share, $U$ is the historical proxy among the selected accounts, $n$ is the number of calls and $c$ is the cost per call. The illustration holds $r$ fixed across rankings. In the cell, `pivot` makes one row per assumed share and one column per ranking.
 
 ```python
 COST = 100                                                       # assumed NT$ per call
@@ -169,7 +274,7 @@ for share in (0.10, 0.20, 0.30):
         rows.append((share, k, share * picks[k].unpaid.sum() / 1e6 - COST * 500 / 1e6))
 rec = pd.DataFrame(rows, columns=["share recovered", "ranking", "net NT$ millions"]).pivot(index="share recovered", columns="ranking", values="net NT$ millions")
 print(rec.round(1).to_string())
-print(f"calls cost NT$ {COST * 500 / 1e6:.2f} million for 500; the smallest account on the list is expected to leave NT$ {top.expected.min() / 1e3:.0f} thousand unpaid")
+print(f"calls cost NT$ {COST * 500 / 1e6:.2f} million for 500; the lowest-ranked account has an expected unpaid balance proxy of NT$ {top.expected.min() / 1e3:.0f} thousand")
 
 fig, ax = plt.subplots()
 order = ["at random", "by probability", "by balance", "by expected unpaid"]
@@ -179,7 +284,23 @@ ax.set_title("Choosing by expected unpaid money finds the most")
 plt.show()
 ```
 
-The list itself, with a reason per row that a supervisor can read.
+| Assumed extra recovery share | Expected-unpaid list net (NT\$ million) | Probability list net (NT\$ million) |
+|---|---:|---:|
+| 10% | 7.2 | 1.5 |
+| 20% | 14.4 | 3.0 |
+| 30% | 21.6 | 4.5 |
+
+The calls cost NT\$0.05 million at the assumed price. The smallest score in the selected list is about NT\$86 thousand. The chart shows the historical proxy before applying the recovery or cost assumptions.
+
+**Quick check.** How would you estimate the share that comes from the call itself?
+
+::: details Answer
+Within a comparable pool of eligible accounts, randomly assign a no-call group, for example 100 accounts, and keep the same follow-up window in both groups. Compare average cash collected from assigned-call and no-call accounts. Payments in the no-call group tell you how much cash could arrive without contact. The historical proxy alone tells you neither group's recovery.
+:::
+
+### How does a supervisor use the list?
+
+`apply(..., axis=1)` passes one account row at a time to `reason`. The reason gives last month's status as context and shows the two inputs to the ordering score, positive balance and predicted missed-payment probability. Rank comes from multiplying those two inputs. The boosted probability combines many account-history features. The note provides no attribution for the model's prediction.
 
 ```python
 def reason(r):
@@ -192,33 +313,30 @@ print(call_list.head(4).round(2).to_string(index=False))
 print("repayment status among the 500:", top.pay_1.value_counts().sort_index().to_dict())
 ```
 
+The first four rows are a preview. Check that the first row has rank one and the largest expected unpaid amount. The status counts show that most selected accounts were two months late. To export your full list from the notebook, use `call_list.to_csv("call_list.csv", index=False)`. The explicit rank column already provides the ordering.
+
 ::: details Memo to the client (in Spanish)
-**Qué hacer el lunes.** Llama a las 500 cuentas de la lista adjunta, en ese orden, en lugar de las 500 con mayor probabilidad. La lista multiplica la probabilidad de que cada cliente no pague por lo que debe en el último estado de cuenta. Empieza por el número 1.
+**El lunes.** Usa la lista ordenada por saldo en riesgo para un piloto. Empieza por las cuentas con mayor saldo multiplicado por probabilidad de no pagar. Reserva al azar un grupo comparable sin llamada y mide cuánto se cobra en ambos grupos durante el mismo plazo.
 
-**Por qué.** Con los datos de este mes, los 500 más probables deben en promedio 39 mil NT\$; los 500 de la lista nueva, 244 mil. De estos últimos, 313 sí dejaron de pagar: 72.3 millones de NT\$ sin pagar, contra 15.1 millones de la lista anterior (401 incumplimientos). Al azar serían 5.9 millones; llamando a los saldos más grandes, 49.3.
+**Qué encontramos.** En la prueba histórica, la nueva lista concentró saldos por 72.3 millones de NT\$ en cuentas que omitieron el pago. La lista por probabilidad concentró 15.1 millones. Estas cifras usan el saldo completo del estado de cuenta como aproximación.
 
-**Cuánto dinero.** El archivo dice lo que quedó sin pagar, no lo que recupera una llamada. Si recupera 20% (un supuesto), la lista nueva trae unos 14.4 millones de NT\$ y la anterior unos 3.0, ya con 100 NT\$ por llamada; con 10%, 7.2 millones; con 30%, 21.6. Dile a tu director que el 20% es una suposición, y mídelo dejando 100 cuentas sin llamar.
+**Cuánto podría aportar.** Si la llamada genera cobros adicionales equivalentes al 20% de ese saldo, la nueva lista daría unos 14.4 millones de NT\$ netos y la anterior 3.0 millones. El cálculo descuenta 100 NT\$ por llamada. Con supuestos de 10% a 30%, el rango para la nueva lista es de 7.2 a 21.6 millones.
 
-**Lo que no sabemos.** Probamos con una sola foto de la cartera (seis meses de historial, de abril a septiembre de 2005, y lo que pasó el mes siguiente), sin fechas por cliente. No sabemos cómo se comporta en otros meses ni si una llamada cambia quién paga. No usamos sexo, edad ni estado civil (AUC 0.784 con ellos, 0.783 sin ellos).
+**Límites.** La prueba usa una sola cartera histórica y el pago del mes siguiente. Faltan fechas por cuenta y resultados de llamadas. Excluimos sexo, educación, estado civil y edad de la lista.
 :::
 
 ::: details English version
-**What to do on Monday.** Call the 500 accounts on the attached list, in that order, instead of the 500 with the highest probability. The list multiplies how likely each client is to miss the payment by what they owe at the last statement. Start at rank 1.
+**Monday.** Use the balance-at-risk order for a pilot. Start with accounts that rank highest by balance times chance of missing the payment. Randomly hold back a comparable no-call group and measure cash collected in both groups over the same time window.
 
-**Why.** In this month's data, the 500 most likely clients owe an average of 39 thousand NT\$; the 500 on the new list, 244 thousand. Of the latter, 313 did miss the payment: 72.3 million NT\$ unpaid, against 15.1 million for the old list (401 missed payments). At random it would be 5.9 million; calling the biggest balances, 49.3.
+**What the replay found.** The new list identified NT\$72.3 million in statement balances on accounts that missed a payment. The probability list identified NT\$15.1 million. These figures use full statement balances as a proxy for the money at stake.
 
-**How much money.** The file shows what was left unpaid, not what a call recovers. If a call recovers 20% (an assumption), the new list brings about 14.4 million NT\$ and the old one about 3.0, after 100 NT\$ per call; at 10%, 7.2 million; at 30%, 21.6. Tell your director the 20% is a guess, and measure it by leaving 100 accounts uncalled.
+**Possible proceeds.** At an assumed extra recovery share of 20%, the new list would net about NT\$14.4 million against NT\$3.0 million for the old list. Both deduct NT\$100 per call. At assumed shares of 10% to 30%, the new list ranges from NT\$7.2 to 21.6 million.
 
-**What we do not know.** We tested on a single snapshot of the portfolio (six months of history, April to September 2005, and what happened the next month), with no dates per client. We do not know how it behaves in other months or whether a call changes who pays. We did not use sex, age or marital status (AUC 0.784 with them, 0.783 without).
+**Limits.** The replay uses a single historical snapshot and the following month's outcome. The file lacks account dates and call results. The list excludes sex, education, marital status and age.
 :::
 
 ## What to charge and what to say no to
 
-These figures are assumptions to adapt, not market facts. For a consumer lender, 14 to 18 hours is about USD 900 to 1,500 (an assumption: hours x your rate), fixed, including the list for one month and the memo. A monthly refresh could be a small fixed fee, or a script their team runs. Offer to design the group that is not called; it is the only way to learn what calls bring in.
+A fixed quote of USD 900 to 1,500 for 14 to 18 hours is an assumption based on hours and rate. Include one month's list and memo. Price a monthly refresh or a script for the team separately, and scope the call experiment with the lender.
 
-Say no to:
-
-- **A single number for the money.** Give the range and write the recovery share down as an assumption, with who must confirm it.
-- **Using sex, age or marital status** to order the calls, even if the model improves a little.
-- **"Deep learning".** The ranking rule changed the answer several times over. The model changed it by a few percent.
-- **A promise that next month will look like this month.** One file without dates cannot say that.
+Keep the quote tied to the evidence. Offer a range under stated recovery assumptions, omit sensitive demographic inputs and ask for a later portfolio snapshot before projecting next month's performance. A deeper model needs evidence of improved list value to justify additional work.
