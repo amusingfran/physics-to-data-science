@@ -16,7 +16,7 @@ esc = html.escape
 def page(name, title, body, desc=""):
     nav = "".join(f"<a href='{n}.html'{' aria-current=page' if n == name else ''}>{t}</a>" for n, t in NAV)
     (DOCS / f"{name}.html").write_text(f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{esc(title)}</title><meta name="description" content="{esc(desc, quote=True)}">
 <script>try{{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("p2ds-theme"))||(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light")}}catch{{}}</script>
 <link rel="icon" href="assets/icon.svg"><link rel="stylesheet" href="assets/site.css"></head>
