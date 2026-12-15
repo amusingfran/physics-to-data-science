@@ -21,7 +21,13 @@ budget: 12 to 16 hours, USD 800 to 1,200 (an assumption, see the last section)
 
 ## What you have
 
-One table of 2,205 operating cycles of 60 seconds, 17 sensors each, summarised by mean, spread, minimum, maximum and slope, with the true condition of cooler, valve, pump leak and accumulator for every cycle. The data are real, from a hydraulic test rig at a university lab in Germany (UCI "Condition monitoring of hydraulic systems") where faults are set on purpose. The client and the presses are invented. A real press is noisier and fails slower, so treat every number here as a best case. Budget: 12 to 16 hours, two weeks.
+Would you connect the new rule to the warning light? By the end you can screen a sensor on early cycles, trace the alarm by hand, estimate how often it could be wrong, and design a silent pilot. Review [ranking scores](07-magic-signal-background.html) and [hydraulic sensor alarms](14-sensors-hydraulic.html).
+
+A row is one 60-second operating cycle. For each of 17 sensors, the table gives its mean, standard deviation, minimum, maximum and slope during the cycle. It also records the set condition of the cooler, valve, pump and accumulator. A healthy cycle in this brief means a cycle with no pump leak. Other components can still be worn.
+
+The 2,205 cycles come from a university test rig in Germany (UCI, *Condition monitoring of hydraulic systems*). The lab sets faults deliberately. The client and the presses are fictional. Treat the rig as a best-case test. Field sensors can be noisier and faults can develop more gradually. You have 12 to 16 hours and two weeks to deliver the analysis.
+
+Run the setup and read the cooler table in cycle order. The comparison with `shift()` lines up each row with its predecessor. Whenever any condition changes, the cumulative sum starts a new run.
 
 ```python
 import numpy as np, pandas as pd
@@ -38,47 +44,53 @@ r = (h[["cooler", "valve", "pump_leak", "accumulator"]] != h[["cooler", "valve",
 print("typical run of cycles with the same condition:", int(h.groupby(r).size().median()))
 ```
 
+The cooler states occupy successive blocks. A run of unchanged conditions typically lasts ten cycles. Both observations matter when you decide which rows to keep apart.
+
 ## Before you start
 
-::: details How many cycles does a press run per week?
-You need it to turn a rate per cycle into false alarms per week. Ask. The reference uses 2,400 (one shift, one cycle a minute) and says so.
+::: details What counts as a false alarm?
+Agree on whether the client counts each cycle with the light on or each separate episode. The notebook counts alarm cycles while the pump is healthy. Ask about the duty schedule too. One cycle a minute for an eight-hour shift gives $60\times8\times5=2{,}400$ cycles per week.
 :::
 
-::: details Which sensor, and does its normal level move?
-Pick the feature on early data only. Then check whether "normal" shifts when something else changes. Check whether it does: compare the efficiency factor across the three cooler states. A fixed threshold from commissioning will be wrong after a cooler service.
+::: details How would a technician set the baseline?
+Agree on how to verify the pump is healthy, who records the reference cycles, and when to reset. A baseline is the normal level you compare against. Check whether it changes across cooler states before choosing a fixed threshold.
 :::
 
-::: details How do you test an alarm on cycles that look alike?
-Neighbouring cycles share a condition for about ten cycles at a time. Develop on the early part of the timeline and test on the last part. A random split would flatter the alarm.
+::: details Where do you develop and where do you test?
+Use early cycles to pick a feature and threshold. Keep the final block untouched until the rule is fixed. Shuffling rows would spread nearly identical operating conditions across development and test.
 :::
 
-::: details What does "wrong once a week" mean for a finite log?
-You observed a few hundred healthy cycles. Zero false alarms in them is not a rate of zero. Quote an upper limit, and say how long a silent trial would prove the target.
+::: details What evidence would justify turning on the light?
+Agree on a false-alarm target, a unit of counting, and how to check detection delay. A silent pilot records when the rule would fire while leaving the operator light alone. Log maintenance and confirm whether each alert came from a real pump leak.
 :::
 
-::: details Is a one-line alarm possible for every fault?
-Try the valve with the same honesty before you promise it.
+::: details Can the same approach cover the valve?
+Treat it as a separate fault with separate labels. Ask whether a score technicians consult during diagnosis would be useful if a rule operators can explain is hard to find.
+:::
+
+::: details A small example before you commit to a method
+Draw the alarm state after each cycle. With a two-cycle persistence rule, low, low, normal produces one trigger on the second reading. Decide when normal readings reset the alarm. Count the delay from leak onset to the first trigger and keep missed leaks separate. To bound false alarms, state how many healthy cycles the plant runs in a week and whether neighbouring alarms count as one episode.
 :::
 
 ## Deliverable
 
-1. `alarm_rule.md`: the rule in plain words, the numbers in it, and when to reset the baseline.
-2. One chart a technician can read: efficiency factor by cycle with the alarm line and the leaks marked.
-3. `test_report.csv`: per block, healthy and leaking cycles, false alarms and detections.
-4. A one-page memo that starts with what to do and gives the false-alarm rate as a limit, not a promise.
-5. A pilot plan: what to run silently, for how long, and what would make you change the rule.
+Use early cycles to choose the rule, count healthy and leaking cycles separately, and reserve the last block for the fixed rule. Report alarm cycles and leak-run delays in their own units.
 
-Scoring (10 points):
+1. Write `alarm_rule.md` with the sensor, threshold, persistence requirement and reset procedure.
+2. Make a chart of efficiency factor by cycle, with the threshold and known leaks marked.
+3. Export one row per block to `test_report.csv` with healthy and leaking cycles, false alarms and detections.
+4. Write a one-page memo that leads with the decision and gives a conditional upper limit on the false-alarm rate.
+5. Specify what the pilot logs, when to review it, and what would keep the light disconnected.
 
-- **2** The rule is a single sensor and a single number a technician can check.
-- **2** The split respects time and the last block was touched only once.
-- **2** False alarms per week are stated with an upper limit and the assumption behind cycles per week.
-- **2** The baseline problem (cooler state) is found and handled in the rule.
-- **2** The valve is not oversold.
+Score two points each for a rule a technician can check, a final time block used only for evaluation, a weekly upper limit with the duty assumption, a baseline that accounts for cooler state, and a valve recommendation supported by its own evidence.
 
 ## Reference solution
 
-Develop on the first two thirds of the timeline (cycles 1 to 1464) and keep the last third (cooler at 100%, cycles 1465 to 2205) for one final test. Pick the sensor feature on the development part only.
+### Which sensor gives you a usable signal?
+
+Develop on cycles 1 to 1464. Reserve cycles 1465 to 2205, all at the final cooler state, for evaluation of the frozen rule. This also tests a change in operating state.
+
+Use the area under the ROC curve (AUC) from [Chapter 7](07-magic-signal-background.html). It measures how often a randomly chosen leaking cycle gets a higher score than a randomly chosen healthy cycle, counting ties as half. A value near zero can be useful when the fault makes the reading fall. The code ranks features by distance from 0.5. The dictionary inside `pd.Series` associates each feature name with its score.
 
 ```python
 feats = [c for c in h.columns if c.split("_")[-1] in ("mean", "std", "min", "max", "slope")]
@@ -89,7 +101,13 @@ print("best single features for pump leak on the development part (AUC, 0.5 = us
 print(auc[rank.index[:4]].round(3).to_string())
 ```
 
-The rule: after each service, record about 300 cycles with a healthy pump. The baseline is their mean efficiency factor. Raise an alarm when it sits more than D below the baseline for three cycles in a row.
+Mean flow (`fs1_mean`) and mean efficiency factor (`se_mean`) both print as 0.013. Low readings indicate leaks for both. Carry the efficiency factor forward as the single reading the technician will track.
+
+### How long should the drop last?
+
+Suppose confirmed healthy readings are 60 and 62, so your baseline is 61. Try later readings of 59, 60, 59 and 59 with a threshold of 1.4 percentage points. The drops are 2, 1, 2 and 2. The second reading breaks the run. After the fourth reading you still have only two consecutive drops over the threshold.
+
+In the rig code, `run_rule` uses the confirmed healthy cycles within the first 300 records of each block. In the field, collect the reference while the pump is known to be healthy. `.iloc` slices by row position, and `.rolling(persist).sum()` counts the true comparisons in each trailing window. The rule flags every cycle whose full window is below the line.
 
 ```python
 def run_rule(start, D, ref_n=300, persist=3):
@@ -109,7 +127,17 @@ D = round((healthy["drop"].max() + leak["drop"].min()) / 2, 1)
 print("chosen D, the middle of the gap:", D)
 ```
 
-Now the final test on cycles the choice never saw, plus the first block as a warning.
+Read the separation in the development block before looking at the final test. The largest healthy drop was 1.08 points and the smallest leak drop was 1.66. Their midpoint is $(1.08+1.66)/2=1.37$, which the code rounds to a 1.4-point threshold.
+
+**Quick check.** If the next reading in the hand example is 59, when does the rule first fire?
+
+::: details Answer
+On that fifth reading. The last three drops are each 2 points. The earlier isolated drop has left the trailing window.
+:::
+
+### What did the fixed rule catch?
+
+Read the block table as three different kinds of evidence. Use `res` for the CSV, including the block labels so the reader can distinguish development from final evaluation. For delay, the code groups consecutive cycles of the same recorded pump condition. On each leaking run with any alarm, `argmax()` gives the position of the first true flag, starting at zero.
 
 ```python
 rows = []
@@ -129,14 +157,24 @@ delays = [int(g.alarm.to_numpy().argmax()) for _, g in ep[ep.pump_leak > 0].grou
 print("cycles from the start of each leak run to the alarm:", delays, "of", ep[ep.pump_leak > 0].run.nunique(), "runs")
 ```
 
-How often will it be wrong per week? Zero false alarms in a finite sample does not mean zero. For zero events in $n$ trials the 95% upper limit on the rate is about $3/n$ (the rule of three).
+| Cooler state and role | Baseline SE (%) | False alarm cycles / healthy cycles | Flagged cycles / leaking cycles |
+|---|---:|---:|---:|
+| 3%, warning | 60.29 | 8 / 186 | 240 / 246 |
+| 20%, development | 59.68 | 0 / 186 | 240 / 246 |
+| 100%, final test | 58.93 | 0 / 195 | 240 / 246 |
+
+In the final block, 185 of the healthy-pump cycles still had a worn valve or accumulator. The six missed leaking cycles were at the start of runs. The delay list gives the offset from each run's first recorded cycle, either zero or two cycles. A zero can occur when the window already includes low readings from a preceding leak level. An offset of two is the third cycle of the run, about three minutes from its start when timing by completed cycles.
+
+### What does a zero count buy you?
+
+If each of $n$ healthy cycles independently fires with constant probability $p$, the chance of zero false alarms is $(1-p)^n$. With three independent cycles and $p=1/2$, that chance is $(1/2)^3=1/8$. For a one-sided 95% upper limit, solve $(1-p)^n=0.05$, giving $1-0.05^{1/n}$. For large $n$ this is about $3/n$, the rule of three. Multiply by weekly healthy cycles to express the upper limit in alarm cycles per week.
 
 ```python
 n_h = len(fh) + len(run_rule(733, D)[1].query("pump_leak == 0"))
 fa_total = int(fh.alarm.sum()) + int(run_rule(733, D)[1].query("pump_leak == 0").alarm.sum())
 upper = 3 / n_h
 print(f"healthy cycles tested (two blocks): {n_h}, false alarms: {fa_total}")
-print(f"95% upper limit: {100 * upper:.2f}% of cycles = {upper * CYCLES_PER_WEEK:.0f} false alarms per week at {CYCLES_PER_WEEK} cycles a week")
+print(f"Illustrative pooled 95% upper limit: {100 * upper:.2f}% of cycles = {upper * CYCLES_PER_WEEK:.0f} false alarms per week at {CYCLES_PER_WEEK} cycles a week")
 need = CYCLES_PER_WEEK * 3
 print(f"to show fewer than 1 a week you need about {need:,} healthy cycles with no alarm, which is {need / CYCLES_PER_WEEK:.0f} weeks of silent running")
 fig, ax = plt.subplots(figsize=(7.2, 3.8))
@@ -155,7 +193,21 @@ ax.legend(ncol=2, fontsize=8)
 plt.show()
 ```
 
-The valve is the harder half of the question. Test it the same honest way: whole blocks of 100 cycles held out together.
+The printed 0.79%, or about 19 false alarm cycles a week, pools 381 healthy cycles including the block used to set the threshold. Treat it as illustrative arithmetic. Using just the final block, the same approximation gives $3/195\times2{,}400\approx37$ alarm cycles a week under independence. Neither calculation captures the dependence of consecutive cycles, whose trailing windows overlap.
+
+Use the chart to compare drops with each service-specific line. The line is a per-cycle comparison. The actual alarm also requires persistence. The 3% cooler block gives reason to service a failing cooler before deploying the rule.
+
+At the assumed duty rate the formula puts one alarm cycle a week near $n=3\times2{,}400=7{,}200$ independent healthy cycles with zero alarms, about three weeks' worth. Use that as a planning benchmark. Before the pilot, agree how to count episodes and compare whole shifts or operating runs so the uncertainty reflects clustering. Review field false alarms and known leak delays before wiring the light. A week with no confirmed leak contributes information about false alarms and leaves detection untested.
+
+**Quick check.** You see zero false alarms in a full week with no known leaks. What has the week tested?
+
+::: details Answer
+It contributes healthy runtime toward the false-alarm assessment. It tells you nothing about how quickly the rule catches a leak. Check that the pump really was healthy before counting the runtime.
+:::
+
+### Should the valve light change?
+
+Read the first valve score as a screen across the entire dataset. The tree and boosted model scores instead predict cycles from batches of 100 held out of fitting. The splits mix time periods, so they do not reproduce a forward test on a new press.
 
 ```python
 from sklearn.model_selection import GroupKFold, cross_val_predict
@@ -169,32 +221,33 @@ for name, m in [("tree, 2 questions", DecisionTreeClassifier(max_depth=2, random
                 ("gradient boosting, 85 features", HistGradientBoostingClassifier(max_iter=100, random_state=0))]:
     p = cross_val_predict(m, h[feats], yv, cv=GroupKFold(5), groups=grp, method="predict_proba")[:, 1]
     out[name] = roc_auc_score(yv, p)
-print("valve worn or not, AUC with blocks held out:", {k: round(v, 3) for k, v in out.items()})
+print("valve AUC (first score in sample, learned models block-held-out):", {k: round(v, 3) for k, v in out.items()})
 ```
 
-::: details The memo to the client
-**Subject: a pump-leak alarm you can explain in one minute**
+| Valve score | AUC |
+|---|---:|
+| Best single feature screened on all rows | 0.782 |
+| Tree with at most two questions per prediction | 0.845 |
+| Boosted trees using 85 features | 0.995 |
 
-**What to do.** Switch on a new pump-leak alarm, but run it silently for three weeks first, then connect it to the light. For the valve, do not change the light yet.
+A high AUC describes ranking across thresholds. The operator needs a particular threshold with tolerable false alarms and delays. Keep the boosted score as a candidate for later evaluation with technicians.
 
-**The rule.** After every cooler service, record 300 cycles with a healthy pump and take the average efficiency factor (SE). Raise the alarm when SE has been more than 1.4 points below that average for three cycles in a row. Reset the baseline after any cooler service: it was 60.3 with the cooler at 3%, 59.7 at 20% and 58.9 at 100%.
+::: details Going deeper
+`GroupKFold` puts an entire batch in one fold. `cross_val_predict` fits on the other folds and returns a prediction for each held-out row. The probability array has a column per class. `[:, 1]` takes the worn-valve score. Boosting builds a sequence of trees that improve the combined prediction.
+:::
 
-**What it did on test data.** The line 1.4 sits in the gap between the worst healthy cycle (1.08 below baseline) and the mildest leak (1.66 below). On the last third of the log, which the choice never saw, it raised 0 false alarms in 195 healthy cycles, 185 of them with a worn valve or accumulator, and caught 240 of 246 leaking cycles. The six missed are the first two cycles of three of the six leak runs, so those leaks are flagged within about three minutes.
+::: details Memo to the client
+**Subject — A silent pilot for the pump-leak rule**
 
-**What it cannot promise.** Over 381 healthy cycles tested we saw no false alarm, but that only limits the rate: at 2,400 cycles a week it could still be as high as 19 a week (95% limit). To show fewer than one a week you need about 7,200 clean cycles, three weeks of silent running. With a cooler near failure (3%) the rule gave 8 false alarm cycles in 186: fix the cooler first.
+Pilot the pump rule with the light disconnected. In each 300-cycle calibration window the rig supplied 218 verified healthy readings. For field commissioning after cooler service, average 300 confirmed healthy cycles as a proposed protocol. Recheck the threshold under that new protocol before relying on it. Flag after three consecutive readings more than 1.4 percentage points below that baseline. Leave the valve light as it is.
 
-**The valve.** One sensor reaches an AUC of 0.78 and a two-question tree 0.85. A model using all 85 features reaches 0.995 with blocks held out, but nobody can explain it in a minute. Treat it as an advisory score in a later phase.
+The final rig block gave zero false alarm cycles out of 195 healthy-pump cycles. All six leak runs raised a flag by their third cycle. With the cooler near failure, the rule flagged 8 of 186 healthy-pump cycles. Service the cooler first.
 
-**Caveat.** These are lab-rig data with faults set on purpose.
+Three weeks is a starting estimate based on the assumed shift and independent healthy cycles. Set the review date using the actual healthy runtime, clustering of alerts and evidence on detection. These faults were staged on a rig. Commission each field press separately.
 :::
 
 ## What to charge and what to say no to
 
-These figures are assumptions to adapt. A first engagement like this could be quoted as 12 to 16 hours at USD 60 to 75 an hour, so USD 800 to 1,200, fixed price, with the silent pilot report as a separate small item. Spend about three hours on the split and baseline questions, four on the rule and chart, three on the valve check, four on the memo and pilot plan.
+Allow 12 to 16 hours at an assumed USD 60 to 75 per hour. A fixed quote of USD 800 to 1,200 covers the rule, chart, test report and memo. Quote the silent pilot report separately. An example work plan is three hours on the split and baseline, four on the rule and chart, three on the valve and four on the memo and pilot plan.
 
-Say no to:
-
-- **"Zero false alarms".** Nobody can promise it from a finite log. Offer the limit and the trial.
-- **A black-box valve alarm for the operators.** Offer an advisory score for technicians, after the pilot.
-- **Tuning the threshold on the live light.** Run silently, then switch.
-- **Guaranteeing detection on a different press.** The baseline is per machine and per service state.
+Decline a zero-false-alarm promise, live tuning on the operator's light and a detection guarantee for another press. Offer silent commissioning with a baseline for each machine and service state. Scope any valve advisory score as a later test with technicians.

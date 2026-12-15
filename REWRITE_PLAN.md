@@ -542,7 +542,7 @@ Full means rebuild the teaching sequence throughout the guidance and solution. P
 | briefs/B04-who-to-call-first.md | “The file shows what was left unpaid” treats a balance multiplied by a missed-payment flag as an observed loss. | full | Planned |
 | briefs/B05-bikes-next-week.md | “Intervals.” Several fit dates and error windows follow without a timeline or a distinction between demand and staffing failures. | full | Planned |
 | briefs/B06-steel-power-bill.md | “when nothing is made” infers production from a fitted low-use group without output records. | full | Planned |
-| briefs/B07-alarm-nobody-trusts.md | “three weeks of silent running” sounds conclusive despite dependent windows and reuse of development cycles. | full | Planned |
+| briefs/B07-alarm-nobody-trusts.md | “three weeks of silent running” sounds conclusive despite dependent windows and reuse of development cycles. | full | Edited · pending final QA |
 | briefs/B08-solar-bank-estimate.md | “would cut the 4% to about 2%” presents an assumed measurement scenario as a guaranteed improvement. | full | Planned |
 | briefs/B09-motor-tariff.md | “Multiply by the relativities for the others.” Frequency multipliers alone cannot reproduce the combined model tested. | full | Planned |
 | briefs/B10-ai-for-the-fab.md | “never before the split” conflicts with the initial screen for missing and constant columns on all units. | full | Planned |
